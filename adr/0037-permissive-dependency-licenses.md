@@ -34,7 +34,10 @@ terms compatible with MIT, without copyleft obligations.
   the Bouncy Castle license. Where a package offers a choice (`OR`), at least
   one choice must be on this list.
 - No copyleft license (GPL, LGPL, AGPL, MPL, EPL) as the only option.
-- Test-only dependencies follow the same rule.
+- Test and build tooling that is never distributed with post (test
+  frameworks, fuzzers, generators) may also use weak-copyleft licenses
+  (EPL-2.0, MPL-2.0), because nothing of theirs ships; strong copyleft (GPL,
+  AGPL) is not used anywhere.
 - The license list of each tree is rechecked whenever a dependency changes,
   and recorded in the phase report or release notes. Release SBOMs (planned)
   will carry it.
@@ -43,6 +46,9 @@ This replaces the license clause of ADR 0034; the rest of ADR 0034 stands.
 
 ## Consequences
 
+- `tools/check-licenses.py` enforces the rule for the Rust tree (every
+  package in the workspace's resolved graph) and checks that the Go module
+  has no dependencies; CI runs it.
 - Rust keeps `hpke` 0.15.2 and RustCrypto unchanged.
 - Shipping post means shipping BSD-3-Clause notices for `subtle` and the
   dalek crates (Rust) and for Go's standard library, as their licenses
@@ -54,3 +60,10 @@ This replaces the license clause of ADR 0034; the rest of ADR 0034 stands.
   and leave no Rust HPKE option without MPL-2.0 (`hpke-rs`).
 - **Patch out `subtle`:** a fork of a constant-time crate is worse than its
   BSD license.
+
+## Amendment (2026-12-05)
+
+The first version also applied the rule to test-only dependencies, which
+would have excluded JUnit (EPL-2.0), the Java test framework since Phase 1.
+Test and build tooling that is never distributed may use weak copyleft; the
+rule for shipped and linked code is unchanged.

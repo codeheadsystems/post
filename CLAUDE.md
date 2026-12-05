@@ -150,7 +150,7 @@ cargo +nightly fuzz run -O -s none body_reader -- -max_total_time=180
 ```
 
 Every dependency is pinned with `=` and `Cargo.lock` is committed. After a
-dependency change, recheck the licenses of the tree (ADR 0037).
+dependency change, run `tools/check-licenses.py` (ADR 0037; CI runs it too).
 
 ### Interop matrix
 

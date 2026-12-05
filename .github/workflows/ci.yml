@@ -109,6 +109,8 @@ jobs:
         run: cargo +1.96.0 test --locked
       - name: Minimum supported Rust version
         run: cargo +1.88.0 test --locked -p post-envelope
+      - name: Dependency licenses (ADR 0037)
+        run: python3 ../tools/check-licenses.py
 
   rust-fuzz:
     name: Rust fuzz smoke tests
