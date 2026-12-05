@@ -23,6 +23,9 @@ slow-unit-*
 oom-*
 leak-*
 
+# Python
+__pycache__/
+
 # Claude Code: agent worktrees and personal settings
 .claude/worktrees/
 .claude/settings.local.json
