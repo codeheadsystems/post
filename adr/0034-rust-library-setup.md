@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0034. Build the Rust library on the hpke crate and RustCrypto
 
-- **Status:** Accepted
+- **Status:** Accepted; the license clause is superseded by ADR 0037
 - **Date:** 2026-12-05
 - **Related:** ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0022, ADR 0023, ADR 0035
 

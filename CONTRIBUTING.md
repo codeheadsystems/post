@@ -48,8 +48,10 @@ cannot be merged.
    texts are in [`LICENSES/`](LICENSES/).
 <!-- REUSE-IgnoreEnd -->
 6. **Dependencies.** Library code depends only on its platform and its pinned
-   crypto provider (Bouncy Castle, exact version, in Java). Test-only libraries
-   are allowed in test scope. New dependencies need an ADR.
+   crypto providers: Bouncy Castle in Java, the standard library in Go, `hpke`
+   and RustCrypto in Rust, each at an exact version. Test-only libraries are
+   allowed in test scope. Every dependency tree is permissively licensed
+   (ADR 0037). New dependencies need an ADR.
 
 The engineering rules that every implementation follows (source-first
 verification, uniform errors, constant-time comparison, zeroization, streaming

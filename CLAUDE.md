@@ -50,8 +50,11 @@ ADR; propose a superseding one instead.
 - **Deterministic randomness only in tests.** Use an injectable randomness
   source for vector generation that production builds cannot select (see
   ADR 0023).
-- **Dependencies.** Only Bouncy Castle (pinned exact version) and test
-  libraries.
+- **Dependencies.** Java: only Bouncy Castle (pinned exact version) and test
+  libraries. Go: the standard library only (ADR 0033). Rust: `hpke` and the
+  RustCrypto crates of ADR 0034, pinned with `=`. Every dependency tree is
+  permissively licensed, never copyleft (ADR 0037). New dependencies need an
+  ADR.
 - **The parser is strict.** Reject duplicate fields, trailing bytes,
   non-minimal or inconsistent lengths, unknown versions, unknown suites,
   unknown critical extensions, and anything over a documented size limit.
@@ -132,7 +135,22 @@ go test -run '^$' -fuzz '^FuzzOpenPSK$' -fuzztime 3m -fuzzminimizetime 1s ./inte
 
 ### Rust
 
-Rust (`/rust`, ADR 0034) lands later in Phase 2.
+Rust (`/rust`, ADR 0034): Rust 1.88 or newer; fuzzing needs a nightly
+toolchain and cargo-fuzz.
+
+```sh
+cd rust
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked             # vectors (rebuilt byte for byte), provider conformance, registry drift, API tests
+cargo run -p post-registry-gen  # after a registry change: rewrites post-envelope/src/registry.rs (commit it)
+mkdir -p fuzz/corpus/header_parser
+cargo +nightly fuzz run -O header_parser fuzz/corpus/header_parser ../java/post/src/fuzz/seeds -- -max_total_time=600
+cargo +nightly fuzz run -O -s none body_reader -- -max_total_time=180
+```
+
+Every dependency is pinned with `=` and `Cargo.lock` is committed. After a
+dependency change, recheck the licenses of the tree (ADR 0037).
 
 ### Interop matrix
 
@@ -149,7 +167,9 @@ every library reads every other library's objects (ADR 0035); see
 | `vectors/`  | JSON vectors consumed by every library |
 | `adr/`      | decision records; index in `adr/README.md` |
 | `java/`     | Gradle build for the Java reference library |
-| `go/`, `rust/`, `tools/` | later phases |
+| `go/`       | Go library (ADR 0033) |
+| `rust/`     | Rust library `post-envelope` (ADR 0034) |
+| `tools/`    | interop matrix (`interop/`), provider vectors (`provider-vectors/`); later the CLI and upgrade runner |
 | `reports/`  | phase reports and survey evidence |
 | `docs/`     | planning documents and the original prompt (`prompt.md`); historical, not maintained |
 

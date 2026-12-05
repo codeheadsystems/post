@@ -48,6 +48,7 @@ add a line below. Every registry change needs an ADR.
 | [0031](0031-uniform-error-model.md) | Report every failure as one of four uniform error types | Accepted |
 | [0032](0032-reader-policy-defaults.md) | Default reader policy: Active and Deprecated, class 5, no experimental suites | Accepted |
 | [0033](0033-go-library-setup.md) | Build the Go library on the standard library alone | Accepted |
-| [0034](0034-rust-library-setup.md) | Build the Rust library on the hpke crate and RustCrypto | Accepted |
+| [0034](0034-rust-library-setup.md) | Build the Rust library on the hpke crate and RustCrypto | Accepted (license clause superseded by 0037) |
 | [0035](0035-interop-matrix-and-ci.md) | Run a cross-language interop matrix from one corpus, in CI | Accepted |
 | [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted |
+| [0037](0037-permissive-dependency-licenses.md) | Accept permissive licenses in dependency trees, never copyleft | Accepted |

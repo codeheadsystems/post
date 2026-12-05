@@ -15,7 +15,9 @@ and identifier in post.
   goes to `java/post/build/generated` and is never committed.
 - [`generators/go/`](generators/go/): points to the Go generator inside the Go
   module (`go generate` in `/go`).
-- `generators/rust/`: Phase 2.
+- [`rust/post-registry-gen`](../rust/post-registry-gen): the Rust generator, a
+  workspace member so that `post-envelope`'s drift test can call it; writes
+  `rust/post-envelope/src/registry.rs`.
 
 Language constants are generated from the registry and never typed by hand.
 The generator also checks what the schema cannot: unique IDs and names per

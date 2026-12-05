@@ -37,9 +37,9 @@ libraries that prove themselves by passing those vectors.
 | `/vectors`  | Shared test vectors (known-answer, negative, upgrade) |
 | `/adr`      | Architecture decision records |
 | `/java`     | Java reference library (Gradle) |
-| `/go`       | Go library (Phase 2) |
-| `/rust`     | Rust library (Phase 2) |
-| `/tools`    | CLI and upgrade runner (later phases) |
+| `/go`       | Go library, module `github.com/wolpert/post/go` (ADR 0033) |
+| `/rust`     | Rust library, crate `post-envelope` (ADR 0034) |
+| `/tools`    | The cross-language interop matrix, provider-vector extraction; later the CLI and upgrade runner |
 | `/reports`  | Phase reports and survey evidence |
 | `/docs`     | The planning documents and the original agent prompt (historical) |
 
