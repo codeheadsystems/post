@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: 2026 The post authors
+// SPDX-License-Identifier: MIT
+//
+// Init script: resolves the sources and javadoc jars of every dependency the
+// way an IDE sync does (through ordinary, verified resolution), so that
+//   ./gradlew --write-verification-metadata sha256 --no-configuration-cache \
+//       -I gradle/ide-artifacts.gradle build :post:compileFuzzJava resolveIdeArtifacts
+// also records their checksums, and so that without --write-verification-metadata
+// it checks that an IDE sync will pass dependency verification.
+
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+allprojects {
+    tasks.register('resolveIdeArtifacts') {
+        description = 'Resolves sources and javadoc jars of every dependency, as an IDE sync does.'
+        doLast {
+            def ids = [] as Set
+            project.configurations.findAll { it.canBeResolved }.each { c ->
+                c.incoming.resolutionResult.allComponents.each { comp ->
+                    if (comp.id instanceof ModuleComponentIdentifier) {
+                        ids << comp.id
+                    }
+                }
+            }
+            int resolved = 0
+            def failures = []
+            ids.each { id ->
+                ['sources', 'javadoc'].each { classifier ->
+                    def conf = project.configurations.detachedConfiguration(
+                            project.dependencies.create("${id.group}:${id.module}:${id.version}:${classifier}@jar"))
+                    conf.transitive = false
+                    try {
+                        conf.resolve()
+                        resolved++
+                    } catch (Exception e) {
+                        def text = ([e] + (e.cause ? [e.cause] : [])).collect { it.message ?: '' }.join('\n')
+                        if (!text.contains('Could not find')) { // BOMs and the like publish no jars
+                            failures << "${id.displayName} ${classifier}: ${text.readLines().first()}"
+                        }
+                    }
+                }
+            }
+            if (!ids.isEmpty()) {
+                println "${project.path}: ${resolved} sources and javadoc jars resolved for ${ids.size()} components"
+            }
+            failures.each { println "  FAILED $it" }
+            if (failures) {
+                throw new GradleException("${failures.size()} sources or javadoc jars failed to resolve")
+            }
+        }
+    }
+}

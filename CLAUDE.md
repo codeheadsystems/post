@@ -104,13 +104,18 @@ cd java
 - Fuzz findings are written to `java/post/build/fuzz` as reproducers.
 
 Dependency versions live in `java/gradle/libs.versions.toml`; their SHA-256
-checksums are pinned in `java/gradle/verification-metadata.xml`. After changing
-a version, refresh the checksums, compare them with the publisher's, and
-review the diff:
+checksums are pinned in `java/gradle/verification-metadata.xml`, including the
+sources and javadoc jars that an IDE sync downloads (a plain build never
+fetches those, and an IDE sync fails verification without them). After
+changing a version, refresh the checksums, compare them with the publisher's
+(Maven Central's `.sha1` and `.sha256` files), and review the diff:
 
 ```sh
 cd java
-./gradlew --write-verification-metadata sha256 build :post:compileFuzzJava
+./gradlew --write-verification-metadata sha256 --no-configuration-cache \
+    -I gradle/ide-artifacts.gradle build :post:compileFuzzJava resolveIdeArtifacts
+# Then check that an IDE sync will pass verification:
+./gradlew --no-configuration-cache -I gradle/ide-artifacts.gradle resolveIdeArtifacts
 ```
 
 The provider conformance vectors in `tools/provider-vectors/data`, shared by
