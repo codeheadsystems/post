@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "post-envelope"
+version = "0.1.0"
+description = "post: post-quantum envelope encryption (spec v0.1, format_major 0). Pre-1.0; do not protect real data."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version = "1.87"
+readme = "README.md"
+keywords = ["cryptography", "encryption", "post-quantum", "hpke", "envelope"]
+categories = ["cryptography"]
+
+# Every dependency is pinned exactly (ADR 0034). Changing one requires the
+# provider conformance tests and the byte-for-byte vector tests to pass.
+[dependencies]
+hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "mlkem", "nistp", "aes", "hkdfsha2"] }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+hkdf = { version = "=0.13.0", default-features = false }
+hmac = { version = "=0.13.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+getrandom = { version = "=0.4.3", default-features = false }
+rand_core = { version = "=0.10.1", default-features = false }
+
+[features]
+# Exposes the header parser's re-encoding check to the cargo-fuzz targets in
+# rust/fuzz. It adds no test randomness and no test-only switch (ADR 0034).
+fuzzing = []
+
+[dev-dependencies]
+serde_json = "=1.0.154"
+post-registry-gen = { path = "../post-registry-gen" }
