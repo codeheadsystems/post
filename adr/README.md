@@ -1,0 +1,42 @@
+<!--
+SPDX-FileCopyrightText: 2026 The post authors
+SPDX-License-Identifier: MIT
+-->
+
+# Architecture decision records
+
+One file per decision, numbered in order. ADRs 0001 to 0017 record the
+decisions settled in the project plan, numbered as in the plan's decision
+table. Later ADRs record decisions made while building post.
+
+An accepted ADR is never edited to change its decision; a new ADR supersedes
+it. To add one, copy [`template.md`](template.md), take the next number, and
+add a line below. Every registry change needs an ADR.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-header-encoding-custom-binary.md) | Encode headers as custom length-prefixed binary | Accepted |
+| [0002](0002-native-library-per-language.md) | Build a native library per language | Accepted |
+| [0003](0003-tier-1-and-tier-2-languages.md) | Ship Java, Go and Rust first; Python, TypeScript and .NET after 1.0 | Accepted |
+| [0004](0004-name-post.md) | Name the project and the format post | Accepted |
+| [0005](0005-license-mit-with-spdx-headers.md) | License everything under MIT, with SPDX headers in every file | Accepted |
+| [0006](0006-default-wrap-suite-mlkem1024-p384.md) | Use hybrid MLKEM1024-P384 through HPKE as the default wrap suite | Accepted |
+| [0007](0007-no-x-wing-suite.md) | Do not define an X-Wing suite | Accepted |
+| [0008](0008-cnsa-profile-pure-mlkem1024.md) | Ship a CNSA 2.0 profile with pure ML-KEM-1024 | Accepted |
+| [0009](0009-psk-wrap-suite.md) | Ship a PSK wrap suite using HPKE PSK mode | Accepted |
+| [0010](0010-optional-mldsa87-signatures.md) | Offer optional ML-DSA-87 sender signatures | Accepted |
+| [0011](0011-chunk-size-per-object.md) | Choose the chunk size per object from a fixed set | Accepted |
+| [0012](0012-deprecation-window.md) | Keep suites Deprecated for at least 2 minor releases and 12 months | Accepted |
+| [0013](0013-recipient-keys-and-key-ids.md) | Identify recipients by raw public key and a thumbprint-style key ID | Accepted |
+| [0014](0014-fips-mode-via-bc-fips.md) | Offer a FIPS-only mode in Java once bc-fips covers ML-KEM | Accepted |
+| [0015](0015-cms-jwe-export-later.md) | Defer CMS and JWE export; never import | Accepted |
+| [0016](0016-spec-license-mit.md) | License the specification under MIT | Accepted |
+| [0017](0017-build-post-rather-than-adopt-tink.md) | Build post rather than adopt Tink, and borrow from it | Accepted |
+| [0018](0018-magic-bytes.md) | Start every object with the magic bytes C0 70 6F 0A | Accepted |
+| [0019](0019-registry-file-format.md) | Keep the registry as one JSON file with a JSON Schema | Accepted |
+| [0020](0020-size-limits.md) | Set hard size limits for every variable-length field | Accepted |
+| [0021](0021-java-build-setup.md) | Build the Java library with Gradle for a Java 21 baseline | Accepted |
+| [0022](0022-pin-bouncy-castle-and-check-providers.md) | Pin Bouncy Castle 1.87 and check it against upstream vectors | Accepted |
+| [0023](0023-test-only-deterministic-randomness.md) | Inject deterministic randomness only in test builds | Accepted |
+| [0024](0024-bind-body-and-stanzas-to-the-object.md) | Bind the body and the stanzas to the object, not to the header version | **Proposed** |
+| [0025](0025-signature-declaration-and-coverage.md) | Declare signatures inside the MAC and sign the body in a footer | **Proposed** |
