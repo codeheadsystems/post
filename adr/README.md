@@ -52,3 +52,4 @@ add a line below. Every registry change needs an ADR.
 | [0035](0035-interop-matrix-and-ci.md) | Run a cross-language interop matrix from one corpus, in CI | Accepted |
 | [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted |
 | [0037](0037-permissive-dependency-licenses.md) | Accept permissive licenses in dependency trees, never copyleft | Accepted |
+| [0038](0038-signature-verification-and-dependabot.md) | Verify Java dependency signatures, and let Dependabot propose updates | Accepted |

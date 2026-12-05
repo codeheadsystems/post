@@ -23,8 +23,9 @@ SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-# Rewritten by Gradle (--write-verification-metadata), so it cannot keep a header.
-path = ["java/gradle/verification-metadata.xml"]
+# Rewritten by Gradle (--write-verification-metadata, --export-keys), so they
+# cannot keep a header. The keyring holds the publishers' public keys.
+path = ["java/gradle/verification-metadata.xml", "java/gradle/verification-keyring.keys"]
 SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
 

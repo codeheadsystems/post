@@ -26,6 +26,10 @@ Signed-off-by: Your Name <you@example.com>
 branch, run `git rebase --signoff main`. Pull requests with unsigned commits
 cannot be merged.
 
+Dependabot pull requests (`.github/dependabot.yml`, ADR 0038) cannot carry a
+sign-off. The maintainer who merges one signs it off: squash-merge it with a
+`Signed-off-by` trailer for themselves in the merge commit message.
+
 ## Ground rules
 
 1. **Spec first.** A change to the wire format, key schedule, limits or error

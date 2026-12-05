@@ -103,23 +103,49 @@ cd java
   commit the vectors with the spec and code change.
 - Fuzz findings are written to `java/post/build/fuzz` as reproducers.
 
-Dependency versions live in `java/gradle/libs.versions.toml`; their SHA-256
-checksums are pinned in `java/gradle/verification-metadata.xml`, including what
-an IDE sync downloads and a plain build never does: every dependency's sources
-and javadoc jars, Gradle's source distribution, and the sources of the Kotlin
-version embedded in Gradle (for editing the `.kts` build scripts). Without
-them an IDE sync fails verification. After changing a dependency version or
-the Gradle wrapper version, refresh the checksums, compare them with the
-publisher's (Maven Central's `.sha1` and `.sha256` files, services.gradle.org
-for Gradle), and review the diff:
+Dependency versions live in `java/gradle/libs.versions.toml`. Gradle verifies
+every artifact it downloads (ADR 0038), including what an IDE sync downloads
+and a plain build never does (sources and javadoc jars, Gradle's source
+distribution, the Kotlin sources for the `.kts` scripts):
+
+- **Signatures:** `java/gradle/verification-metadata.xml` trusts one key per
+  publisher, for that publisher's group only, with no version. The public
+  keys are in `java/gradle/verification-keyring.keys`; key servers are
+  disabled, so builds use only that file.
+- **Checksums:** the current versions are also pinned by SHA-256.
+
+A routine version bump (by hand or by Dependabot) from a publisher whose key
+is already trusted needs no metadata change. To record the new version's
+checksums too, run the refresh below and review the diff.
+
+A new dependency, a new publisher or a rotated key fails verification
+("signed with key X ... isn't in your trusted keys" or "wasn't found"). Never
+trust a key because a build asks for it:
+
+1. Get the key (for example from `https://keyserver.ubuntu.com`) and check
+   its full fingerprint against the publisher's own site where it is
+   published, and that the same key signed the publisher's earlier releases.
+2. Run the refresh with `--export-keys` (it may add the key to the keyring,
+   or mark it ignored if no key server answers; then append the key to the
+   keyring by hand, as Gradle's docs describe).
+3. Trust the key for the publisher's group only, with `origin` and `reason`
+   attributes saying what was checked, and review the whole diff.
 
 ```sh
 cd java
-./gradlew --write-verification-metadata sha256 --no-configuration-cache \
+./gradlew --write-verification-metadata pgp,sha256 --export-keys --no-configuration-cache \
     -I gradle/ide-artifacts.gradle build :post:compileFuzzJava resolveIdeArtifacts
-# Then check that an IDE sync will pass verification:
-./gradlew --no-configuration-cache -I gradle/ide-artifacts.gradle resolveIdeArtifacts
+# Then check that a build and an IDE sync pass verification:
+./gradlew --no-configuration-cache -I gradle/ide-artifacts.gradle build resolveIdeArtifacts
 ```
+
+Never regenerate metadata to get past "Incorrect checksum" or "signature
+didn't match": find out why the bytes changed.
+
+Dependabot (`.github/dependabot.yml`) proposes weekly updates for Gradle, Cargo
+and GitHub Actions after a 7-day cooldown. A Bouncy Castle update fails
+`ProviderPinTest` on purpose (ADR 0022): review the provider conformance
+results and the vectors, then update the pin in the same pull request.
 
 The provider conformance vectors in `tools/provider-vectors/data`, shared by
 every library's provider conformance tests, come from

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+#
+# Version updates for the Java, Rust and GitHub Actions dependencies (ADR 0038).
+# Go uses the standard library only and has nothing to update.
+#
+# - Java: a new release signed by a key already trusted for its group (Gradle
+#   dependency verification, java/gradle/verification-metadata.xml) passes
+#   CI with no metadata change. A new dependency or a changed signing key
+#   fails CI until a maintainer reviews and trusts it.
+# - Every update waits 7 days after its release (security updates do not), so
+#   a compromised release has time to be noticed before a PR proposes it.
+# - Dependabot cannot add a DCO Signed-off-by; the maintainer signs off when
+#   merging (CONTRIBUTING.md).
+
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /java
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "Java"
+
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # The RustCrypto crates share trait crates (digest, cipher, ...) and
+      # usually have to move together.
+      rustcrypto:
+        patterns: [aes-gcm, hkdf, hmac, sha2, ml-dsa, subtle, zeroize, rand_core, getrandom]
+    commit-message:
+      prefix: "Rust"
+
+  - package-ecosystem: cargo
+    directory: /rust/fuzz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "Rust fuzz"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "CI"
