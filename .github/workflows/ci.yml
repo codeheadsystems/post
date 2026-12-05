@@ -19,6 +19,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Gradle reads Maven Central through Google's mirror first (java/settings.gradle.kts):
+  # Maven Central rate-limits shared runner addresses (HTTP 429). Dependency
+  # verification checks every artifact whichever repository serves it.
+  POST_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+
 jobs:
   reuse:
     name: REUSE licensing

@@ -142,6 +142,11 @@ cd java
 Never regenerate metadata to get past "Incorrect checksum" or "signature
 didn't match": find out why the bytes changed.
 
+CI sets `POST_MAVEN_MIRROR` so Gradle reads Google's Maven Central mirror first
+(`java/settings.gradle.kts`): Maven Central answers shared runner addresses
+with HTTP 429. Verification makes the mirror safe; it can only serve the
+bytes the publishers signed.
+
 Dependabot (`.github/dependabot.yml`) proposes weekly updates for Gradle, Cargo
 and GitHub Actions after a 7-day cooldown. A Bouncy Castle update fails
 `ProviderPinTest` on purpose (ADR 0022): review the provider conformance
