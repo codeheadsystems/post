@@ -27,3 +27,9 @@ SPDX-License-Identifier = "MIT"
 path = ["java/gradle/verification-metadata.xml"]
 SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Planning exports stored byte for byte as exported (see docs/README.md).
+path = ["docs/prompt.md", "docs/Multi-Language PQC Envelope Project Plan.md", "docs/PQC Envelope Encryption Risks and Target Architecture (Rev. 2) (export).md"]
+SPDX-FileCopyrightText = "2026 The post authors"
+SPDX-License-Identifier = "MIT"

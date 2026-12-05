@@ -113,6 +113,7 @@ Go (`/go`) and Rust (`/rust`) builds arrive in Phase 2.
 | `java/`     | Gradle build for the Java reference library |
 | `go/`, `rust/`, `tools/` | later phases |
 | `reports/`  | phase reports and survey evidence |
+| `docs/`     | planning documents and the original prompt (`prompt.md`); historical, not maintained |
 
 ## Pinned external references
 

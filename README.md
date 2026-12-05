@@ -41,6 +41,7 @@ libraries that prove themselves by passing those vectors.
 | `/rust`     | Rust library (Phase 2) |
 | `/tools`    | CLI and upgrade runner (later phases) |
 | `/reports`  | Phase reports and survey evidence |
+| `/docs`     | The planning documents and the original agent prompt (historical) |
 
 ## Building
 
