@@ -11,8 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.codeheadsystems.post.tools.json.Json;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.security.SecureRandomSpi;
 import java.util.List;
@@ -50,9 +51,8 @@ import org.junit.jupiter.api.Test;
 class ProviderConformanceTest {
 
     static Map<String, Object> resource(String name) throws IOException {
-        try (InputStream in = ProviderConformanceTest.class.getResourceAsStream("/provider-vectors/" + name)) {
-            return Json.asObject(Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
-        }
+        Path file = Path.of(System.getProperty("post.provider.vectors.dir"), name);
+        return Json.asObject(Json.parse(Files.readString(file, StandardCharsets.UTF_8)));
     }
 
     static byte[] hex(Map<String, Object> m, String key) {

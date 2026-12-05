@@ -5,8 +5,10 @@ SPDX-License-Identifier: MIT
 
 # Provider conformance vectors
 
-Subsets of upstream test vectors that `ProviderConformanceTest` runs against
-the pinned Bouncy Castle release (ADR 0022). They were extracted by
+Subsets of upstream test vectors that each library's provider conformance
+tests run against its pinned crypto providers (ADR 0022): Java's
+`ProviderConformanceTest` against Bouncy Castle, and the Go and Rust
+equivalents against their providers. They were extracted by
 `tools/provider-vectors/extract.py` from the files that
 `reports/phase0-evidence/run.sh` downloads and checks by SHA-256. Each file
 keeps its upstream license.

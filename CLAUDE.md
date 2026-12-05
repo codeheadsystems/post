@@ -108,8 +108,9 @@ cd java
 ./gradlew --write-verification-metadata sha256 build :post:compileFuzzJava
 ```
 
-The provider conformance vectors in `java/post/src/test/resources/provider-vectors`
-come from `tools/provider-vectors/extract.py` run over the inputs that
+The provider conformance vectors in `tools/provider-vectors/data`, shared by
+every library's provider conformance tests, come from
+`tools/provider-vectors/extract.py` run over the inputs that
 `reports/phase0-evidence/run.sh` downloads and checks.
 
 Go (`/go`) and Rust (`/rust`) builds arrive in Phase 2.

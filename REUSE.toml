@@ -41,23 +41,23 @@ SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
 
 # Provider conformance vectors (ADR 0022): subsets of upstream vectors that keep
-# their upstream licenses. Provenance: java/post/src/test/resources/provider-vectors/README.md.
+# their upstream licenses. Provenance: tools/provider-vectors/data/README.md.
 [[annotations]]
-path = ["java/post/src/test/resources/provider-vectors/hpke-pq-05.json", "java/post/src/test/resources/provider-vectors/rfc9180-psk.json"]
+path = ["tools/provider-vectors/data/hpke-pq-05.json", "tools/provider-vectors/data/rfc9180-psk.json"]
 SPDX-FileCopyrightText = "IETF Trust and the persons identified as the document authors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = ["java/post/src/test/resources/provider-vectors/hpke-psk-cross-check.json"]
+path = ["tools/provider-vectors/data/hpke-psk-cross-check.json"]
 SPDX-FileCopyrightText = ["2026 The post authors", "IETF Trust and the persons identified as the document authors"]
 SPDX-License-Identifier = "MIT AND BSD-3-Clause"
 
 [[annotations]]
-path = ["java/post/src/test/resources/provider-vectors/mldsa87-acvp.json"]
+path = ["tools/provider-vectors/data/mldsa87-acvp.json"]
 SPDX-FileCopyrightText = "National Institute of Standards and Technology"
 SPDX-License-Identifier = "NIST-Software"
 
 [[annotations]]
-path = ["java/post/src/test/resources/provider-vectors/wycheproof-*.json"]
+path = ["tools/provider-vectors/data/wycheproof-*.json"]
 SPDX-FileCopyrightText = "Google LLC and the Wycheproof authors"
 SPDX-License-Identifier = "Apache-2.0"
