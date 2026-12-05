@@ -82,23 +82,35 @@ to Maven Central the first time. Everything else comes from the Gradle wrapper.
 
 ```sh
 cd java
-./gradlew build            # compile, run all tests, check dependency hashes
-./gradlew test             # tests only
-./gradlew test --tests 'com.codeheadsystems.post.*'   # a subset
+./gradlew build                     # generate registry code, compile, all tests, jar checks
+./gradlew :post:test                # tests only (vectors, provider conformance, round trips)
+./gradlew :post:test --tests 'com.codeheadsystems.post.VectorTest'   # a subset
+./gradlew :post:generateVectors     # rewrite ../vectors and the fuzz seeds (must be byte-identical)
+./gradlew :post:fuzz -PfuzzSeconds=600   # Jazzer on the header parser
+./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180   # body reader
 ```
+
+- Registry constants (`WrapSuite`, `ContentSuite`, `SignatureSuite`, ...) are
+  generated from `registry/post-registry.json` by `:post:generateRegistry`
+  into `java/post/build/generated`. Edit the registry, never the output.
+- `VectorsUpToDateTest` fails if the committed vectors differ from a fresh
+  generation. After an intended format change, run `generateVectors` and
+  commit the vectors with the spec and code change.
+- Fuzz findings are written to `java/post/build/fuzz` as reproducers.
 
 Dependency versions live in `java/gradle/libs.versions.toml`; their SHA-256
 checksums are pinned in `java/gradle/verification-metadata.xml`. After changing
-a version, refresh the checksums and review the diff:
+a version, refresh the checksums, compare them with the publisher's, and
+review the diff:
 
 ```sh
 cd java
-./gradlew --write-verification-metadata sha256 help
+./gradlew --write-verification-metadata sha256 build :post:compileFuzzJava
 ```
 
-Phase 1 adds these tasks (documented here once they exist): registry code
-generation, vector generation (`/vectors`, byte-identical on regeneration),
-and the Jazzer fuzz target for the header parser.
+The provider conformance vectors in `java/post/src/test/resources/provider-vectors`
+come from `tools/provider-vectors/extract.py` run over the inputs that
+`reports/phase0-evidence/run.sh` downloads and checks.
 
 Go (`/go`) and Rust (`/rust`) builds arrive in Phase 2.
 
@@ -106,7 +118,7 @@ Go (`/go`) and Rust (`/rust`) builds arrive in Phase 2.
 
 | Path        | Contents |
 | ----------- | -------- |
-| `spec/`     | `post.md` (from Phase 1), `threat-model.md` |
+| `spec/`     | `post.md` (the specification), `threat-model.md` |
 | `registry/` | registry JSON, its schema, per-language generators |
 | `vectors/`  | JSON vectors consumed by every library |
 | `adr/`      | decision records; index in `adr/README.md` |

@@ -11,3 +11,5 @@ Phase reports and the evidence behind them.
   Java, Go and Rust.
 - [`phase0-evidence/`](phase0-evidence/): the harnesses used to check providers
   against upstream test vectors, so the survey can be reproduced.
+- [`phase1-report.md`](phase1-report.md): what Phase 1 built, the gate,
+  deviations from the prompt, and open issues for Phase 2.
