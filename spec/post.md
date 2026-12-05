@@ -838,39 +838,57 @@ detail. In summary:
 
 ### 15.1 Vector files
 
-All vectors are JSON (UTF-8, LF), in `/vectors`, with byte strings in
-lower-case hex. Every file has the top-level members `format`, `version`,
-`spec_version` and `vectors`.
+All vectors are JSON (UTF-8, LF), in `/vectors`. Byte strings are lower-case
+hex, suite IDs are strings such as `"0x0001"`, lengths and numbers are JSON
+numbers, and an absent value is `null`. Every file has the top-level members
+`format`, `version`, `spec_version` and `license`. `kat.json`,
+`negative.json` and `upgrade.json` also have `registry_version` and
+`vectors`, a list in which every vector has an `id` and a `description`.
 
-- `keys.json` lists every test key by name: recipient keys (`wrap_suite`,
-  `private_seed`, `public_key`, `psk_identifier`, `psk`, `key_id`) and signer
-  keys (`signature_suite`, `private_seed`, `public_key`, `key_id`).
-- `kat.json`, known-answer vectors. Each has `recipients` and `signer` (key
-  names), `chunk_size_exp`, `extensions`, `plaintext`, `inputs` (`object_id`,
-  `dek`, `stanza_ikme`: the HPKE encapsulation randomness `ikmE` of each
-  stanza in wire order, as defined by draft-ietf-hpke-pq-05 Appendix A;
-  `signature_rnd`: the 32-byte ML-DSA randomness), `intermediates` (object
-  context, `H_OC`, `K_hdr`, `K_body`, stanza `info`, header length, header MAC,
-  signature message) and `object`. A conforming library MUST decrypt `object`
-  to `plaintext` with the keys in `decrypt_with` under `policy`. A library that
-  can derandomize every random input of the object (each stanza's
-  encapsulation and, if signed, ML-DSA signing) SHOULD also reproduce `object`
-  byte for byte from the inputs; a library that cannot SHOULD check that the
-  header MAC and the body it computes from `dek` and `object_id` match.
+- `keys.json` has `recipients` and `signers`, every test key by `name`.
+  Recipient keys: `wrap_suite`, `private_seed`, `public_key`,
+  `psk_identifier` and `psk` (both `null` except for PSK suites), `key_id`.
+  Signer keys: `signature_suite`, `private_seed`, `public_key`, `key_id`.
+- `kat.json`, known-answer vectors: `recipients` and `signer` (key names;
+  `signer` is `null` for unsigned objects), `decrypt_with` (the keys the
+  reader holds), `policy` (section 15.2), `chunk_size_exp`, `extensions`
+  (each `{number, critical, value}`, in wire order), `plaintext`, `inputs`,
+  `intermediates` and `object`.
+  - `inputs`: `object_id`; `dek`; `stanza_ikme`, the HPKE encapsulation
+    randomness `ikmE` of each stanza in wire order, as defined by
+    draft-ietf-hpke-pq-05 Appendix A; `signature_rnd`, the 32-byte ML-DSA
+    randomness (`null` if unsigned).
+  - `intermediates` (section 6): `object_context`, `object_context_hash`,
+    `stanza_info`, `k_hdr`, `k_body`, `header_length`, `header_mac`,
+    `signature_message` (`null` if unsigned).
+  - A conforming library MUST decrypt `object` to `plaintext` holding the keys
+    in `decrypt_with` under `policy`, and, if `signer` is not `null`, report
+    that key as the verified signer.
+  - A library that can derandomize every random input of the object (each
+    stanza's encapsulation and, if signed, ML-DSA signing) SHOULD also
+    reproduce `object` byte for byte from `inputs`. To do so it needs test-only
+    switches to write the vector's raw `extensions` and the test-only suite. A
+    library that cannot derandomize every input SHOULD check that the header
+    MAC and the body it computes from `dek` and `object_id` match.
+- `negative.json`: each vector has `decrypt_with`, `policy`, `expected_error`
+  (`format`, `policy`, `key-unavailable` or `authentication`) and `object`. A
+  conforming library MUST fail with exactly that error type, also when the
+  object arrives in small pieces.
+- `upgrade.json`: re-wrap vectors with `operation` (`"rewrap"`), `source`,
+  `source_policy`, `decrypt_with` (the keys that read `source`),
+  `new_recipients`, `signer` (or `null`), `expected_policy`, `inputs`
+  (`stanza_ikme`, `signature_rnd`), `plaintext` and `expected`. A conforming
+  library MUST decrypt `source` to `plaintext` holding `decrypt_with` under
+  `source_policy`, and decrypt `expected` to `plaintext` holding the first of
+  `new_recipients` (and `signer`, if not `null`) under `expected_policy`. A
+  library that can derandomize SHOULD reproduce `expected` byte for byte by
+  re-wrapping `source`.
 - `ikmE` layouts: ML-KEM-1024 (KEM 0x0042) takes 32 bytes, the ML-KEM
   encapsulation randomness `m`. MLKEM1024-P384 (KEM 0x0051) takes 80 bytes:
   `m`, then the 48-byte seed of the ephemeral P-384 key. MLKEM768-P256
   (KEM 0x0050) takes 160 bytes: `m`, then 128 bytes from which the ephemeral
-  P-256 key is sampled.
-- `negative.json`: each vector has `object`, `decrypt_with`, `policy` and
-  `expected_error` (`format`, `policy`, `key-unavailable` or
-  `authentication`). A conforming library MUST fail with exactly that error
-  type.
-- `upgrade.json`: re-wrap vectors with `source`, `source_policy`,
-  `decrypt_with`, `new_recipients`, `signer`, `inputs` (`stanza_ikme`,
-  `signature_rnd`), `expected` and `plaintext`. A conforming library MUST
-  decrypt `expected` to `plaintext`; one that can derandomize SHOULD reproduce
-  `expected` byte for byte.
+  P-256 key is sampled in 32-byte candidates. Treat `ikmE` as a stream: an
+  implementation whose rejection sampling succeeds early reads only a prefix.
 
 ### 15.2 Named policies
 
@@ -880,6 +898,15 @@ lower-case hex. Every file has the top-level members `format`, `version`,
 | `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
 | `require-signature` | The default policy, plus a required signature. |
 | `upgrade-source` | Every known suite in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
+
+Libraries MAY offer more presets. A library that offers presets with the
+following names MUST give them these meanings, so that a policy name means the
+same in every language:
+
+| Name | Policy |
+| --- | --- |
+| `strict` | The default policy, with Active suites only. |
+| `cnsa` | The default policy, restricted to W-0x0003, C-0x0001 and S-0x0001 (the CNSA 2.0 profile, ADR 0008). |
 
 ### 15.3 Claiming conformance
 
@@ -931,5 +958,6 @@ regeneration.
   schedule or the vectors. The scope of the four error types (7.4); writer
   rules for suite states (7.1, 11.3, 11.4, 12.2; ADR 0036); key-provider
   answers for another key ID or suite (7.2, 9); the DEK length check (7.2);
-  rejection of seeds whose sampling fails (8.1); the `ikmE` layouts and what
-  a library that cannot derandomize checks (15.1).
+  rejection of seeds whose sampling fails (8.1); the `ikmE` layouts, what a
+  library that cannot derandomize checks, and the exact JSON members of every
+  vector file (15.1); the `strict` and `cnsa` presets (15.2).
