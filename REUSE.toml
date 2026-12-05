@@ -33,3 +33,9 @@ SPDX-License-Identifier = "MIT"
 path = ["docs/prompt.md", "docs/Multi-Language PQC Envelope Project Plan.md", "docs/PQC Envelope Encryption Risks and Target Architecture (Rev. 2) (export).md"]
 SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Fuzz seed headers written by the vector generator.
+path = ["java/post/src/fuzz/seeds/*.bin"]
+SPDX-FileCopyrightText = "2026 The post authors"
+SPDX-License-Identifier = "MIT"

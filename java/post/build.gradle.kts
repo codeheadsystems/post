@@ -94,6 +94,8 @@ tasks.test {
     val registry = registryFile
     systemProperty("post.vectors.dir", vectors.asFile.absolutePath)
     systemProperty("post.registry.file", registry.asFile.absolutePath)
+    val fuzzSeeds = layout.projectDirectory.dir("src/fuzz/seeds")
+    systemProperty("post.fuzz.seeds.dir", fuzzSeeds.asFile.absolutePath)
     inputs.dir(vectors)
     inputs.file(registry)
     maxHeapSize = "1g"
