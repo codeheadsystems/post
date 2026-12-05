@@ -5,6 +5,7 @@ package post
 
 import (
 	"bytes"
+	"errors"
 	"io"
 )
 
@@ -120,7 +121,11 @@ func (r *Reader) Close() error {
 	r.pt = nil
 	r.or.close()
 	if r.err == nil && !r.complete {
-		r.err = ErrAuthentication // reading after Close fails
+		r.err = errReaderClosed
 	}
 	return nil
 }
+
+// errReaderClosed is returned by Read after Close on an incomplete Reader. It
+// is a usage error, not a property of the object.
+var errReaderClosed = errors.New("post: read after close")
