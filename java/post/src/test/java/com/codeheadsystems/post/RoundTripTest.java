@@ -183,4 +183,45 @@ class RoundTripTest {
         LocalKeyProvider nobody = LocalKeyProvider.builder().recipientPrivateKey(hybrid2).build();
         assertThrows(PostKeyUnavailableException.class, () -> Decryptor.builder(nobody).build().decrypt(object));
     }
+
+    @Test
+    void anExceptionFromTheSourceEndsTheStream() throws Exception {
+        byte[] pt = random(5 * 4096);
+        byte[] object = Encryptor.builder(keys).recipients(List.of(hybrid.keyId())).chunkSizeExp(12).build().encrypt(pt);
+        int failAt = Inspector.inspect(object).headerLength() + 4096 + 16;
+        // A source that throws once after the first chunk, then would continue.
+        java.io.InputStream throwing = new java.io.InputStream() {
+            private int position;
+            private boolean thrown;
+
+            @Override
+            public int read() throws java.io.IOException {
+                byte[] one = new byte[1];
+                return read(one, 0, 1) < 0 ? -1 : one[0] & 0xFF;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws java.io.IOException {
+                if (!thrown && position >= failAt) {
+                    thrown = true;
+                    throw new java.io.IOException("source failed");
+                }
+                if (position == object.length) {
+                    return -1;
+                }
+                int n = Math.min(Math.min(len, 1000), object.length - position);
+                System.arraycopy(object, position, b, off, n);
+                position += n;
+                return n;
+            }
+        };
+        try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(throwing)) {
+            assertArrayEquals(java.util.Arrays.copyOf(pt, 4096), in.readNBytes(4096));
+            java.io.IOException first = assertThrows(java.io.IOException.class, () -> in.readNBytes(4096));
+            assertEquals("source failed", first.getMessage());
+            assertThrows(java.io.IOException.class, in::read); // does not resume
+            assertThrows(java.io.IOException.class, in::read);
+            assertFalse(in.isComplete());
+        }
+    }
 }

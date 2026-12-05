@@ -15,8 +15,9 @@ import java.util.Optional;
  * and the chunk tags, but not yet complete and not yet sender-authenticated;
  * callers that need either must wait for end of stream.
  *
- * <p>After any failure every further read throws the same type of exception.
- * Closing the stream closes the source.
+ * <p>After any failure every further read throws the same type of exception;
+ * this includes an exception from the source, after which the stream does not
+ * resume. Closing the stream closes the source.
  */
 public final class DecryptingInputStream extends InputStream {
 
@@ -27,6 +28,7 @@ public final class DecryptingInputStream extends InputStream {
     private int position;
     private boolean finished;
     private Fail failure;
+    private boolean inputFailed;
     private boolean closed;
 
     DecryptingInputStream(InputStream source, ObjectReader reader) {
@@ -61,6 +63,9 @@ public final class DecryptingInputStream extends InputStream {
         if (closed) {
             throw new IOException("stream closed");
         }
+        if (inputFailed) {
+            throw new IOException("the source failed earlier");
+        }
         while (position == current.length) {
             if (finished) {
                 return false;
@@ -79,6 +84,13 @@ public final class DecryptingInputStream extends InputStream {
                 current = new byte[0];
                 position = 0;
                 throw f.toPublic();
+            } catch (IOException e) {
+                // The source's own exception passes through once (spec 7.4);
+                // the stream never resumes after it (spec 7.2).
+                inputFailed = true;
+                current = new byte[0];
+                position = 0;
+                throw e;
             }
         }
         return true;

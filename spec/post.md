@@ -512,7 +512,9 @@ Streaming rules:
   authenticated by the header MAC and the chunk tags but may be a prefix
   (truncation), and is not yet authenticated by the signer. Applications that
   must act only on complete or signed content MUST wait for success.
-- After any failure the reader MUST NOT release further plaintext.
+- After any failure, including an error from the input stream, the reader
+  MUST NOT release further plaintext and MUST NOT report success; it does not
+  resume reading.
 - If several stanzas are addressed to keys the reader holds, the reader MAY try
   them in any order; any DEK that verifies the header MAC is the DEK.
 
@@ -957,7 +959,8 @@ regeneration.
   Rust libraries from this text; no change to the wire format, the key
   schedule or the vectors. The scope of the four error types (7.4); writer
   rules for suite states (7.1, 11.3, 11.4, 12.2; ADR 0036); key-provider
-  answers for another key ID or suite (7.2, 9); the DEK length check (7.2);
+  answers for another key ID or suite (7.2, 9); the DEK length check and an
+  input-stream error ending the read (7.2);
   rejection of seeds whose sampling fails (8.1); the `ikmE` layouts, what a
   library that cannot derandomize checks, and the exact JSON members of every
   vector file (15.1); the `strict` and `cnsa` presets (15.2).
