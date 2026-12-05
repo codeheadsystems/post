@@ -47,6 +47,8 @@ pub(crate) struct ObjectReader<R: Read> {
     eof: bool,
     done: bool,
     failed: Option<Error>,
+    /// The kind of an error the input returned; once set, every read fails.
+    input_failed: Option<io::ErrorKind>,
 }
 
 /// The DEK from the first stanza the key provider can open whose DEK
@@ -154,6 +156,7 @@ impl<R: Read> ObjectReader<R> {
             eof: false,
             done: false,
             failed: None,
+            input_failed: None,
         })
     }
 
@@ -194,10 +197,18 @@ impl<R: Read> ObjectReader<R> {
 
     /// The next authenticated chunk, or `None` after the final one. The
     /// final chunk is returned only after the signature, if verified, has
-    /// verified.
+    /// verified. After any failure, including an error from the input
+    /// (other than `Interrupted`, which is retried), every call fails (spec
+    /// section 7.2).
     pub(crate) fn next_chunk(&mut self) -> Result<Option<Chunk>, Fail> {
         if let Some(e) = self.failed {
             return Err(e.into());
+        }
+        if let Some(kind) = self.input_failed {
+            return Err(Fail::Io(io::Error::new(
+                kind,
+                "post: the input failed earlier",
+            )));
         }
         if self.done {
             return Ok(None);
@@ -206,6 +217,10 @@ impl<R: Read> ObjectReader<R> {
             Err(Fail::Post(e)) => {
                 self.failed = Some(e);
                 Err(e.into())
+            }
+            Err(Fail::Io(e)) => {
+                self.input_failed = Some(e.kind());
+                Err(Fail::Io(e))
             }
             other => other,
         }
@@ -304,7 +319,10 @@ impl<P: KeyProvider> Decryptor<P> {
     }
 
     /// Decrypts an object held in memory. Returns the plaintext only if the
-    /// whole object, including any verified signature, authenticates.
+    /// whole object, including any verified signature, authenticates. A
+    /// signature is verified only if the key provider holds its verification
+    /// key; use a policy that requires signatures, or a reader and
+    /// [`DecryptingReader::verified_signer`], to insist on it.
     pub fn decrypt(&self, object: &[u8]) -> Result<Vec<u8>, Error> {
         let mut reader = self
             .reader(object)
@@ -324,7 +342,9 @@ impl<P: KeyProvider> Decryptor<P> {
 /// and reports end of stream (`Ok(0)`) only after that. Plaintext returned
 /// before the end may still be a truncated prefix: applications that must
 /// act only on complete content wait for the end of stream (or check
-/// [`DecryptingReader::is_complete`]). After an error, every read fails.
+/// [`DecryptingReader::is_complete`]). After any error, including
+/// one from the input (other than `Interrupted`, which is retried), every read
+/// fails; the input must be a blocking reader.
 pub struct DecryptingReader<R: Read> {
     inner: ObjectReader<R>,
     out: Vec<u8>,
@@ -333,7 +353,11 @@ pub struct DecryptingReader<R: Read> {
 }
 
 impl<R: Read> DecryptingReader<R> {
-    /// Whether the final chunk and any signature have verified.
+    /// Whether the final chunk, and the signature if this reader verifies
+    /// it, have verified. A signed object whose verification key the key
+    /// provider does not hold completes without its signature checked,
+    /// unless the policy requires a signature; [`Self::verified_signer`]
+    /// tells the two cases apart.
     pub fn is_complete(&self) -> bool {
         self.complete
     }

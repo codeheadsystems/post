@@ -13,7 +13,9 @@ pub(crate) const SEED_LENGTH: usize = 32;
 /// The expanded signing key for a 32-byte seed `xi` (FIPS 204 Algorithm 6).
 /// Zeroized on drop by the `ml-dsa` crate.
 pub(crate) fn signing_key(seed: &[u8; SEED_LENGTH]) -> ExpandedSigningKey<MlDsa87> {
-    ExpandedSigningKey::from_seed(&(*seed).into())
+    let mut xi = zeroize::Zeroizing::new(ml_dsa::Seed::default());
+    xi.copy_from_slice(seed);
+    ExpandedSigningKey::from_seed(&xi)
 }
 
 pub(crate) fn public_key_bytes(sk: &ExpandedSigningKey<MlDsa87>) -> Vec<u8> {

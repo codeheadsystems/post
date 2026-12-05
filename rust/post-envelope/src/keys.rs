@@ -380,9 +380,12 @@ impl SignerPrivateKey {
     /// A signing key from its 32-byte seed.
     pub fn from_seed(suite: SignatureSuite, seed: &[u8]) -> Result<SignerPrivateKey, ConfigError> {
         check_signature_suite(suite)?;
-        let seed: [u8; mldsa_ops::SEED_LENGTH] =
-            seed.try_into().map_err(|_| ConfigError::InvalidKey)?;
-        let seed = Zeroizing::new(seed);
+        if seed.len() != mldsa_ops::SEED_LENGTH {
+            return Err(ConfigError::InvalidKey);
+        }
+        let mut copy = Zeroizing::new([0u8; mldsa_ops::SEED_LENGTH]);
+        copy.copy_from_slice(seed);
+        let seed = copy;
         let sk = mldsa_ops::signing_key(&seed);
         let encoded = mldsa_ops::public_key_bytes(&sk);
         let public = SignerPublicKey::build(suite, encoded, sk.verifying_key());
