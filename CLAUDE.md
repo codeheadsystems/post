@@ -104,11 +104,14 @@ cd java
 - Fuzz findings are written to `java/post/build/fuzz` as reproducers.
 
 Dependency versions live in `java/gradle/libs.versions.toml`; their SHA-256
-checksums are pinned in `java/gradle/verification-metadata.xml`, including the
-sources and javadoc jars that an IDE sync downloads (a plain build never
-fetches those, and an IDE sync fails verification without them). After
-changing a version, refresh the checksums, compare them with the publisher's
-(Maven Central's `.sha1` and `.sha256` files), and review the diff:
+checksums are pinned in `java/gradle/verification-metadata.xml`, including what
+an IDE sync downloads and a plain build never does: every dependency's sources
+and javadoc jars, Gradle's source distribution, and the sources of the Kotlin
+version embedded in Gradle (for editing the `.kts` build scripts). Without
+them an IDE sync fails verification. After changing a dependency version or
+the Gradle wrapper version, refresh the checksums, compare them with the
+publisher's (Maven Central's `.sha1` and `.sha256` files, services.gradle.org
+for Gradle), and review the diff:
 
 ```sh
 cd java
