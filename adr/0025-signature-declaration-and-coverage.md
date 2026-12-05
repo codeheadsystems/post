@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0025. Declare signatures inside the MAC and sign the body in a footer
 
-- **Status:** **Proposed** (needs the maintainer's decision: it changes the v0.1 wire format)
+- **Status:** **Proposed**, partly decided (the declaration is agreed; what the signature covers is open)
 - **Date:** 2026-12-05
 - **Related:** ADR 0010, ADR 0024, spec/threat-model.md (T9)
 
@@ -62,4 +62,18 @@ body or make two passes; not streaming.
 
 ## Decision
 
-Pending. Recommendation: option A.
+**Agreed (maintainer, 2026-12-05):** the signature is declared inside the
+MAC-covered header. `sig_suite_id` (u16, `0x0000` for unsigned) and, when
+non-zero, `signer_key_id` sit after the recipients and before the header MAC.
+This is common to options A and B and closes the stripping problem.
+
+**Open:** what the signature covers and where it sits.
+
+- Option A: a footer after the final chunk, covering the header and the body.
+  Closes insider forgery; the reader holds back the footer bytes while
+  streaming and reports success only after the signature verifies.
+- Option B: right after the header MAC, covering the header only. Simpler;
+  signatures then authenticate the sender against non-recipients only, and
+  the spec must say so.
+
+Recommendation: option A.

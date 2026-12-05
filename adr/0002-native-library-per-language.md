@@ -35,6 +35,6 @@ parser.
 - The format layer (parser, key schedule, chunking, policy) is written once per
   language, so it must stay small.
 - Platform gaps are handled per suite. The Phase 0 survey found that Go's
-  standard library has the HPKE KEMs post needs but no HPKE PSK mode; how Go
-  supports W-0x0002 is a Phase 2 decision (see the survey report).
+  standard library has the HPKE KEMs post needs but no HPKE PSK mode; ADR 0026
+  decides how Go supports W-0x0002.
 - FIPS-validated providers stay reachable on each platform (ADR 0014).

@@ -238,11 +238,12 @@ anyone who has a recipient's public key can create a valid object for it.
 **Mitigations.** Optional ML-DSA-87 signatures (ADR 0010); reader policy can
 require a signature from a given signer.
 
-**Open issue (ADR 0025, Proposed).** As proposed for v0.1, the signature sits
-outside the header MAC, so anyone can strip it, and it covers only the header,
-so any recipient of a multi-recipient object can replace the body under the
-sender's valid signature. ADR 0025 recommends declaring the signature inside
-the MAC-covered header and signing header and body in a footer.
+**Decided (ADR 0025).** The signature is declared inside the MAC-covered
+header, so stripping it breaks the header MAC.
+
+**Open issue (ADR 0025).** If the signature covers only the header, any
+recipient of a multi-recipient object can replace the body under the sender's
+valid signature. ADR 0025 recommends signing header and body in a footer.
 
 ### T10. Key and nonce misuse
 

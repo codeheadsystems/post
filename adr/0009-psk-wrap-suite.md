@@ -37,6 +37,6 @@ and a PSK recipient's key ID identifies the pair (public key, PSK).
   the PSK key schedule against all RFC 9180 PSK vectors) and by agreement of
   three independent implementations (Bouncy Castle 1.87, Rust `hpke` 0.15.2,
   `hpke-rs` 0.8.1). post's own W-0x0002 vectors become the reference.
-- **Open for Phase 2:** Go's standard library `crypto/hpke` has no PSK mode and
-  does not expose KEM encapsulation, so Go cannot build W-0x0002 on it. See the
-  survey report for the options.
+- Go's standard library `crypto/hpke` has no PSK mode and does not expose KEM
+  encapsulation, so Go cannot build W-0x0002 on it. Resolved by ADR 0026: Go
+  implements this suite on standard-library primitives.

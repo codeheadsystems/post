@@ -172,6 +172,11 @@ Sources: <https://crates.io/crates/hpke>, <https://crates.io/crates/hpke-rs>,
 
 ## 5. Decisions put in doubt
 
+> **Outcome (2026-12-05):** the maintainer accepted the recommendation in
+> 5.1 (ADR 0026) and option A of ADR 0024. For ADR 0025 the maintainer agreed
+> to declare the signature inside the MAC-covered header; what the signature
+> covers is still open.
+
 ### 5.1 Decision 9 (PSK suite in v1) in Go
 
 Go's standard library cannot produce or open a W-0x0002 stanza, and cannot be
