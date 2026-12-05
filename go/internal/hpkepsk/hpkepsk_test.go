@@ -66,7 +66,7 @@ type hpkeVector struct {
 	Exports        []export     `json:"exports"`
 }
 
-func load(t *testing.T, name string, v any) {
+func load(t testing.TB, name string, v any) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(providerDir, name))
 	if err != nil {
@@ -77,7 +77,7 @@ func load(t *testing.T, name string, v any) {
 	}
 }
 
-func unhex(t *testing.T, s string) []byte {
+func unhex(t testing.TB, s string) []byte {
 	t.Helper()
 	b, err := hex.DecodeString(s)
 	if err != nil {

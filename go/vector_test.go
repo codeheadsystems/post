@@ -77,7 +77,7 @@ type vectorFile[V any] struct {
 	Vectors     []V    `json:"vectors"`
 }
 
-func loadVectors[V any](t *testing.T, name, format string) []V {
+func loadVectors[V any](t testing.TB, name, format string) []V {
 	t.Helper()
 	var f vectorFile[V]
 	loadJSON(t, filepath.Join(vectorsDir, name), &f)
