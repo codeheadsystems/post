@@ -107,6 +107,9 @@ fn find_dek<P: KeyProvider>(
     })
 }
 
+/// The size of the scratch buffer `fill` reads into.
+const FILL_SCRATCH: usize = 16 * 1024;
+
 impl<R: Read> ObjectReader<R> {
     /// Parses the header, applies the policy, and finds the DEK (spec
     /// section 7.2, up to the body).
@@ -168,22 +171,22 @@ impl<R: Read> ObjectReader<R> {
         self.verify.as_ref()
     }
 
-    /// Reads until `need` bytes are buffered or the input ends.
+    /// Reads until `need` bytes are buffered or the input ends. The cost is
+    /// proportional to the bytes read, however small the input's reads are:
+    /// each read lands in a fixed scratch buffer and only what arrived is
+    /// appended.
     fn fill(&mut self, need: usize) -> io::Result<()> {
+        if self.buf.len() < need {
+            self.buf.reserve(need - self.buf.len());
+        }
+        let mut scratch = [0u8; FILL_SCRATCH];
         while !self.eof && self.buf.len() < need {
-            let start = self.buf.len();
-            self.buf.resize(need, 0);
-            match self.input.read(&mut self.buf[start..]) {
-                Ok(0) => {
-                    self.buf.truncate(start);
-                    self.eof = true;
-                }
-                Ok(n) => self.buf.truncate(start + n),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => self.buf.truncate(start),
-                Err(e) => {
-                    self.buf.truncate(start);
-                    return Err(e);
-                }
+            let want = (need - self.buf.len()).min(FILL_SCRATCH);
+            match self.input.read(&mut scratch[..want]) {
+                Ok(0) => self.eof = true,
+                Ok(n) => self.buf.extend_from_slice(&scratch[..n.min(want)]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(())

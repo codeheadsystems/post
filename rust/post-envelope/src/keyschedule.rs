@@ -144,6 +144,18 @@ pub(crate) fn key_id(
 mod tests {
     use super::*;
 
+    /// The keyed HMAC state behind K_hdr and the HKDF PRK behind K_body and
+    /// K_hdr must erase themselves on drop (spec section 6.8). Both
+    /// `Hmac<Sha384>` and `Hkdf<Sha384>` keep that state in two SHA-384 block
+    /// cores (inner and outer), which erase themselves on drop only with the
+    /// `zeroize` feature of `sha2`; this fails to compile if it is lost.
+    #[test]
+    fn keyed_hash_state_zeroizes_on_drop() {
+        fn zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        zeroize_on_drop::<<Sha384 as hmac::digest::block_api::EagerHash>::Core>();
+        zeroize_on_drop::<Sha384>();
+    }
+
     #[test]
     fn labels_match_the_spec_hex() {
         // Spec section 6.1.
