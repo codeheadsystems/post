@@ -15,7 +15,7 @@ names its mitigations and the residual risk. Section numbers in `post.md`
 are filled in when the spec exists.
 
 Where this document depends on a design question still open, it says so and
-names the Proposed ADR (0024 or 0025).
+names the ADR (0025).
 
 ## 1. What post protects
 
@@ -160,9 +160,9 @@ gives different recipients different DEKs so they see different plaintexts
 
 **Mitigations.**
 
-- Each stanza's HPKE `info` binds it to its object (`object_id`, 32 random
-  bytes, and the content suite; the exact binding depends on ADR 0024), and
-  its HPKE `aad` binds it to its key ID.
+- Each stanza's HPKE `info` binds it to its object: it includes a hash of
+  the content suite, `object_id` (32 random bytes) and the chunk size
+  (ADR 0024). Its HPKE `aad` binds it to its key ID.
 - The header MAC covers every stanza and is keyed from the DEK through
   HKDF-SHA-384, so it commits the object to one DEK: a recipient whose stanza
   yields a different DEK fails the MAC check. Finding two DEKs with the same

@@ -38,5 +38,5 @@ add a line below. Every registry change needs an ADR.
 | [0021](0021-java-build-setup.md) | Build the Java library with Gradle for a Java 21 baseline | Accepted |
 | [0022](0022-pin-bouncy-castle-and-check-providers.md) | Pin Bouncy Castle 1.87 and check it against upstream vectors | Accepted |
 | [0023](0023-test-only-deterministic-randomness.md) | Inject deterministic randomness only in test builds | Accepted |
-| [0024](0024-bind-body-and-stanzas-to-the-object.md) | Bind the body and the stanzas to the object, not to the header version | **Proposed** |
+| [0024](0024-bind-body-and-stanzas-to-the-object.md) | Bind the body and the stanzas to the object, not to the header version | Accepted |
 | [0025](0025-signature-declaration-and-coverage.md) | Declare signatures inside the MAC and sign the body in a footer | **Proposed** |
