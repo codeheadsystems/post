@@ -115,7 +115,30 @@ every library's provider conformance tests, come from
 `tools/provider-vectors/extract.py` run over the inputs that
 `reports/phase0-evidence/run.sh` downloads and checks.
 
-Go (`/go`) and Rust (`/rust`) builds arrive in Phase 2.
+### Go
+
+Go (`/go`, ADR 0033): Go 1.27 or newer, no other dependencies.
+
+```sh
+cd go
+gofmt -l .                # must print nothing
+go vet ./...
+go test ./...             # vectors, provider conformance, round trips, fuzz seeds
+go generate ./...         # after a registry change: rewrites registry_gen.go (commit it)
+go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 10m -fuzzminimizetime 1s .
+go test -run '^$' -fuzz '^FuzzBodyReader$' -fuzztime 3m -fuzzminimizetime 1s .
+go test -run '^$' -fuzz '^FuzzOpenPSK$' -fuzztime 3m -fuzzminimizetime 1s ./internal/hpkepsk
+```
+
+### Rust
+
+Rust (`/rust`, ADR 0034) lands later in Phase 2.
+
+### Interop matrix
+
+`tools/interop/run.py` builds each library's interop tool and checks that
+every library reads every other library's objects (ADR 0035); see
+`tools/interop/README.md`. `--impls java,go` runs a subset.
 
 ## Repository map
 
