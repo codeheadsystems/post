@@ -10,7 +10,7 @@ description = "Generates the post-envelope registry constants from registry/post
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version = "1.87"
+rust-version = "1.88"
 publish = false
 
 [dependencies]

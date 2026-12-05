@@ -104,16 +104,14 @@ impl<P: KeyProvider> Upgrader<P> {
             None => None,
         };
 
-        let mut reader = ObjectReader::open(source, &self.provider, &self.source_policy)?;
+        let mut reader = ObjectReader::open(source, &self.provider, &self.source_policy, true)?;
+        let dek = reader
+            .take_dek()
+            .ok_or_else(|| io::Error::other("post: the source DEK is unavailable"))?;
         let old = reader.header().clone();
         let cs = old.content_suite;
         let h_oc = sha384(&object_context(cs.id(), &old.object_id, old.chunk_size_exp));
-        let stanzas = seal_stanzas(
-            &resolved,
-            reader.dek(),
-            &stanza_info(&h_oc),
-            &mut randomness,
-        )?;
+        let stanzas = seal_stanzas(&resolved, &dek, &stanza_info(&h_oc), &mut randomness)?;
         let mut header = old.raw[..old.content_end].to_vec();
         header::append_recipients_and_signature(
             &mut header,
@@ -121,7 +119,7 @@ impl<P: KeyProvider> Upgrader<P> {
             signature_declaration(signer_key.as_ref()).as_ref(),
         );
         let k_hdr = header_key(
-            reader.dek(),
+            &dek,
             &old.object_id,
             old.format_major,
             cs.header_mac_length(),

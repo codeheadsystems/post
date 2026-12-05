@@ -11,7 +11,7 @@ description = "The Rust tool of the post cross-language interop matrix."
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version = "1.87"
+rust-version = "1.88"
 publish = false
 
 [[bin]]

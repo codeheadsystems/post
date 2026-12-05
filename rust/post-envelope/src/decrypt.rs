@@ -34,7 +34,8 @@ pub(crate) struct Chunk {
 pub(crate) struct ObjectReader<R: Read> {
     input: R,
     header: Header,
-    dek: Zeroizing<Vec<u8>>,
+    /// Kept only for the upgrader; the decryptor erases it once `K_body` is derived.
+    dek: Option<Zeroizing<Vec<u8>>>,
     cipher: ChunkCipher,
     chunk_size: usize,
     footer_length: usize,
@@ -113,6 +114,7 @@ impl<R: Read> ObjectReader<R> {
         mut input: R,
         provider: &P,
         policy: &Policy,
+        keep_dek: bool,
     ) -> Result<Self, Fail> {
         let header = header::parse(&mut input)?;
         policy.check(&header)?;
@@ -140,7 +142,7 @@ impl<R: Read> ObjectReader<R> {
             chunk_size: 1usize << header.chunk_size_exp,
             max_chunks: cs.max_chunks(),
             header,
-            dek,
+            dek: keep_dek.then_some(dek),
             cipher,
             verify,
             body_hash,
@@ -156,8 +158,9 @@ impl<R: Read> ObjectReader<R> {
         &self.header
     }
 
-    pub(crate) fn dek(&self) -> &[u8] {
-        &self.dek
+    /// The DEK, if the reader was opened to keep it (the upgrader).
+    pub(crate) fn take_dek(&mut self) -> Option<Zeroizing<Vec<u8>>> {
+        self.dek.take()
     }
 
     /// The verification key, if the signature is being verified.
@@ -288,7 +291,7 @@ impl<P: KeyProvider> Decryptor<P> {
     /// a reader for the plaintext. Post errors arrive inside `io::Error`
     /// (see [`Error::from_io`]); I/O errors of `input` pass through.
     pub fn reader<R: Read>(&self, input: R) -> io::Result<DecryptingReader<R>> {
-        let inner = ObjectReader::open(input, &self.provider, &self.policy)?;
+        let inner = ObjectReader::open(input, &self.provider, &self.policy, false)?;
         Ok(DecryptingReader {
             inner,
             out: Vec::new(),
