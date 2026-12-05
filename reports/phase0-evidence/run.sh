@@ -7,7 +7,7 @@
 # Needs: curl, sha256sum, python3, java (21+), and cargo for the Rust cross-check.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd -- "$(dirname -- "$0")" >/dev/null && pwd)"
 work="${1:?usage: run.sh <empty-work-dir>}"
 mkdir -p "$work/vectors" "$work/lines" "$work/bc"
 

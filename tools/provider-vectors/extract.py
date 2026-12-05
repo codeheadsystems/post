@@ -34,7 +34,8 @@ pq = [t for t in load('hpke-pq-test-vectors.json')
 save('hpke-pq-05.json', {'source': 'hpkewg/hpke-pq@11b5b954 test-vectors.json', 'vectors': pq})
 
 # RFC 9180 PSK mode: every mode-1 vector with an AEAD, the first three encryptions.
-keep = ('mode', 'kem_id', 'kdf_id', 'aead_id', 'info', 'ikmR', 'pkRm', 'enc', 'psk', 'psk_id')
+keep = ('mode', 'kem_id', 'kdf_id', 'aead_id', 'info', 'ikmR', 'pkRm', 'enc', 'psk', 'psk_id',
+        'shared_secret', 'key', 'base_nonce', 'exporter_secret')
 psk = []
 for t in load('rfc9180-test-vectors.json'):
     if t['mode'] != 1 or t['aead_id'] == 0xFFFF:
