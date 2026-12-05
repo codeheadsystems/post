@@ -68,9 +68,11 @@ ADR; propose a superseding one instead.
   the same commit as the code.
 - When the spec is ambiguous, decide, write an ADR, and keep going. Stop and
   ask before changing the wire format or the security properties.
+<!-- REUSE-IgnoreStart -->
 - Every file gets SPDX headers (`SPDX-FileCopyrightText: 2026 The post
   authors`, `SPDX-License-Identifier: MIT`); JSON and binary files are covered
-  by `REUSE.toml`.
+  by `REUSE.toml`. Check with `uvx --from 'reuse==6.3.0' reuse lint`.
+<!-- REUSE-IgnoreEnd -->
 - Contributions require DCO sign-off (see `CONTRIBUTING.md`). Agents must not
   add a `Signed-off-by` trailer on a human's behalf; the human signs off.
 

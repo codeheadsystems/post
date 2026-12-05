@@ -40,10 +40,13 @@ cannot be merged.
 4. **No new primitives and no home-made constructions.** Primitives come from
    vetted providers. The only combiners allowed are those specified in
    draft-ietf-hpke-pq. Anything else needs an ADR and external review first.
+<!-- REUSE-IgnoreStart -->
 5. **SPDX headers.** Every file carries
    `SPDX-FileCopyrightText: <year> The post authors` and
    `SPDX-License-Identifier: MIT` in a comment. Files that cannot hold a comment
-   (JSON, binaries) are covered by [`REUSE.toml`](REUSE.toml).
+   (JSON, binaries) are covered by [`REUSE.toml`](REUSE.toml), and the license
+   texts are in [`LICENSES/`](LICENSES/).
+<!-- REUSE-IgnoreEnd -->
 6. **Dependencies.** Library code depends only on its platform and its pinned
    crypto provider (Bouncy Castle, exact version, in Java). Test-only libraries
    are allowed in test scope. New dependencies need an ADR.

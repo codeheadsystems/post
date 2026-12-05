@@ -21,6 +21,12 @@ import java.util.Set;
  */
 public final class GenerateRegistry {
 
+    // REUSE-IgnoreStart
+    /** The SPDX header of every generated file. */
+    private static final String LICENSE_HEADER = "// SPDX-FileCopyrightText: 2026 The post authors\n"
+            + "// SPDX-License-Identifier: MIT\n";
+    // REUSE-IgnoreEnd
+
     private static final String PACKAGE = "com.codeheadsystems.post";
     private static final Set<String> STATES = Set.of("proposed", "active", "deprecated", "retired", "withdrawn");
 
@@ -106,8 +112,7 @@ public final class GenerateRegistry {
     }
 
     private static String header(String doc) {
-        return "// SPDX-FileCopyrightText: 2026 The post authors\n"
-                + "// SPDX-License-Identifier: MIT\n"
+        return LICENSE_HEADER
                 + "//\n"
                 + "// GENERATED from registry/post-registry.json by registry/generators/java. Do not edit.\n\n"
                 + "package " + PACKAGE + ";\n\n"
@@ -464,8 +469,7 @@ public final class GenerateRegistry {
             }
             cases.append(String.format("            case 0x%04x -> Boolean.valueOf(%s);%n", number, Json.bool(e, "critical")));
         }
-        return "// SPDX-FileCopyrightText: 2026 The post authors\n"
-                + "// SPDX-License-Identifier: MIT\n"
+        return LICENSE_HEADER
                 + "//\n"
                 + "// GENERATED from registry/post-registry.json by registry/generators/java. Do not edit.\n\n"
                 + "package " + PACKAGE + ";\n\n"
@@ -483,8 +487,7 @@ public final class GenerateRegistry {
     }
 
     private static String info(Map<String, Object> registry) {
-        return "// SPDX-FileCopyrightText: 2026 The post authors\n"
-                + "// SPDX-License-Identifier: MIT\n"
+        return LICENSE_HEADER
                 + "//\n"
                 + "// GENERATED from registry/post-registry.json by registry/generators/java. Do not edit.\n\n"
                 + "package " + PACKAGE + ";\n\n"

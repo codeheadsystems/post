@@ -21,10 +21,12 @@ Settled in the project plan (decision 5); recorded here in Phase 0.
 
 - Code, specification, registry and vectors are licensed under the MIT
   license (`LICENSE`).
+<!-- REUSE-IgnoreStart -->
 - Every file carries SPDX headers in a comment, following the REUSE
   specification:
   `SPDX-FileCopyrightText: <year> The post authors` and
   `SPDX-License-Identifier: MIT`.
+<!-- REUSE-IgnoreEnd -->
 - Files that cannot carry a comment (JSON, binary fixtures) are covered by
   annotations in `REUSE.toml`. The Gradle wrapper keeps its own Apache-2.0
   license, also annotated there.
