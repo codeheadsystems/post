@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/codeheadsystems/post/registry/registry.schema.json",
+  "title": "post algorithm registry",
+  "description": "Schema for registry/post-registry.json (ADR 0019). SPDX-License-Identifier: MIT.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["registry", "registry_version", "spec_version", "license", "security_classes", "wrap_suites", "content_suites", "signature_suites", "extensions"],
+  "properties": {
+    "registry": { "const": "post" },
+    "registry_version": { "$ref": "#/$defs/semver" },
+    "spec_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+    "license": { "const": "MIT" },
+    "security_classes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["class", "description"],
+        "properties": {
+          "class": { "enum": [1, 3, 5] },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "wrap_suites": { "type": "array", "items": { "$ref": "#/$defs/wrap_suite" } },
+    "content_suites": { "type": "array", "items": { "$ref": "#/$defs/content_suite" } },
+    "signature_suites": { "type": "array", "items": { "$ref": "#/$defs/signature_suite" } },
+    "extensions": { "type": "array", "items": { "$ref": "#/$defs/extension" } }
+  },
+  "$defs": {
+    "semver": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "id16": {
+      "description": "A 16-bit identifier as exactly four lower-case hex digits; 0x0000 is reserved.",
+      "type": "string",
+      "pattern": "^0x(?!0000)[0-9a-f]{4}$"
+    },
+    "state": { "enum": ["proposed", "active", "deprecated", "retired", "withdrawn"] },
+    "history_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "date", "spec_version", "adr"],
+      "properties": {
+        "state": { "$ref": "#/$defs/state" },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "spec_version": { "type": "string" },
+        "adr": { "type": "string", "pattern": "^[0-9]{4}$" },
+        "reason": { "type": "string", "description": "Required for withdrawn entries." },
+        "advisory": { "type": "string", "description": "Advisory URL or ID for withdrawn entries." }
+      }
+    },
+    "common": {
+      "type": "object",
+      "required": ["id", "name", "security_class", "default", "test_only", "state", "history", "follows", "min_library_versions", "vectors", "notes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id16" },
+        "name": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]*$" },
+        "security_class": { "enum": [1, 3, 5] },
+        "default": { "type": "boolean" },
+        "test_only": { "type": "boolean" },
+        "state": { "$ref": "#/$defs/state" },
+        "history": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/history_entry" } },
+        "follows": { "type": "array", "items": { "type": "string" } },
+        "min_library_versions": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/semver" }
+        },
+        "vectors": { "type": "array", "items": { "type": "string" } },
+        "notes": { "type": "string" }
+      }
+    },
+    "wrap_suite": {
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "type": "object",
+      "required": ["hpke", "enc_length", "public_key_length", "private_key_length", "sealed_dek_length"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "hpke": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kem", "kdf", "aead", "mode"],
+          "properties": {
+            "kem": { "$ref": "#/$defs/id16" },
+            "kdf": { "$ref": "#/$defs/id16" },
+            "aead": { "$ref": "#/$defs/id16" },
+            "mode": { "enum": ["base", "psk"] }
+          }
+        },
+        "enc_length": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "public_key_length": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "private_key_length": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "sealed_dek_length": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "content_suite": {
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "type": "object",
+      "required": ["dek_length", "kdf", "header_mac", "header_mac_length", "aead", "body_key_length", "nonce_length", "tag_length", "chunk_size_exp_min", "chunk_size_exp_max", "chunk_size_exp_default", "max_chunks"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "dek_length": { "type": "integer" },
+        "kdf": { "type": "string" },
+        "header_mac": { "type": "string" },
+        "header_mac_length": { "type": "integer" },
+        "aead": { "type": "string" },
+        "body_key_length": { "type": "integer" },
+        "nonce_length": { "type": "integer" },
+        "tag_length": { "type": "integer" },
+        "chunk_size_exp_min": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "chunk_size_exp_max": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "chunk_size_exp_default": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "max_chunks": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "signature_suite": {
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "type": "object",
+      "required": ["algorithm", "public_key_length", "private_key_length", "signature_length"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "algorithm": { "type": "string" },
+        "public_key_length": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "private_key_length": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "signature_length": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "extension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "name", "critical", "state", "history", "notes"],
+      "properties": {
+        "number": {
+          "description": "15-bit extension number as four lower-case hex digits (ADR 0030).",
+          "type": "string",
+          "pattern": "^0x(?!0000)[0-7][0-9a-f]{3}$"
+        },
+        "name": { "type": "string" },
+        "critical": { "type": "boolean" },
+        "state": { "$ref": "#/$defs/state" },
+        "history": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/history_entry" } },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

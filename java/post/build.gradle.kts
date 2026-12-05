@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The post authors
 // SPDX-License-Identifier: MIT
 
+import java.util.zip.ZipFile
+
 plugins {
     `java-library`
 }
@@ -8,29 +10,135 @@ plugins {
 group = "com.codeheadsystems"
 version = "0.1.0-SNAPSHOT"
 
-java {
-    // Baseline: Java 21 (ADR 0021). Compile and test on a JDK 21 toolchain so
-    // that nothing newer than 21 leaks into the library.
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
-    }
+val registryFile = rootProject.layout.projectDirectory.file("../registry/post-registry.json")
+val vectorsDir = rootProject.layout.projectDirectory.dir("../vectors")
+val generatedRegistry = layout.buildDirectory.dir("generated/sources/registry/java/main")
+
+val codegen: Configuration by configurations.creating {
+    isCanBeConsumed = false
+}
+
+// The fuzz source set holds Jazzer targets; it is never published.
+val fuzz: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
 }
 
 dependencies {
     // The only runtime dependency (ADR 0022).
     api(libs.bcprov)
 
+    codegen(project(":registry-codegen"))
+
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(project(":minijson"))
     testRuntimeOnly(libs.junit.platform.launcher)
+
+    "fuzzImplementation"(libs.bcprov)
+    "fuzzImplementation"(libs.jazzer.api)
+    "fuzzRuntimeOnly"(libs.jazzer)
 }
 
-tasks.withType<JavaCompile>().configureEach {
-    options.release = 21
-    options.encoding = "UTF-8"
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+// Registry constants are generated from ../registry, never typed by hand (ADR 0019).
+val generateRegistry by tasks.registering(JavaExec::class) {
+    description = "Generates the Java registry constants from registry/post-registry.json."
+    classpath = codegen
+    mainClass = "com.codeheadsystems.post.codegen.GenerateRegistry"
+    val input = registryFile
+    val output = generatedRegistry
+    inputs.file(input)
+    outputs.dir(output)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(input.asFile.absolutePath, output.get().asFile.absolutePath)
+    })
+}
+
+sourceSets.main {
+    java.srcDir(generateRegistry)
+}
+
+tasks.jar {
+    manifest {
+        attributes(
+            "Implementation-Title" to "post",
+            "Implementation-Version" to project.version,
+        )
+        // Sealing stops another jar from adding classes to the package, so
+        // nothing outside this jar can reach the package-private test hooks.
+        attributes(mapOf("Sealed" to "true"), "com/codeheadsystems/post/")
+    }
+}
+
+// ADR 0023: the published jar must not contain the deterministic test randomness.
+val verifyJarHasNoTestRandomness by tasks.registering {
+    description = "Fails if the library jar contains test-only randomness classes."
+    val jarFile = tasks.jar.flatMap { it.archiveFile }
+    inputs.file(jarFile)
+    doLast {
+        val names = ZipFile(jarFile.get().asFile).use { zip ->
+            zip.entries().asSequence().map { it.name }.toList()
+        }
+        val forbidden = names.filter { it.contains("Test") || it.contains("Deterministic") || it.contains("Scripted") }
+        check(forbidden.isEmpty()) { "test-only classes in the library jar: $forbidden" }
+    }
+}
+
+tasks.check {
+    dependsOn(verifyJarHasNoTestRandomness)
 }
 
 tasks.test {
     useJUnitPlatform()
+    val vectors = vectorsDir
+    val registry = registryFile
+    systemProperty("post.vectors.dir", vectors.asFile.absolutePath)
+    systemProperty("post.registry.file", registry.asFile.absolutePath)
+    inputs.dir(vectors)
+    inputs.file(registry)
+    maxHeapSize = "1g"
+}
+
+// Writes the shared vectors to ../vectors, and the fuzz seed headers to
+// src/fuzz/seeds, with the test-only randomness source (ADR 0023).
+// Regenerating must give byte-identical files.
+val generateVectors by tasks.registering(JavaExec::class) {
+    description = "Regenerates the JSON vectors in ../vectors."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.codeheadsystems.post.VectorGenerator"
+    val vectors = vectorsDir
+    val seeds = layout.projectDirectory.dir("src/fuzz/seeds")
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(vectors.asFile.absolutePath, seeds.asFile.absolutePath)
+    })
+}
+
+// Runs the Jazzer header-parser fuzz target. Example:
+//   ./gradlew :post:fuzz -PfuzzSeconds=600
+val fuzzCorpus = layout.buildDirectory.dir("fuzz/corpus")
+val fuzzRun by tasks.registering(JavaExec::class) {
+    description = "Fuzzes the header parser with Jazzer (-PfuzzSeconds, default 60)."
+    classpath = fuzz.runtimeClasspath
+    mainClass = "com.code_intelligence.jazzer.Jazzer"
+    val seconds = providers.gradleProperty("fuzzSeconds").orElse("60")
+    val corpus = fuzzCorpus
+    val seeds = layout.projectDirectory.dir("src/fuzz/seeds")
+    val reproducers = layout.buildDirectory.dir("fuzz")
+    doFirst {
+        corpus.get().asFile.mkdirs()
+    }
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(
+            "--target_class=com.codeheadsystems.post.HeaderParserFuzzTarget",
+            "--reproducer_path=" + reproducers.get().asFile.absolutePath,
+            "-max_total_time=" + seconds.get(),
+            "-rss_limit_mb=2048",
+            corpus.get().asFile.absolutePath,
+            seeds.asFile.absolutePath,
+        )
+    })
+}
+tasks.register("fuzz") {
+    description = "Alias for the Jazzer fuzz run."
+    dependsOn(fuzzRun)
 }

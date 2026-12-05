@@ -8,10 +8,17 @@ SPDX-License-Identifier: MIT
 The algorithm registry: the single source of truth for every suite, extension
 and identifier in post.
 
-- `post-registry.json`: the registry (Phase 1).
-- `registry.schema.json`: its JSON Schema (Phase 1).
-- `generators/<language>/`: code generators. Language constants are generated
-  from the registry and never typed by hand.
+- [`post-registry.json`](post-registry.json): the registry.
+- [`registry.schema.json`](registry.schema.json): its JSON Schema (2020-12).
+- [`generators/java/`](generators/java/): the Java generator. The Gradle build
+  runs it before compiling the library (`:post:generateRegistry`); the output
+  goes to `java/post/build/generated` and is never committed.
+- `generators/go/`, `generators/rust/`: Phase 2.
+
+Language constants are generated from the registry and never typed by hand.
+The generator also checks what the schema cannot: unique IDs and names per
+kind, exactly one default per kind, and a history that ends in the current
+state.
 
 Format and rules: [ADR 0019](../adr/0019-registry-file-format.md). Every change
 here needs an ADR and a code owner's approval. Identifiers are never reused or

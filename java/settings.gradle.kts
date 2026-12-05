@@ -10,4 +10,7 @@ dependencyResolutionManagement {
     }
 }
 
-include("post")
+// minijson: strict JSON for build tooling and tests (never a library dependency).
+// registry-codegen: generates the registry constants from ../registry (ADR 0019).
+// post: the library.
+include("minijson", "registry-codegen", "post")

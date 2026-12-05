@@ -1,0 +1,252 @@
+{
+  "registry": "post",
+  "registry_version": "0.1.0",
+  "spec_version": "0.1",
+  "license": "MIT",
+  "security_classes": [
+    {
+      "class": 3,
+      "description": "NIST post-quantum security category 3 (comparable to AES-192 key search)"
+    },
+    {
+      "class": 5,
+      "description": "NIST post-quantum security category 5 (comparable to AES-256 key search)"
+    }
+  ],
+  "wrap_suites": [
+    {
+      "id": "0x0001",
+      "name": "MLKEM1024-P384-BASE",
+      "hpke": {
+        "kem": "0x0051",
+        "kdf": "0x0002",
+        "aead": "0x0002",
+        "mode": "base"
+      },
+      "enc_length": 1665,
+      "public_key_length": 1665,
+      "private_key_length": 32,
+      "sealed_dek_length": 48,
+      "security_class": 5,
+      "default": true,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0006"
+        }
+      ],
+      "follows": [
+        "RFC 9180",
+        "draft-ietf-hpke-pq-05",
+        "draft-irtf-cfrg-concrete-hybrid-kems-03"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json",
+        "vectors/upgrade.json"
+      ],
+      "notes": "Default wrap suite. Hybrid ML-KEM-1024 + P-384 through HPKE base mode."
+    },
+    {
+      "id": "0x0002",
+      "name": "MLKEM1024-P384-PSK",
+      "hpke": {
+        "kem": "0x0051",
+        "kdf": "0x0002",
+        "aead": "0x0002",
+        "mode": "psk"
+      },
+      "enc_length": 1665,
+      "public_key_length": 1665,
+      "private_key_length": 32,
+      "sealed_dek_length": 48,
+      "security_class": 5,
+      "default": false,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0009"
+        }
+      ],
+      "follows": [
+        "RFC 9180",
+        "draft-ietf-hpke-pq-05",
+        "draft-irtf-cfrg-concrete-hybrid-kems-03"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json"
+      ],
+      "notes": "As 0x0001 in HPKE PSK mode. The PSK comes from the key provider; the HPKE psk_id is the key ID (ADR 0028)."
+    },
+    {
+      "id": "0x0003",
+      "name": "MLKEM1024-BASE",
+      "hpke": {
+        "kem": "0x0042",
+        "kdf": "0x0002",
+        "aead": "0x0002",
+        "mode": "base"
+      },
+      "enc_length": 1568,
+      "public_key_length": 1568,
+      "private_key_length": 64,
+      "sealed_dek_length": 48,
+      "security_class": 5,
+      "default": false,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0008"
+        }
+      ],
+      "follows": [
+        "RFC 9180",
+        "draft-ietf-hpke-pq-05",
+        "FIPS 203"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json",
+        "vectors/upgrade.json"
+      ],
+      "notes": "CNSA 2.0 profile: pure ML-KEM-1024. No classical hedge."
+    },
+    {
+      "id": "0x8001",
+      "name": "TEST-MLKEM768-P256-BASE",
+      "hpke": {
+        "kem": "0x0050",
+        "kdf": "0x0001",
+        "aead": "0x0001",
+        "mode": "base"
+      },
+      "enc_length": 1153,
+      "public_key_length": 1249,
+      "private_key_length": 32,
+      "sealed_dek_length": 48,
+      "security_class": 3,
+      "default": false,
+      "test_only": true,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0027"
+        }
+      ],
+      "follows": [
+        "RFC 9180",
+        "draft-ietf-hpke-pq-05",
+        "draft-irtf-cfrg-concrete-hybrid-kems-03"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json",
+        "vectors/negative.json",
+        "vectors/upgrade.json"
+      ],
+      "notes": "Test only and deliberately weaker (ADR 0027). Experimental range: refused by default policy. To be withdrawn in v0.2 through the emergency path."
+    }
+  ],
+  "content_suites": [
+    {
+      "id": "0x0001",
+      "name": "AES-256-GCM-STREAM",
+      "dek_length": 32,
+      "kdf": "HKDF-SHA-384",
+      "header_mac": "HMAC-SHA-384",
+      "header_mac_length": 48,
+      "aead": "AES-256-GCM",
+      "body_key_length": 32,
+      "nonce_length": 12,
+      "tag_length": 16,
+      "chunk_size_exp_min": 12,
+      "chunk_size_exp_max": 20,
+      "chunk_size_exp_default": 16,
+      "max_chunks": 4294967296,
+      "security_class": 5,
+      "default": true,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0024"
+        }
+      ],
+      "follows": [
+        "RFC 5869",
+        "RFC 2104",
+        "FIPS 180-4",
+        "NIST SP 800-38D"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json",
+        "vectors/negative.json"
+      ],
+      "notes": "Chunked AES-256-GCM with counter and last-chunk nonces; HMAC-SHA-384 header MAC commits the object to one DEK."
+    }
+  ],
+  "signature_suites": [
+    {
+      "id": "0x0001",
+      "name": "ML-DSA-87",
+      "algorithm": "ML-DSA-87",
+      "public_key_length": 2592,
+      "private_key_length": 32,
+      "signature_length": 4627,
+      "security_class": 5,
+      "default": true,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0010"
+        }
+      ],
+      "follows": [
+        "FIPS 204"
+      ],
+      "min_library_versions": {
+        "java": "0.1.0"
+      },
+      "vectors": [
+        "vectors/kat.json",
+        "vectors/negative.json"
+      ],
+      "notes": "Pure ML-DSA-87 with a context string, as a footer over the header and body (ADR 0025). Private keys are the 32-byte seed."
+    }
+  ],
+  "extensions": []
+}
