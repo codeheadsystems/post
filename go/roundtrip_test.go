@@ -516,3 +516,61 @@ func TestStreamingReads(t *testing.T) {
 		}
 	}
 }
+
+// failOnceReader returns an error once, after failAt bytes, then would
+// continue.
+type failOnceReader struct {
+	data   []byte
+	pos    int
+	failAt int
+	failed bool
+}
+
+func (f *failOnceReader) Read(p []byte) (int, error) {
+	if !f.failed && f.pos >= f.failAt {
+		f.failed = true
+		return 0, errors.New("source failed")
+	}
+	if f.pos == len(f.data) {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), 1000)], f.data[f.pos:])
+	f.pos += n
+	return n, nil
+}
+
+// TestInputErrorEndsTheStream checks spec 7.2: after an error from the
+// input, the reader releases nothing more and does not resume.
+func TestInputErrorEndsTheStream(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := keys.provider(t, "alice-w0001")
+	e, err := NewEncryptor(p, []KeyID{keys.keyID(t, "alice-w0001")}, WithChunkSizeExp(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt := pattern(5 * 4096)
+	obj, err := e.EncryptBytes(pt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _ := InspectBytes(obj)
+	r, err := NewDecryptor(p).Decrypt(&failOnceReader{data: obj, failAt: info.HeaderLength + 4096 + 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 4096)
+	if _, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, pt[:4096]) {
+		t.Fatalf("first chunk: %v", err)
+	}
+	if _, err := r.Read(got); err == nil || err.Error() != "source failed" {
+		t.Fatalf("got %v, want the source's error", err)
+	}
+	for range 3 {
+		if k, err := r.Read(got); k != 0 || err == nil {
+			t.Fatalf("read after the input error: %d bytes, %v", k, err)
+		}
+	}
+	if r.Complete() {
+		t.Fatal("complete after an input error")
+	}
+}
