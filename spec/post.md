@@ -1,0 +1,881 @@
+<!--
+SPDX-FileCopyrightText: 2026 The post authors
+SPDX-License-Identifier: MIT
+-->
+
+# post: post-quantum envelope encryption
+
+- **Specification version:** 0.1 (draft)
+- **Format version:** `format_major = 0`
+- **Registry snapshot:** `registry/post-registry.json` version 0.1.0
+- **Date:** 2026-12-05
+- **License:** MIT
+
+> **Status.** This is a pre-1.0 draft. Objects written under it use
+> `format_major = 0`. Version 1.0 freezes `format_major = 1`; 0.x objects are
+> brought forward with the header transform (section 12.3). Do not protect
+> real data with v0.1.
+
+## Contents
+
+1. Introduction
+2. Conventions, terminology and notation
+3. Cryptographic dependencies
+4. Object model
+5. Wire format
+6. Key schedule
+7. Processing: encryption, decryption, inspection, errors
+8. Recipient and signer keys
+9. Key provider interface
+10. Sender authentication
+11. Registry, suites and reader policy
+12. Versioning and upgrades
+13. Security considerations
+14. Implementation requirements
+15. Conformance and test vectors
+- Appendix A. Decision records
+- Appendix B. Worked example
+- Appendix C. Change log
+
+## 1. Introduction
+
+post encrypts one plaintext (an *object*) for one or more recipients. A fresh
+random data encryption key (DEK) encrypts the content in authenticated chunks;
+the DEK is sealed separately to each recipient with HPKE and a post-quantum
+or hybrid KEM; a MAC keyed from the DEK authenticates the whole header and
+commits the object to one DEK; an optional ML-DSA-87 signature authenticates
+the sender over the header and the body.
+
+Every object names its format version and its suites, so readers can apply
+policy and old objects can be upgraded by defined operations (section 12).
+
+This document is precise enough to build a conforming library without reading
+any existing implementation. The threat model is in
+[`threat-model.md`](threat-model.md); the decisions behind this document are in
+`/adr` (Appendix A).
+
+Non-goals: importing or converting other formats (JWE, CMS, age, AWS
+Encryption SDK, Tink); hiding who can read an object or its size; running key
+infrastructure.
+
+## 2. Conventions, terminology and notation
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
+"SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" are to be
+interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only when,
+they appear in all capitals.
+
+| Term | Meaning |
+| --- | --- |
+| object | One encrypted plaintext: header, body and optional footer. |
+| DEK | The 32-byte data encryption key of one object. |
+| recipient | A key that can open the object. |
+| stanza | The part of the header that seals the DEK to one recipient. |
+| suite | A registered combination of algorithms with a 16-bit ID: wrap (W), content (C) or signature (S). |
+| security class | The NIST post-quantum security category of a suite (1, 3 or 5). |
+| writer, reader | Software that produces, respectively consumes, objects. |
+| key provider | The component that supplies keys to a library (section 9). |
+
+Notation:
+
+- `u8`, `u16`, `u32`: unsigned integers of 1, 2 and 4 bytes, **big-endian**.
+- `a || b`: concatenation of byte strings.
+- `"text"`: the ASCII bytes of the text, with no length prefix and no
+  terminator.
+- `x[i:j]`: bytes `i` (inclusive) to `j` (exclusive) of `x`.
+- `len(x)`: length of `x` in bytes.
+- `<major>`: `format_major` written in decimal ASCII without leading zeros
+  (`0` for this version).
+- Hex values are written `0x...`; byte strings in hex are written without a
+  prefix, for example `c0706f0a`.
+
+## 3. Cryptographic dependencies
+
+post defines no new primitive and no new combiner. It uses:
+
+| Primitive | Reference | Used for |
+| --- | --- | --- |
+| HPKE | RFC 9180 | Sealing the DEK in stanzas (base and PSK modes) |
+| ML-KEM and hybrid HPKE KEMs | draft-ietf-hpke-pq-05; FIPS 203; draft-irtf-cfrg-concrete-hybrid-kems-03 | KEMs 0x0042 (ML-KEM-1024), 0x0051 (MLKEM1024-P384), 0x0050 (MLKEM768-P256) |
+| HKDF | RFC 5869 with SHA-384 | Deriving the header and body keys |
+| HMAC | RFC 2104 with SHA-384 | The header MAC |
+| SHA-384 | FIPS 180-4 | Key IDs, object context, signature input |
+| AES-GCM | NIST SP 800-38D, AES-256, 96-bit nonce, 128-bit tag | Body chunks |
+| ML-DSA | FIPS 204, ML-DSA-87, pure (external) interface with a context string | Optional signatures |
+
+Each registry entry records the documents and revisions it follows (section
+11). If a draft changes behaviour on its way to RFC, the changed behaviour
+receives a new suite ID; an existing ID is never redefined.
+
+## 4. Object model
+
+```text
++--------------------------------------------------------------+
+| Header                                                       |
+|   preamble            magic, format_major                    |
+|   content header      content suite, object_id, chunk size,  |
+|                       extensions                             |
+|   recipients          one stanza per recipient               |
+|   signature decl.     signature suite, signer key ID (or 0)  |
+|   header MAC          HMAC-SHA-384 over everything above     |
++--------------------------------------------------------------+
+| Body                  chunk_0 || chunk_1 || ... || chunk_n   |
+|                       (AES-256-GCM, last chunk flagged)      |
++--------------------------------------------------------------+
+| Footer (if signed)    ML-DSA-87 signature over header + body |
++--------------------------------------------------------------+
+```
+
+- The body is bound to the DEK and the *object context* (content suite,
+  `object_id`, chunk size), not to the stanzas, so re-wrap never touches the
+  body.
+- The header MAC covers every header byte before it, including the stanzas
+  and the signature declaration, and is keyed from the DEK: it makes the header
+  tamper-evident and commits the object to one DEK.
+- The signature covers the header (including the MAC) and the body.
+
+## 5. Wire format
+
+### 5.1 Encoding rules
+
+- Integers are fixed-width and big-endian. There are no variable-length
+  integers.
+- Every variable-length field is preceded by its length as a fixed-width
+  integer.
+- Fields appear in exactly the order below. There are no optional encodings,
+  no padding and no alignment.
+- Exactly one valid encoding exists for any header (section 5.11).
+
+### 5.2 Layout
+
+```text
+object = header || body || footer
+
+header =
+    preamble
+    content_header
+    recipients
+    signature_declaration
+    header_mac
+
+preamble =
+    magic            [4]   = c0 70 6f 0a
+    format_major     u16   = 0x0000
+
+content_header =
+    content_suite_id u16
+    object_id        [32]
+    chunk_size_exp   u8
+    extension_count  u8
+    extension        [extension_count]
+
+extension =
+    ext_type         u16   = critical (bit 15) | number (bits 0-14)
+    ext_length       u16
+    ext_value        [ext_length]
+
+recipients =
+    recipient_count  u8
+    stanza           [recipient_count]
+
+stanza =
+    wrap_suite_id    u16
+    key_id_length    u8
+    key_id           [key_id_length]
+    enc_length       u16
+    enc              [enc_length]
+    sealed_dek_length u16
+    sealed_dek       [sealed_dek_length]
+
+signature_declaration =
+    sig_suite_id     u16   (0x0000 = unsigned)
+    if sig_suite_id != 0x0000:
+        signer_key_id_length u8
+        signer_key_id        [signer_key_id_length]
+
+header_mac           [Nmac]   (48 for C-0x0001)
+
+body =
+    chunk            [n + 1]  (n >= 0)
+
+chunk =
+    ciphertext       [plaintext length of the chunk]
+    tag              [16]
+
+footer =
+    signature        [Nsig]   (present only if sig_suite_id != 0x0000;
+                               4627 for S-0x0001)
+```
+
+### 5.3 Preamble
+
+- `magic` MUST be `c0 70 6f 0a` (ADR 0018).
+- `format_major` MUST be `0` for this version. A reader MUST reject any value it
+  does not implement.
+
+### 5.4 Content header
+
+- `content_suite_id` MUST name a content suite in the reader's registry
+  snapshot; otherwise the object is malformed. It determines the DEK length,
+  the header MAC length (`Nmac`), the body AEAD and the allowed chunk sizes.
+- `object_id` is 32 bytes from a cryptographically secure random number
+  generator, fresh for every object.
+- `chunk_size_exp` determines the chunk size `CS = 2^chunk_size_exp` bytes of
+  plaintext. For C-0x0001 it MUST be between 12 and 20 inclusive; writers
+  SHOULD use 16 (64 KiB) unless they have a reason not to.
+- `extension_count` MUST be at most 32.
+- Extensions:
+  - `number = ext_type & 0x7fff` MUST NOT be 0. `critical = ext_type >> 15`.
+  - Extensions MUST appear in strictly increasing order of `number`
+    (so numbers are unique).
+  - `ext_length` MUST be at most 4096.
+  - A reader that does not know `number` MUST reject the object if `critical`
+    is 1, and MUST otherwise ignore the extension. Readers keep the bytes of
+    every extension when they re-wrap (the content header is copied byte for
+    byte).
+  - For a registered extension, `critical` MUST equal the criticality the
+    registry gives it.
+  - Extension number ranges: `0x0000` reserved; `0x0001`-`0x3fff` standard;
+    `0x4000`-`0x7eff` experimental; `0x7f00`-`0x7fff` private use (ADR 0030).
+  - The v0.1 registry defines no extensions.
+
+### 5.5 Recipients
+
+- `recipient_count` MUST be between 1 and 64.
+- For each stanza:
+  - `wrap_suite_id` MUST name a wrap suite in the reader's registry snapshot.
+    If any stanza names an unknown wrap suite, the whole object is malformed
+    (ADR 0029).
+  - `key_id_length` MUST be between 1 and 255.
+  - `enc_length` MUST equal the wrap suite's `Nenc` (1665 for W-0x0001 and
+    W-0x0002, 1568 for W-0x0003, 1153 for W-0x8001).
+  - `sealed_dek_length` MUST equal `DEK length + Nt` of the wrap suite's HPKE
+    AEAD: 48 for every v0.1 suite.
+- Stanzas MUST appear in strictly increasing order of `key_id`, compared as
+  unsigned byte strings lexicographically, where a byte string that is a
+  proper prefix of another sorts first. Key IDs within an object are therefore
+  unique (ADR 0029).
+
+### 5.6 Signature declaration
+
+- `sig_suite_id = 0x0000` means the object is unsigned and has no footer.
+- Otherwise `sig_suite_id` MUST name a signature suite in the reader's registry
+  snapshot, `signer_key_id_length` MUST be between 1 and 255, and the object
+  ends with a footer of exactly that suite's signature length.
+
+### 5.7 Header MAC
+
+`header_mac` is `Nmac` bytes (48 for C-0x0001), computed as in section 6.5
+over every header byte from the start of `magic` to the end of the signature
+declaration, exactly as they appear on the wire.
+
+### 5.8 Body
+
+- The body is a sequence of chunks numbered `i = 0, 1, ..., n`. Chunk `n` is the
+  final chunk.
+- Every chunk except the final one carries exactly `CS` bytes of plaintext
+  (`CS + 16` bytes on the wire).
+- The final chunk carries between 0 and `CS` bytes of plaintext. It carries 0
+  bytes if and only if the whole plaintext is empty, in which case it is chunk
+  0. When the plaintext length is a non-zero multiple of `CS`, the final chunk
+  is a full chunk.
+- The number of chunks MUST be at most 2^32 (chunk indices 0 to 2^32 - 1).
+- Chunks have no length prefix and no separator. The end of the body is
+  determined by the end of the object minus the footer length.
+
+### 5.9 Footer
+
+If the object is signed, the last `Nsig` bytes of the object are the signature
+(section 6.7). Nothing follows the footer. An unsigned object ends with its
+final chunk.
+
+### 5.10 Limits
+
+| Item | Limit |
+| --- | --- |
+| Recipients | 1 to 64 |
+| Key ID, signer key ID | 1 to 255 bytes |
+| Extensions | 0 to 32, values 0 to 4096 bytes |
+| Header (magic through header MAC) | at most 262,144 bytes |
+| `chunk_size_exp` | 12 to 20 (C-0x0001) |
+| Chunks | at most 2^32 |
+| PSK | at least 32 bytes (not on the wire) |
+| PSK identifier | 1 to 255 bytes (not on the wire) |
+
+A reader MUST reject any object exceeding a limit, MUST check each length
+against its limit before reading or allocating, and MAY apply lower limits by
+policy (section 11.3).
+
+### 5.11 Canonical encoding
+
+A reader MUST treat as malformed any header that a conforming writer would not
+produce, including: a wrong magic; an unknown `format_major`; an unknown
+content, wrap or signature suite; a reserved, duplicate or out-of-order
+extension number; an unknown critical extension; an extension whose critical
+bit disagrees with the registry; a duplicate or out-of-order key ID; an empty
+key ID; a length that differs from the suite's fixed length; a value outside
+its limits; and a header that ends before its MAC. Bytes after the end of the
+object are detected by the body rules (section 7.2) and fail authentication.
+
+## 6. Key schedule
+
+### 6.1 Labels
+
+| Label | Bytes |
+| --- | --- |
+| `"post/stanza"` | `706f73742f7374616e7a61` |
+| `"post/body"` | `706f73742f626f6479` |
+| `"post/<major>/header"` | `"post/0/header"` = `706f73742f302f686561646572` |
+| `"post/<major>/signature"` | `"post/0/signature"` = `706f73742f302f7369676e6174757265` |
+| `"post/key-id"` | `706f73742f6b65792d6964` |
+
+### 6.2 Object context
+
+```text
+OC   = u16(content_suite_id) || object_id || u8(chunk_size_exp)     (35 bytes)
+H_OC = SHA-384(OC)                                                  (48 bytes)
+```
+
+The object context identifies the object and its body framing. It does not
+include `format_major` or the extensions, so a header transform leaves the body
+and the stanzas valid (ADR 0024). Body framing belongs to the content suite: a
+future format version that changes body framing uses new content suite IDs.
+
+### 6.3 DEK
+
+`DEK` is 32 bytes from a cryptographically secure random number generator,
+fresh for every object. It is never reused, never derived from other keys, and
+erased after use.
+
+### 6.4 Stanza seal
+
+For a recipient with public key `pkR` and key ID `key_id`, under wrap suite `W`
+with HPKE suite (KEM, KDF, AEAD, mode):
+
+```text
+info = "post/stanza" || H_OC
+aad  = u16(wrap_suite_id) || key_id
+
+base mode:  (enc, ctx) = SetupBaseS(pkR, info)
+PSK mode:   (enc, ctx) = SetupPSKS(pkR, info, psk, psk_id = key_id)
+
+sealed_dek = ctx.Seal(aad, DEK)           (first and only message: sequence 0)
+```
+
+`SetupBaseS`, `SetupPSKS` and `Seal` are those of RFC 9180 with the KEM from
+draft-ietf-hpke-pq-05. Opening is the mirror image with `SetupBaseR` or
+`SetupPSKR` and `ctx.Open(aad, sealed_dek)`.
+
+The stanza is bound to its object through `info`, to its key and wrap suite
+through `aad`, and to its HPKE suite and mode through HPKE's own key schedule.
+Every recipient gets a fresh encapsulation.
+
+### 6.5 Header key and header MAC
+
+```text
+K_hdr      = HKDF-SHA-384(salt = object_id, IKM = DEK,
+                          info = "post/<major>/header", L = 48)
+header_mac = HMAC-SHA-384(K_hdr, header[0 : mac_offset])
+```
+
+`mac_offset` is the position of `header_mac`, so the MAC covers the preamble,
+content header, recipients and signature declaration. Readers MUST compute the
+MAC over the bytes exactly as read and MUST compare it in constant time.
+
+### 6.6 Body key, nonces and associated data
+
+```text
+K_body  = HKDF-SHA-384(salt = object_id, IKM = DEK,
+                       info = "post/body" || u16(content_suite_id), L = 32)
+nonce_i = u88(i) || u8(final)          (12 bytes: an 11-byte big-endian chunk
+                                        index, then 0x01 for the final chunk
+                                        and 0x00 otherwise)
+aad     = H_OC
+chunk_i = AES-256-GCM-Encrypt(K_body, nonce_i, aad, plaintext_i)
+                                       (ciphertext || 16-byte tag)
+```
+
+### 6.7 Signature
+
+For a signed object with signature suite S-0x0001 (ML-DSA-87):
+
+```text
+M         = SHA-384(header) || SHA-384(body)         (96 bytes)
+ctx       = "post/<major>/signature"
+signature = ML-DSA.Sign(sk, M, ctx)                  (FIPS 204, Algorithm 2)
+```
+
+`header` is every header byte from `magic` through `header_mac`; `body` is
+every chunk byte as on the wire. Writers SHOULD use hedged signing (fresh
+randomness); deterministic signing is for test vectors. Verification is
+`ML-DSA.Verify(pk, M, signature, ctx)` (FIPS 204, Algorithm 3).
+
+### 6.8 Erasure
+
+`DEK`, `K_hdr`, `K_body`, PSKs and private key seeds MUST be erased after use
+where the platform allows.
+
+## 7. Processing
+
+### 7.1 Encryption
+
+```text
+encrypt(recipients, plaintext, content_suite = C-0x0001, chunk_size_exp = 16,
+        signer = none):
+    for each recipient: resolve pkR (and psk for PSK suites) from the key provider
+    require 1 <= len(recipients) <= 64, key IDs distinct
+    require every wrap suite, the content suite and any signature suite to be
+        Active and not test-only (test builds excepted)
+    require every recipient's wrap suite to have the same security class
+    validate every pkR (HPKE DeserializePublicKey checks)
+
+    object_id = random(32); DEK = random(32)
+    OC = u16(content_suite_id) || object_id || u8(chunk_size_exp); H_OC = SHA-384(OC)
+    sort recipients by key_id (section 5.5)
+    stanzas = [seal(r) for r in recipients]                       (section 6.4)
+    head = preamble || content_header || recipients || signature_declaration
+    K_hdr = ...; header = head || HMAC-SHA-384(K_hdr, head)       (section 6.5)
+    require len(header) <= 262144
+    K_body = ...; erase DEK and K_hdr
+    output header
+
+    split plaintext into chunks of CS bytes; the last chunk holds the
+        remainder (an empty plaintext gives one empty chunk; a plaintext that is
+        a multiple of CS ends with a full chunk)
+    require the number of chunks <= 2^32
+    for i, p in chunks: output AES-256-GCM(K_body, nonce(i, i == last), H_OC, p)
+    erase K_body
+    if signer: output ML-DSA.Sign(sk, SHA-384(header) || SHA-384(body), ctx)
+```
+
+A streaming writer emits a full chunk as non-final only once it knows more
+plaintext follows.
+
+### 7.2 Decryption
+
+```text
+decrypt(input, key_provider, policy):
+    header = parse(input)             strict parse, sections 5.3 to 5.11  -> format
+    policy.check(header)              section 11.3                        -> policy
+
+    DEK = none; tried = false
+    for each stanza, in wire order:
+        skip it unless the key provider holds the private key for key_id with
+            this wrap suite, and, for PSK suites, the PSK for key_id
+        tried = true
+        d = Open(stanza)                                   (section 6.4)
+        if Open fails or len(d) != 32: continue
+        if HMAC-SHA-384(K_hdr(d), header[0:mac_offset]) == header_mac
+                (constant time): DEK = d; break
+    if DEK is none: fail (tried ? authentication : key-unavailable)
+
+    verify = false
+    if signed:
+        if the key provider holds the verification key for signer_key_id with
+            this signature suite: verify = true
+        else if policy requires a signature: fail key-unavailable
+
+    K_body = ...; F = footer length (0 if unsigned)
+    for i = 0, 1, ...:
+        read ahead until at least CS + 16 + F + 1 bytes are buffered or the input ends
+        if more than CS + 16 + F bytes remain:
+            chunk = next CS + 16 bytes; final = false
+        else:
+            final = true
+            chunk = everything except the last F bytes; footer = the last F bytes
+            if len(chunk) < 16: fail authentication             (truncated)
+            if i > 0 and len(chunk) == 16: fail authentication  (empty final chunk)
+        if i >= 2^32: fail authentication
+        p = AES-256-GCM-Decrypt(K_body, nonce(i, final), H_OC, chunk)
+        if the tag fails: fail authentication
+        if final:
+            if verify and not ML-DSA.Verify(pk, SHA-384(header) || SHA-384(body),
+                                            footer, ctx): fail authentication
+            release p; report success; stop
+        release p
+```
+
+Streaming rules:
+
+- A reader MUST NOT release any plaintext before the header MAC verifies.
+- A reader MUST NOT release plaintext from a chunk whose tag has not verified.
+- A reader MUST report success only after the final chunk and, if it verifies
+  signatures, the signature have verified. Plaintext released before success is
+  authenticated by the header MAC and the chunk tags but may be a prefix
+  (truncation), and is not yet authenticated by the signer. Applications that
+  must act only on complete or signed content MUST wait for success.
+- After any failure the reader MUST NOT release further plaintext.
+- If several stanzas are addressed to keys the reader holds, the reader MAY try
+  them in any order; any DEK that verifies the header MAC is the DEK.
+
+### 7.3 Inspection
+
+An inspector parses the header exactly as in section 7.2 (and rejects what the
+parser rejects) but uses no keys and applies no policy. It reports
+`format_major`, the content suite, `object_id`, the chunk size, the extensions
+(number, critical bit, length), each stanza's wrap suite and key ID, the
+signature declaration and the header length. Nothing it reports is
+authenticated.
+
+### 7.4 Errors
+
+Every failure maps to exactly one of four error types (ADR 0031). An
+implementation MUST NOT reveal, through the error, its message or its timing
+beyond what is unavoidable, which check failed.
+
+| Error | Conditions |
+| --- | --- |
+| `format` | Any violation of section 5: bad magic, unknown version or suite, unknown critical extension, ordering, duplicates, lengths, limits, truncated header. |
+| `policy` | The object is well formed but the reader's policy refuses it (section 11.3), including stanzas of different security classes and a missing required signature. |
+| `key-unavailable` | No stanza names a key the key provider holds (with its PSK, for PSK suites), or a required verification key is missing. |
+| `authentication` | Stanza open failure, header MAC mismatch, chunk tag failure, truncation, missing or extra chunks, trailing bytes, an empty final chunk after other chunks, too many chunks, or a signature failure. |
+
+## 8. Recipient and signer keys
+
+### 8.1 Encodings
+
+| Kind | Public key | Private key |
+| --- | --- | --- |
+| W-0x0001, W-0x0002 (MLKEM1024-P384) | `SerializePublicKey` of KEM 0x0051: 1665 bytes | 32-byte seed (`SerializePrivateKey`) |
+| W-0x0003 (ML-KEM-1024) | 1568-byte encapsulation key | 64-byte seed `(d, z)` |
+| W-0x8001 (MLKEM768-P256) | 1249 bytes | 32-byte seed |
+| S-0x0001 (ML-DSA-87) | 2592-byte public key | 32-byte seed `xi` (FIPS 204) |
+
+Keys have no ASN.1 or X.509 wrapping. Writers MUST validate recipient public
+keys with HPKE `DeserializePublicKey` (which includes the ML-KEM modulus check
+and the elliptic-curve point check) before use.
+
+### 8.2 Key IDs
+
+```text
+key_id = SHA-384( "post/key-id"
+                  || u8(kind)              0x01 recipient, 0x02 signer
+                  || u16(suite_id)         wrap suite or signature suite ID
+                  || u16(len(public_key)) || public_key
+                  || u8(len(psk_identifier)) || psk_identifier )[0:32]
+```
+
+`psk_identifier` is empty (length 0) except for recipients of PSK wrap suites.
+Key IDs created this way are 32 bytes; the wire allows 1 to 255 bytes so that
+future key-provider types can use other identifiers.
+
+### 8.3 PSK recipients
+
+A recipient of a PSK wrap suite (W-0x0002) is identified by its public key and
+a *PSK identifier* (1 to 255 bytes) chosen by whoever provisions the PSK, for
+example a KMS key name. Both go into its key ID, so rotating the PSK changes the
+key ID. The HPKE `psk_id` is the key ID. The PSK MUST be at least 32 bytes and
+SHOULD be 48 bytes or longer (HKDF-SHA-384's `Nh`). Writers and readers obtain
+the PSK from their key providers by key ID (ADR 0028).
+
+### 8.4 JWK mapping
+
+Keys are distributed as JWKs (RFC 7517) of key type `AKP` (RFC 9964):
+
+| Member | Recipient key (W-xxxx) | Signer key (S-0x0001) |
+| --- | --- | --- |
+| `kty` | `"AKP"` | `"AKP"` |
+| `alg` | `"post-W-0x0001"` (the letter, then the ID in lower-case hex) | `"ML-DSA-87"` (registered by RFC 9964) |
+| `use` | `"enc"` | `"sig"` |
+| `pub` | base64url (no padding) of the public key | base64url of the public key |
+| `priv` | base64url of the private key seed (private JWKs only) | base64url of the 32-byte seed (private JWKs only) |
+| `kid` | base64url of the post key ID (section 8.2) | base64url of the post key ID |
+| `post_psk_id` | base64url of the PSK identifier (PSK suites only) | absent |
+
+The `kid` is post's key ID, not an RFC 7638 thumbprint; a JWKS server MAY
+publish both. Readers MUST recompute the key ID from `alg`, `pub` and
+`post_psk_id` and reject a JWK whose `kid` differs.
+
+## 9. Key provider interface
+
+Libraries reach keys only through a key provider, which keeps KMS, HSM and
+local key storage out of the format. It answers, by key ID:
+
+- the recipient public key (writers);
+- the recipient private key, or an equivalent unwrap capability (readers);
+- the PSK for a PSK-suite key ID (writers and readers);
+- the signing key (signing writers);
+- the verification key (readers).
+
+Any answer may be "not held". The reference library provides an in-memory
+provider; KMS and HSM adapters implement the same interface.
+
+## 10. Sender authentication
+
+HPKE with post-quantum KEMs has no authenticated mode, so without a signature
+anyone holding a recipient's public key can create an object for it.
+
+A signed object declares its signature suite and signer key ID inside the
+MAC-covered header (so the signature cannot be stripped without breaking the
+MAC) and carries the signature in the footer over the header and the body (so
+no recipient can replace the body under the sender's signature; ADR 0025).
+
+A reader verifies the signature whenever its key provider holds the
+verification key, and MUST fail with `key-unavailable` if its policy requires a
+signature and it does not hold the key. A reader that does not require
+signatures MAY skip verification when it does not hold the key, but still
+treats the footer as part of the object.
+
+Re-wrap and header transform change the header, which invalidates the
+signature: they either re-sign with the signer's key or produce an unsigned
+object.
+
+## 11. Registry, suites and reader policy
+
+### 11.1 Registry
+
+`registry/post-registry.json`, validated by `registry/registry.schema.json`, is
+the single source of truth for every identifier (ADR 0019). Libraries generate
+their constants from it. IDs are never reused or redefined.
+
+ID ranges for wrap, content and signature suites (u16): `0x0000` reserved;
+`0x0001`-`0x7fff` standard; `0x8000`-`0xfeff` experimental, refused by default
+policy; `0xff00`-`0xffff` private use.
+
+### 11.2 Suites in v0.1
+
+| ID | Name | Components | Class | State |
+| --- | --- | --- | --- | --- |
+| W-0x0001 | MLKEM1024-P384-BASE | HPKE KEM 0x0051, KDF 0x0002 (HKDF-SHA384), AEAD 0x0002 (AES-256-GCM), base | 5 | Active, default |
+| W-0x0002 | MLKEM1024-P384-PSK | as W-0x0001, PSK mode | 5 | Active |
+| W-0x0003 | MLKEM1024-BASE | HPKE KEM 0x0042, 0x0002, 0x0002, base | 5 | Active (CNSA 2.0 profile) |
+| W-0x8001 | TEST-MLKEM768-P256-BASE | HPKE KEM 0x0050, 0x0001 (HKDF-SHA256), 0x0001 (AES-128-GCM), base | 3 | Active, test only (ADR 0027) |
+| C-0x0001 | AES-256-GCM-STREAM | sections 6.5 and 6.6; HMAC-SHA-384 header MAC; chunk exponent 12 to 20, default 16 | 5 | Active, default |
+| S-0x0001 | ML-DSA-87 | FIPS 204 pure ML-DSA-87 with context string; 4627-byte signature | 5 | Active, optional |
+
+The KDF and AEAD pairings of W-0x0001, W-0x0003 and W-0x8001 are exactly those
+for which draft-ietf-hpke-pq-05 publishes test vectors (Appendices A.6, A.3 and
+A.4).
+
+### 11.3 Lifecycle and reader policy
+
+| State | Writers | Readers (default policy) | Upgrade tool |
+| --- | --- | --- | --- |
+| Proposed | Test builds only | Refuse | Refuse |
+| Active | Yes | Accept | Source and target |
+| Deprecated | Refuse | Accept (implementations SHOULD warn) | Source |
+| Retired | No | Refuse unless the legacy setting is on | Source |
+| Withdrawn | No | Refuse | Source, flagged for priority upgrade |
+
+A suite stays Deprecated for at least two minor specification releases and 12
+months before it is Retired. A patch release MAY move an Active suite straight
+to Withdrawn; the registry records the reason and the advisory (ADR 0012).
+
+A reader policy decides which well-formed objects to accept. The **default
+policy** (ADR 0032):
+
+- accepts suites in state Active or Deprecated;
+- refuses experimental IDs;
+- requires security class 5 for every suite in the object;
+- does not require a signature.
+
+Every policy, including custom ones, enforces:
+
+- every stanza's wrap suite has the same security class (one weak recipient
+  would undo the rest);
+- the content suite, every wrap suite and any signature suite pass the state,
+  experimental-range, minimum-class and allowed-set checks;
+- a required signature is present.
+
+Policies MAY narrow the limits of section 5.10 (for example a lower maximum
+chunk size or fewer recipients) but MUST NOT widen them. Named policies used by
+the vectors are listed in section 15.2.
+
+### 11.4 Adding and retiring algorithms
+
+1. An ADR states the threat, the primitives and their standards status.
+2. A Proposed registry entry with an experimental ID.
+3. Implementations in Java and one other tier 1 language behind an
+   experimental setting.
+4. Known-answer, negative and upgrade vectors.
+5. External review for any new combiner or construction.
+6. A standard ID and Active state in a minor specification release.
+
+Retirement runs the same way in reverse: ADR, Deprecated, the window, Retired.
+
+## 12. Versioning and upgrades
+
+### 12.1 Version axes
+
+The format version (`format_major`) changes structure and changes rarely.
+Suite IDs change algorithms and change as often as cryptanalysis requires.
+Optional data travels in non-critical extensions; required new behaviour in
+critical extensions; structural change in a new `format_major`.
+
+### 12.2 Re-wrap
+
+Use: rotating recipient keys, changing wrap suites, adding or removing
+recipients.
+
+```text
+rewrap(source, new_recipients, signer = none):
+    read source as in section 7.2 (under the upgrade source policy), obtaining
+        header and DEK; authenticate every chunk and any verifiable signature
+    require the new recipients to meet the writer rules (section 7.1)
+    stanzas' = seal DEK to each new recipient with info = "post/stanza" || H_OC
+               (H_OC from the unchanged content header)
+    head' = preamble || content_header || recipients(stanzas') || sig_decl'
+            (preamble and content_header copied byte for byte from the source)
+    output head' || HMAC-SHA-384(K_hdr, head')
+    output every body chunk byte for byte
+    if signer: output a new signature over the new header and the body
+```
+
+Re-wrap needs one existing recipient key (or its key provider) and the new
+recipients' public keys. The body is not re-encrypted. Unknown non-critical
+extensions are preserved. An existing signature is either replaced (with the
+signer's key) or dropped.
+
+### 12.3 Header transform
+
+Use: moving an object to a new `format_major` that keeps body framing (for
+example 0 to 1 at 1.0).
+
+```text
+transform(source, new_major):
+    read and authenticate source (section 7.2), obtaining header and DEK
+    re-encode preamble and content header for new_major, keeping
+        content_suite_id, object_id and chunk_size_exp
+    copy the stanzas byte for byte (their binding, H_OC, is unchanged)
+    compute header_mac with K_hdr for new_major
+    copy the body byte for byte; re-sign or drop any signature
+```
+
+It needs only the DEK. This works because the body and the stanzas are bound to
+the object context, not to `format_major` (ADR 0024). Implementations arrive in
+Phase 3.
+
+### 12.4 Re-encrypt
+
+Use: a content suite change, suspected DEK exposure, or new body framing.
+Decrypt fully and encrypt as a new object with a new DEK and `object_id`.
+Implementations arrive in Phase 3.
+
+### 12.5 Residual risk
+
+Upgrades do not protect copies taken before them (backups, replicas,
+breaches). Only re-encrypt followed by deleting old copies removes the old
+DEK's exposure, and only for copies that can still be deleted.
+
+## 13. Security considerations
+
+The threat model ([`threat-model.md`](threat-model.md)) covers each threat in
+detail. In summary:
+
+- **Harvest now, decrypt later:** every Active wrap suite is post-quantum; the
+  default hybrid also hedges lattice cryptanalysis; the PSK suite survives the
+  failure of every public-key algorithm in it.
+- **Downgrade:** suite IDs and the version are inside the header MAC; policy
+  checks every suite; mixed security classes are refused.
+- **Splicing and key commitment:** `info` binds stanzas to the object; the
+  DEK-keyed header MAC commits the object to one DEK, which also defeats
+  multi-DEK ("invisible salamanders") attacks on AES-GCM.
+- **Nonce use:** `K_body` is unique per object (fresh DEK, `object_id` salt), so
+  counter nonces never repeat under one key; at most 2^32 chunks per object.
+- **Truncation and reordering:** chunk indices and the final flag are in the
+  nonce; success is reported only after the final chunk.
+- **Metadata:** key IDs, sizes and suites are visible; see the threat model,
+  T8.
+- **Sender authenticity:** only with signatures; plaintext released before
+  success is not yet signer-authenticated.
+
+## 14. Implementation requirements
+
+- Use vetted providers for every primitive; implement no primitive and no
+  combiner. An implementation of a draft's algorithm on a provider's primitives
+  is acceptable only if it reproduces the draft's test vectors byte for byte.
+- Parse strictly (section 5.11). Check every length against its limit before
+  reading or allocating.
+- Map every failure to the four error types without revealing which check
+  failed (section 7.4).
+- Compare MACs and tags in constant time.
+- Erase DEKs, derived keys, PSKs and seeds after use where the platform allows.
+- Follow the streaming rules of section 7.2.
+- Never select deterministic randomness outside tests (ADR 0023).
+- Never re-encode a header to verify it; MAC and signature inputs are the raw
+  bytes as read.
+
+## 15. Conformance and test vectors
+
+### 15.1 Vector files
+
+All vectors are JSON (UTF-8, LF), in `/vectors`, with byte strings in
+lower-case hex. Every file has the top-level members `format`, `version`,
+`spec_version` and `vectors`.
+
+- `keys.json` lists every test key by name: recipient keys (`wrap_suite`,
+  `private_seed`, `public_key`, `psk_identifier`, `psk`, `key_id`) and signer
+  keys (`signature_suite`, `private_seed`, `public_key`, `key_id`).
+- `kat.json`, known-answer vectors. Each has `recipients` and `signer` (key
+  names), `chunk_size_exp`, `extensions`, `plaintext`, `inputs` (`object_id`,
+  `dek`, `stanza_ikme`: the HPKE encapsulation randomness `ikmE` of each
+  stanza in wire order, as defined by draft-ietf-hpke-pq-05 Appendix A;
+  `signature_rnd`: the 32-byte ML-DSA randomness), `intermediates` (object
+  context, `H_OC`, `K_hdr`, `K_body`, stanza `info`, header length, header MAC,
+  signature message) and `object`. A conforming library MUST decrypt `object`
+  to `plaintext` with the keys in `decrypt_with` under `policy`. A library that
+  can derandomize HPKE encapsulation SHOULD also reproduce `object` byte for
+  byte from the inputs.
+- `negative.json`: each vector has `object`, `decrypt_with`, `policy` and
+  `expected_error` (`format`, `policy`, `key-unavailable` or
+  `authentication`). A conforming library MUST fail with exactly that error
+  type.
+- `upgrade.json`: re-wrap vectors with `source`, `source_policy`,
+  `decrypt_with`, `new_recipients`, `signer`, `inputs` (`stanza_ikme`,
+  `signature_rnd`), `expected` and `plaintext`. A conforming library MUST
+  decrypt `expected` to `plaintext`; one that can derandomize SHOULD reproduce
+  `expected` byte for byte.
+
+### 15.2 Named policies
+
+| Name | Policy |
+| --- | --- |
+| `default` | The default policy (section 11.3). |
+| `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
+| `require-signature` | The default policy, plus a required signature. |
+| `upgrade-source` | Every known suite in any state, experimental IDs allowed, minimum class 1. |
+
+### 15.3 Claiming conformance
+
+A library conforms to this specification version if it passes every vector
+in `/vectors` for this version (decrypting every known-answer and upgrade
+vector, failing every negative vector with the expected error type) and
+interoperates in the cross-language matrix (every library decrypts every other
+library's corpus). Each library declares the specification version and
+registry snapshot it implements.
+
+## Appendix A. Decision records
+
+| Topic | ADR |
+| --- | --- |
+| Binary header encoding | 0001 |
+| Default, PSK and CNSA wrap suites | 0006, 0009, 0008 |
+| Optional signatures and their placement | 0010, 0025 |
+| Chunk size | 0011 |
+| Deprecation window and emergency path | 0012 |
+| Keys, key IDs and JWK mapping | 0013, 0028 |
+| Magic bytes | 0018 |
+| Registry format | 0019 |
+| Limits | 0020 |
+| Binding the body and stanzas to the object | 0024 |
+| Test-only suite | 0027 |
+| Canonical order and unknown suites | 0029 |
+| Extension types | 0030 |
+| Error types | 0031 |
+| Default reader policy | 0032 |
+
+## Appendix B. Worked example
+
+Vector `kat-w0001-single-chunk` in `/vectors/kat.json` gives, for one object
+with one W-0x0001 recipient: the key (in `keys.json`), every input (`object_id`,
+`dek`, `stanza_ikme`), every intermediate value of section 6 (`OC`, `H_OC`,
+stanza `info`, `K_hdr`, `K_body`, `header_mac`) and the resulting object. The
+vectors are generated by the reference library and are byte-identical on
+regeneration.
+
+## Appendix C. Change log
+
+- **0.1 (2026-12-05):** first draft. Wire format with magic `c0706f0a`,
+  `format_major = 0`; key schedule with object-context binding; footer
+  signatures; suites W-0x0001, W-0x0002, W-0x0003, W-0x8001, C-0x0001,
+  S-0x0001.

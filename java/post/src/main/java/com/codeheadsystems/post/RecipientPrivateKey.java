@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 The post authors
+// SPDX-License-Identifier: MIT
+
+package com.codeheadsystems.post;
+
+import java.security.SecureRandom;
+import javax.security.auth.Destroyable;
+import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
+
+/**
+ * A recipient private key held locally: the KEM seed (32 bytes for the
+ * hybrids, 64 bytes for ML-KEM; ADR 0013). Destroy it when done.
+ */
+public final class RecipientPrivateKey implements Destroyable {
+
+    private final WrapSuite suite;
+    private final byte[] seed;
+    private final RecipientPublicKey publicKey;
+    private volatile boolean destroyed;
+
+    private RecipientPrivateKey(WrapSuite suite, byte[] seed, byte[] pskIdentifier) {
+        this.suite = suite;
+        this.seed = seed.clone();
+        AsymmetricCipherKeyPair kp = HpkeOps.keyPair(suite, this.seed);
+        byte[] pk = HpkeOps.serializePublicKey(suite, kp);
+        this.publicKey = suite.usesPsk()
+                ? RecipientPublicKey.ofPsk(suite, pk, pskIdentifier)
+                : RecipientPublicKey.of(suite, pk);
+    }
+
+    /** Recreates a base-mode private key from its seed. */
+    public static RecipientPrivateKey fromSeed(WrapSuite suite, byte[] seed) {
+        if (suite.usesPsk()) {
+            throw new IllegalArgumentException(suite.registryName() + " needs a PSK identifier");
+        }
+        return new RecipientPrivateKey(suite, seed, new byte[0]);
+    }
+
+    /** Recreates a PSK-suite private key from its seed and PSK identifier. */
+    public static RecipientPrivateKey fromSeed(WrapSuite suite, byte[] seed, byte[] pskIdentifier) {
+        if (!suite.usesPsk()) {
+            throw new IllegalArgumentException(suite.registryName() + " does not use a PSK");
+        }
+        RecipientPublicKey.checkPskIdentifier(pskIdentifier);
+        return new RecipientPrivateKey(suite, seed, pskIdentifier);
+    }
+
+    /** Generates a new base-mode key pair from the platform CSPRNG. */
+    public static RecipientPrivateKey generate(WrapSuite suite) {
+        byte[] seed = new byte[suite.privateKeyLength()];
+        new SecureRandom().nextBytes(seed);
+        try {
+            return fromSeed(suite, seed);
+        } finally {
+            Bytes.zero(seed);
+        }
+    }
+
+    /** Generates a new PSK-suite key pair from the platform CSPRNG. */
+    public static RecipientPrivateKey generate(WrapSuite suite, byte[] pskIdentifier) {
+        byte[] seed = new byte[suite.privateKeyLength()];
+        new SecureRandom().nextBytes(seed);
+        try {
+            return fromSeed(suite, seed, pskIdentifier);
+        } finally {
+            Bytes.zero(seed);
+        }
+    }
+
+    public WrapSuite suite() {
+        return suite;
+    }
+
+    public RecipientPublicKey publicKey() {
+        return publicKey;
+    }
+
+    public KeyId keyId() {
+        return publicKey.keyId();
+    }
+
+    /** A copy of the seed, for storage. The caller must protect and erase it. */
+    public byte[] seed() {
+        checkNotDestroyed();
+        return seed.clone();
+    }
+
+    AsymmetricCipherKeyPair keyPair() {
+        checkNotDestroyed();
+        return HpkeOps.keyPair(suite, seed);
+    }
+
+    private void checkNotDestroyed() {
+        if (destroyed) {
+            throw new IllegalStateException("key destroyed");
+        }
+    }
+
+    @Override
+    public void destroy() {
+        Bytes.zero(seed);
+        destroyed = true;
+    }
+
+    @Override
+    public boolean isDestroyed() {
+        return destroyed;
+    }
+
+    @Override
+    public String toString() {
+        return "RecipientPrivateKey[" + suite.registryName() + ", " + keyId().toHex() + "]";
+    }
+}
