@@ -21,3 +21,9 @@ SPDX-License-Identifier = "Apache-2.0"
 path = ["**/Cargo.lock"]
 SPDX-FileCopyrightText = "2026 The post authors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Rewritten by Gradle (--write-verification-metadata), so it cannot keep a header.
+path = ["java/gradle/verification-metadata.xml"]
+SPDX-FileCopyrightText = "2026 The post authors"
+SPDX-License-Identifier = "MIT"
