@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+
+# cargo-fuzz targets for post-envelope (ADR 0034). Outside the main
+# workspace; needs a nightly toolchain:
+#   cd rust && cargo +nightly fuzz run header_parser fuzz/corpus/header_parser ../java/post/src/fuzz/seeds -- -max_total_time=600
+#   cd rust && cargo +nightly fuzz run body_reader -- -max_total_time=180
+[package]
+name = "post-envelope-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+post-envelope = { path = "../post-envelope", features = ["fuzzing"] }
+serde_json = "=1.0.154"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "header_parser"
+path = "fuzz_targets/header_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "body_reader"
+path = "fuzz_targets/body_reader.rs"
+test = false
+doc = false
+bench = false

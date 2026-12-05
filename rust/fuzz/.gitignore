@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+
+# cargo-fuzz output: generated corpora, crash artifacts, coverage.
+target/
+corpus/
+artifacts/
+coverage/
