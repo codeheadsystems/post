@@ -16,3 +16,8 @@ SPDX-License-Identifier = "MIT"
 path = ["java/gradle/wrapper/gradle-wrapper.jar", "java/gradle/wrapper/gradle-wrapper.properties", "java/gradlew", "java/gradlew.bat"]
 SPDX-FileCopyrightText = "Gradle, Inc."
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["**/Cargo.lock"]
+SPDX-FileCopyrightText = "2026 The post authors"
+SPDX-License-Identifier = "MIT"
