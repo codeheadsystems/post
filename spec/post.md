@@ -430,7 +430,8 @@ encrypt(recipients, plaintext, content_suite = C-0x0001, chunk_size_exp = 16,
     for each recipient: resolve pkR (and psk for PSK suites) from the key provider
     require 1 <= len(recipients) <= 64, key IDs distinct
     require every wrap suite, the content suite and any signature suite to be
-        Active and not test-only (test builds excepted)
+        Active; a test-only suite or one with an experimental ID only in test
+        builds (ADR 0036)
     require every recipient's wrap suite to have the same security class
     validate every pkR (HPKE DeserializePublicKey checks)
 
@@ -466,10 +467,12 @@ decrypt(input, key_provider, policy):
     DEK = none; tried = false
     for each stanza, in wire order:
         skip it unless the key provider holds the private key for key_id with
-            this wrap suite, and, for PSK suites, the PSK for key_id
+            this wrap suite, and, for PSK suites, the PSK for key_id (a
+            provider failure, or an answer for another key ID or suite, is
+            "not held"; section 9)
         tried = true
         d = Open(stanza)                                   (section 6.4)
-        if Open fails or len(d) != 32: continue
+        if Open fails or len(d) != the content suite's DEK length (32 for C-0x0001): continue
         if HMAC-SHA-384(K_hdr(d), header[0:mac_offset]) == header_mac
                 (constant time): DEK = d; break
     if DEK is none: fail (tried ? authentication : key-unavailable)
@@ -524,9 +527,16 @@ authenticated.
 
 ### 7.4 Errors
 
-Every failure maps to exactly one of four error types (ADR 0031). An
-implementation MUST NOT reveal, through the error, its message or its timing
-beyond what is unavoidable, which check failed.
+Every failure to read an object maps to exactly one of four error types
+(ADR 0031). An implementation MUST NOT reveal, through the error, its message
+or its timing beyond what is unavoidable, which check failed.
+
+The four types cover reading objects (decryption, inspection and the source
+side of an upgrade). Errors raised by the caller's own input or output stream
+are returned unchanged, and a writer's configuration errors (an unknown or
+unwritable suite, a recipient the key provider does not hold, a chunk size out
+of range) are usage errors in the implementation's idiom. Neither reveals
+anything about an object's contents.
 
 | Error | Conditions |
 | --- | --- |
@@ -549,6 +559,13 @@ beyond what is unavoidable, which check failed.
 Keys have no ASN.1 or X.509 wrapping. Writers MUST validate recipient public
 keys with HPKE `DeserializePublicKey` (which includes the ML-KEM modulus check
 and the elliptic-curve point check) before use.
+
+The hybrid KEMs derive the elliptic-curve private key from the seed by
+rejection sampling (draft-irtf-cfrg-concrete-hybrid-kems). A seed for which
+sampling fails is not a valid key: implementations MUST reject it rather than
+sample further. The probability is below 2^-192 for P-384; Go's `crypto/hpke`
+samples further instead (golang/go#83018), so a Go writer could accept such a
+key that other libraries reject.
 
 ### 8.2 Key IDs
 
@@ -602,8 +619,9 @@ local key storage out of the format. It answers, by key ID:
 - the signing key (signing writers);
 - the verification key (readers).
 
-Any answer may be "not held". The reference library provides an in-memory
-provider; KMS and HSM adapters implement the same interface.
+Any answer may be "not held". An answer for another key ID or another suite
+than the one asked for counts as "not held". The reference library provides an
+in-memory provider; KMS and HSM adapters implement the same interface.
 
 Readers query the key provider with key IDs taken from the header **before**
 the header MAC is verified: up to 64 recipient lookups (and PSK lookups) and
@@ -663,7 +681,7 @@ A.4).
 
 | State | Writers | Readers (default policy) | Upgrade tool |
 | --- | --- | --- | --- |
-| Proposed | Test builds only | Refuse | Refuse |
+| Proposed | No | Refuse | Refuse |
 | Active | Yes | Accept | Source and target |
 | Deprecated | Refuse | Accept (implementations SHOULD warn) | Source |
 | Retired | No | Refuse unless the legacy setting is on | Source |
@@ -697,8 +715,8 @@ the vectors are listed in section 15.2.
 
 1. An ADR states the threat, the primitives and their standards status.
 2. A Proposed registry entry with an experimental ID.
-3. Implementations in Java and one other tier 1 language behind an
-   experimental setting.
+3. Implementations in Java and one other tier 1 language, with the entry
+   Active and test-only so that only test builds write it (ADR 0036).
 4. Known-answer, negative and upgrade vectors.
 5. External review for any new combiner or construction.
 6. A standard ID and Active state in a minor specification release.
@@ -723,7 +741,9 @@ recipients.
 rewrap(source, new_recipients, signer = none):
     read source as in section 7.2 (under the upgrade source policy), obtaining
         header and DEK; authenticate every chunk and any verifiable signature
-    require the new recipients to meet the writer rules (section 7.1)
+    require the new recipients and any signer to meet the writer rules
+        (section 7.1); the source's content suite and chunk size are kept
+        whatever their state (ADR 0036)
     stanzas' = seal DEK to each new recipient with info = "post/stanza" || H_OC
                (H_OC from the unchanged content header)
     head' = preamble || content_header || recipients(stanzas') || sig_decl'
@@ -833,8 +853,15 @@ lower-case hex. Every file has the top-level members `format`, `version`,
   context, `H_OC`, `K_hdr`, `K_body`, stanza `info`, header length, header MAC,
   signature message) and `object`. A conforming library MUST decrypt `object`
   to `plaintext` with the keys in `decrypt_with` under `policy`. A library that
-  can derandomize HPKE encapsulation SHOULD also reproduce `object` byte for
-  byte from the inputs.
+  can derandomize every random input of the object (each stanza's
+  encapsulation and, if signed, ML-DSA signing) SHOULD also reproduce `object`
+  byte for byte from the inputs; a library that cannot SHOULD check that the
+  header MAC and the body it computes from `dek` and `object_id` match.
+- `ikmE` layouts: ML-KEM-1024 (KEM 0x0042) takes 32 bytes, the ML-KEM
+  encapsulation randomness `m`. MLKEM1024-P384 (KEM 0x0051) takes 80 bytes:
+  `m`, then the 48-byte seed of the ephemeral P-384 key. MLKEM768-P256
+  (KEM 0x0050) takes 160 bytes: `m`, then 128 bytes from which the ephemeral
+  P-256 key is sampled.
 - `negative.json`: each vector has `object`, `decrypt_with`, `policy` and
   `expected_error` (`format`, `policy`, `key-unavailable` or
   `authentication`). A conforming library MUST fail with exactly that error
@@ -882,6 +909,7 @@ registry snapshot it implements.
 | Extension types | 0030 |
 | Error types | 0031 |
 | Default reader policy | 0032 |
+| Writer rules for suite states | 0036 |
 
 ## Appendix B. Worked example
 
@@ -898,3 +926,10 @@ regeneration.
   `format_major = 0`; key schedule with object-context binding; footer
   signatures; suites W-0x0001, W-0x0002, W-0x0003, W-0x8001, C-0x0001,
   S-0x0001.
+- **0.1, Phase 2 clarifications (2026-12-05):** found by building the Go and
+  Rust libraries from this text; no change to the wire format, the key
+  schedule or the vectors. The scope of the four error types (7.4); writer
+  rules for suite states (7.1, 11.3, 11.4, 12.2; ADR 0036); key-provider
+  answers for another key ID or suite (7.2, 9); the DEK length check (7.2);
+  rejection of seeds whose sampling fails (8.1); the `ikmE` layouts and what
+  a library that cannot derandomize checks (15.1).

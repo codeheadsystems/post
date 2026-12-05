@@ -50,3 +50,4 @@ add a line below. Every registry change needs an ADR.
 | [0033](0033-go-library-setup.md) | Build the Go library on the standard library alone | Accepted |
 | [0034](0034-rust-library-setup.md) | Build the Rust library on the hpke crate and RustCrypto | Accepted |
 | [0035](0035-interop-matrix-and-ci.md) | Run a cross-language interop matrix from one corpus, in CI | Accepted |
+| [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted |
