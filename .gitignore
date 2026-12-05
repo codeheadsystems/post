@@ -20,6 +20,8 @@ build/
 crash-*
 timeout-*
 slow-unit-*
+oom-*
+leak-*
 
 # IDEs and OS
 .idea/

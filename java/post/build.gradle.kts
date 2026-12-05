@@ -14,12 +14,12 @@ val registryFile = rootProject.layout.projectDirectory.file("../registry/post-re
 val vectorsDir = rootProject.layout.projectDirectory.dir("../vectors")
 val generatedRegistry = layout.buildDirectory.dir("generated/sources/registry/java/main")
 
-val codegen: Configuration by configurations.creating {
+val codegen: Configuration = configurations.create("codegen") {
     isCanBeConsumed = false
 }
 
 // The fuzz source set holds Jazzer targets; it is never published.
-val fuzz: SourceSet by sourceSets.creating {
+val fuzz: SourceSet = sourceSets.create("fuzz") {
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
 }
@@ -41,7 +41,7 @@ dependencies {
 }
 
 // Registry constants are generated from ../registry, never typed by hand (ADR 0019).
-val generateRegistry by tasks.registering(JavaExec::class) {
+val generateRegistry = tasks.register<JavaExec>("generateRegistry") {
     description = "Generates the Java registry constants from registry/post-registry.json."
     classpath = codegen
     mainClass = "com.codeheadsystems.post.codegen.GenerateRegistry"
@@ -71,7 +71,7 @@ tasks.jar {
 }
 
 // ADR 0023: the published jar must not contain the deterministic test randomness.
-val verifyJarHasNoTestRandomness by tasks.registering {
+val verifyJarHasNoTestRandomness = tasks.register("verifyJarHasNoTestRandomness") {
     description = "Fails if the library jar contains test-only randomness classes."
     val jarFile = tasks.jar.flatMap { it.archiveFile }
     inputs.file(jarFile)
@@ -104,7 +104,7 @@ tasks.test {
 // Writes the shared vectors to ../vectors, and the fuzz seed headers to
 // src/fuzz/seeds, with the test-only randomness source (ADR 0023).
 // Regenerating must give byte-identical files.
-val generateVectors by tasks.registering(JavaExec::class) {
+tasks.register<JavaExec>("generateVectors") {
     description = "Regenerates the JSON vectors in ../vectors."
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "com.codeheadsystems.post.VectorGenerator"
@@ -115,29 +115,35 @@ val generateVectors by tasks.registering(JavaExec::class) {
     })
 }
 
-// Runs the Jazzer header-parser fuzz target. Example:
-//   ./gradlew :post:fuzz -PfuzzSeconds=600
-val fuzzCorpus = layout.buildDirectory.dir("fuzz/corpus")
-val fuzzRun by tasks.registering(JavaExec::class) {
-    description = "Fuzzes the header parser with Jazzer (-PfuzzSeconds, default 60)."
+// Runs a Jazzer fuzz target. Examples:
+//   ./gradlew :post:fuzz -PfuzzSeconds=600                              (header parser)
+//   ./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180  (body reader)
+val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
+    description = "Fuzzes with Jazzer (-PfuzzTarget, default HeaderParserFuzzTarget; -PfuzzSeconds, default 60)."
     classpath = fuzz.runtimeClasspath
     mainClass = "com.code_intelligence.jazzer.Jazzer"
+    // Keep the JVM heap well under libFuzzer's RSS limit, or garbage alone trips it.
+    maxHeapSize = "1g"
     val seconds = providers.gradleProperty("fuzzSeconds").orElse("60")
-    val corpus = fuzzCorpus
+    val target = providers.gradleProperty("fuzzTarget").orElse("HeaderParserFuzzTarget")
+    val fuzzDir = layout.buildDirectory.dir("fuzz")
     val seeds = layout.projectDirectory.dir("src/fuzz/seeds")
-    val reproducers = layout.buildDirectory.dir("fuzz")
     doFirst {
-        corpus.get().asFile.mkdirs()
+        fuzzDir.get().dir("corpus-" + target.get()).asFile.mkdirs()
     }
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(
-            "--target_class=com.codeheadsystems.post.HeaderParserFuzzTarget",
-            "--reproducer_path=" + reproducers.get().asFile.absolutePath,
+        val args = mutableListOf(
+            "--target_class=com.codeheadsystems.post." + target.get(),
+            "--reproducer_path=" + fuzzDir.get().asFile.absolutePath,
+            "-artifact_prefix=" + fuzzDir.get().asFile.absolutePath + "/",
             "-max_total_time=" + seconds.get(),
             "-rss_limit_mb=2048",
-            corpus.get().asFile.absolutePath,
-            seeds.asFile.absolutePath,
+            fuzzDir.get().dir("corpus-" + target.get()).asFile.absolutePath,
         )
+        if (target.get() == "HeaderParserFuzzTarget") {
+            args.add(seeds.asFile.absolutePath)
+        }
+        args
     })
 }
 tasks.register("fuzz") {
