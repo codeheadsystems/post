@@ -15,3 +15,6 @@ Phase reports and the evidence behind them.
   deviations from the prompt, and open issues for Phase 2.
 - [`phase2-plan.md`](phase2-plan.md): the scope and gate of Phase 2 (Go, Rust,
   the interop matrix and CI).
+- [`phase2-report.md`](phase2-report.md): what Phase 2 built, the gate, the
+  spec defects the Go and Rust libraries found, the reviews, and open issues
+  for Phase 3.
