@@ -1,0 +1,384 @@
+// SPDX-FileCopyrightText: 2026 The post authors
+// SPDX-License-Identifier: MIT
+
+package post
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"testing"
+)
+
+func pattern(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i % 251)
+	}
+	return b
+}
+
+// TestRoundTrip encrypts with production randomness and decrypts, for every
+// writable suite and the chunk boundary sizes, through Write calls of varied
+// sizes.
+func TestRoundTrip(t *testing.T) {
+	keys := loadTestKeys(t)
+	const exp = 12
+	cs := 1 << exp
+	for _, name := range []string{"alice-w0001", "carol-w0002", "dave-w0003"} {
+		for _, n := range []int{0, 1, cs - 1, cs, cs + 1, 2 * cs, 3*cs + 17} {
+			pt := pattern(n)
+			p := keys.provider(t, name)
+			e, err := NewEncryptor(p, []KeyID{keys.keyID(t, name)}, WithChunkSizeExp(exp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			w, err := e.Encrypt(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rest, step := pt, 1; len(rest) > 0; step = step*3 + 1 {
+				k := min(step, len(rest))
+				if _, err := w.Write(rest[:k]); err != nil {
+					t.Fatal(err)
+				}
+				rest = rest[k:]
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			chunks := max(1, (n+cs-1)/cs)
+			info, err := InspectBytes(buf.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := buf.Len() - info.HeaderLength; got != n+16*chunks {
+				t.Fatalf("%s, %d bytes: body is %d bytes, want %d", name, n, got, n+16*chunks)
+			}
+			got, err := NewDecryptor(p).DecryptBytes(buf.Bytes())
+			if err != nil || !bytes.Equal(got, pt) {
+				t.Fatalf("%s, %d bytes: %v", name, n, err)
+			}
+		}
+	}
+}
+
+// TestMultiRecipientAndSigned writes one signed object for four recipients
+// and reads it with each.
+func TestMultiRecipientAndSigned(t *testing.T) {
+	keys := loadTestKeys(t)
+	names := []string{"dave-w0003", "alice-w0001", "carol-w0002", "bob-w0001"}
+	p := keys.provider(t, append(names, "sam-s0001")...)
+	e, err := NewEncryptor(p, keys.keyIDs(t, names), WithSigner(keys.keyID(t, "sam-s0001")), WithChunkSizeExp(14))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt := pattern(40000)
+	obj, err := e.EncryptBytes(pt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := InspectBytes(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Recipients) != 4 || info.SignatureSuite != SignatureMLDSA87 {
+		t.Fatal("header does not list four recipients and a signature")
+	}
+	for i := 1; i < 4; i++ {
+		if compareKeyIDs(info.Recipients[i-1].KeyID, info.Recipients[i].KeyID) >= 0 {
+			t.Fatal("stanzas are not in key ID order")
+		}
+	}
+	for _, n := range names {
+		r, err := NewDecryptor(keys.provider(t, n, "sam-s0001")).WithPolicy(mustPolicy(t, "require-signature")).
+			Decrypt(bytes.NewReader(obj))
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, pt) {
+			t.Fatalf("%s: %v", n, err)
+		}
+		if s, ok := r.VerifiedSigner(); !ok || s != keys.keyID(t, "sam-s0001") {
+			t.Fatalf("%s: signer not verified", n)
+		}
+		// Without the verification key, a reader that does not require
+		// signatures still reads it, unverified.
+		r, err = NewDecryptor(keys.provider(t, n)).Decrypt(bytes.NewReader(obj))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, pt) {
+			t.Fatal(err)
+		}
+		if _, ok := r.VerifiedSigner(); ok {
+			t.Fatal("reported a signer it did not verify")
+		}
+	}
+	if _, err := NewDecryptor(keys.provider(t, "alice-w0001")).WithPolicy(mustPolicy(t, "require-signature")).
+		DecryptBytes(obj); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("missing verification key under require-signature: %v", err)
+	}
+	if _, err := NewDecryptor(keys.provider(t, "alice-w0001")).WithPolicy(CNSAPolicy()).DecryptBytes(obj); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("CNSA policy accepted W-0x0001: %v", err)
+	}
+	if got, err := NewDecryptor(keys.provider(t, "dave-w0003")).DecryptBytes(obj); err != nil || !bytes.Equal(got, pt) {
+		t.Fatal(err)
+	}
+}
+
+// TestTruncationAndExtension cuts a signed and an unsigned object at every
+// position (format inside the header, authentication after it) and appends
+// bytes (authentication).
+func TestTruncationAndExtension(t *testing.T) {
+	keys := loadTestKeys(t)
+	for _, signed := range []bool{false, true} {
+		p := keys.provider(t, "alice-w0001", "sam-s0001")
+		opts := []EncryptOption{WithChunkSizeExp(12)}
+		if signed {
+			opts = append(opts, WithSigner(keys.keyID(t, "sam-s0001")))
+		}
+		e, err := NewEncryptor(p, []KeyID{keys.keyID(t, "alice-w0001")}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj, err := e.EncryptBytes(pattern(5000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, _ := InspectBytes(obj)
+		d := NewDecryptor(p)
+		step := 1
+		for cut := 0; cut < len(obj); cut += step {
+			_, err := d.DecryptBytes(obj[:cut])
+			want := ErrAuthentication
+			if cut < info.HeaderLength {
+				want = ErrFormat
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("signed=%v cut at %d of %d: %v, want %v", signed, cut, len(obj), err, want)
+			}
+			if cut > info.HeaderLength+64 && cut < len(obj)-64 {
+				step = 61
+			} else {
+				step = 1
+			}
+		}
+		for _, extra := range [][]byte{{0}, make([]byte, 16), make([]byte, 4096+16)} {
+			if _, err := d.DecryptBytes(append(bytes.Clone(obj), extra...)); !errors.Is(err, ErrAuthentication) {
+				t.Fatalf("appended %d bytes: %v", len(extra), err)
+			}
+		}
+	}
+}
+
+// failingProvider fails or panics on every lookup.
+type failingProvider struct{ panics bool }
+
+func (f failingProvider) fail() error {
+	if f.panics {
+		panic("provider failure")
+	}
+	return errors.New("remote key service unavailable")
+}
+
+func (f failingProvider) RecipientPublicKey(KeyID) (*RecipientPublicKey, error) {
+	return nil, f.fail()
+}
+func (f failingProvider) RecipientPrivateKey(KeyID) (*RecipientPrivateKey, error) {
+	return nil, f.fail()
+}
+func (f failingProvider) PreSharedKey(KeyID) (*PreSharedKey, error) { return nil, f.fail() }
+func (f failingProvider) SignerPrivateKey(KeyID) (*SignerPrivateKey, error) {
+	return nil, f.fail()
+}
+func (f failingProvider) SignerPublicKey(KeyID) (*SignerPublicKey, error) { return nil, f.fail() }
+
+// wrongKeyProvider answers every recipient lookup with one fixed key.
+type wrongKeyProvider struct {
+	LocalKeyProvider
+	key *RecipientPrivateKey
+}
+
+func (w *wrongKeyProvider) RecipientPrivateKey(KeyID) (*RecipientPrivateKey, error) {
+	return w.key, nil
+}
+
+// TestKeyProviderFailures: provider errors, panics and wrong keys count as
+// "not held" and surface only as one of the four errors (spec section 9).
+func TestKeyProviderFailures(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := keys.provider(t, "alice-w0001", "carol-w0002")
+	e, err := NewEncryptor(p, keys.keyIDs(t, []string{"alice-w0001", "carol-w0002"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := e.EncryptBytes([]byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kp := range []KeyProvider{failingProvider{}, failingProvider{panics: true},
+		&wrongKeyProvider{LocalKeyProvider: *NewLocalKeyProvider(), key: keys.recipient(t, "bob-w0001")}} {
+		if _, err := NewDecryptor(kp).DecryptBytes(obj); !errors.Is(err, ErrKeyUnavailable) {
+			t.Fatalf("%T: %v", kp, err)
+		}
+	}
+	// A PSK recipient without its PSK is not held.
+	noPSK := NewLocalKeyProvider().AddRecipientPrivateKey(keys.recipient(t, "carol-w0002"))
+	if _, err := NewDecryptor(noPSK).DecryptBytes(obj); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("PSK recipient without its PSK: %v", err)
+	}
+	// The wrong PSK is an authentication failure.
+	if _, err := NewDecryptor(keys.provider(t, "carol-w0002-wrong-psk")).DecryptBytes(obj); !errors.Is(err, ErrAuthentication) {
+		t.Fatalf("wrong PSK: %v", err)
+	}
+	// An error from the source itself passes through unchanged.
+	boom := errors.New("disk failure")
+	r := io.MultiReader(bytes.NewReader(obj[:100]), errReader{boom})
+	if _, err := NewDecryptor(p).Decrypt(r); err != boom {
+		t.Fatalf("source error: %v", err)
+	}
+	r = io.MultiReader(bytes.NewReader(obj[:len(obj)-5]), errReader{boom})
+	rd, err := NewDecryptor(p).Decrypt(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(rd); err != boom {
+		t.Fatalf("source error in the body: %v", err)
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// TestWriterRules: recipient list shape, security classes, test-only suites
+// and keys the provider does not hold.
+func TestWriterRules(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := keys.provider(t, "alice-w0001", "erin-w8001", "sam-s0001")
+	alice, erin := keys.keyID(t, "alice-w0001"), keys.keyID(t, "erin-w8001")
+	if _, err := NewEncryptor(p, nil); err == nil {
+		t.Fatal("accepted no recipients")
+	}
+	if _, err := NewEncryptor(p, []KeyID{alice, alice}); err == nil {
+		t.Fatal("accepted a duplicate recipient")
+	}
+	many := make([]KeyID, 65)
+	for i := range many {
+		many[i], _ = NewKeyID([]byte{byte(i), 1})
+	}
+	if _, err := NewEncryptor(p, many); err == nil {
+		t.Fatal("accepted 65 recipients")
+	}
+	if _, err := NewEncryptor(p, []KeyID{alice}, WithChunkSizeExp(11)); err == nil {
+		t.Fatal("accepted chunk size exponent 11")
+	}
+	if _, err := NewEncryptor(p, []KeyID{alice}, WithChunkSizeExp(21)); err == nil {
+		t.Fatal("accepted chunk size exponent 21")
+	}
+	e, _ := NewEncryptor(p, []KeyID{erin})
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("wrote the test-only suite without the test hook")
+	}
+	e, _ = NewEncryptor(p, []KeyID{alice, erin}, withHooks(&hooks{allowTestOnly: true}))
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("wrote recipients of different security classes")
+	}
+	e, _ = NewEncryptor(p, []KeyID{keys.keyID(t, "bob-w0001")})
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("wrote to a key the provider does not hold")
+	}
+	e, _ = NewEncryptor(p, []KeyID{alice}, WithSigner(keys.keyID(t, "bob-w0001")))
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("signed with a key the provider does not hold")
+	}
+	// The test-only suite with the hook: readable under allow-experimental only.
+	e, _ = NewEncryptor(p, []KeyID{erin}, withHooks(&hooks{allowTestOnly: true}))
+	obj, err := e.EncryptBytes([]byte("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDecryptor(p).DecryptBytes(obj); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("default policy read W-0x8001: %v", err)
+	}
+	if got, err := NewDecryptor(p).WithPolicy(mustPolicy(t, "allow-experimental")).DecryptBytes(obj); err != nil || string(got) != "test" {
+		t.Fatal(err)
+	}
+}
+
+// TestRewrapKeepsExtensionsAndBody re-wraps the vector object that carries an
+// unknown non-critical extension, and re-wraps a signed object to unsigned.
+func TestRewrapKeepsExtensionsAndBody(t *testing.T) {
+	keys := loadTestKeys(t)
+	var v katVector
+	for _, k := range loadVectors[katVector](t, "kat.json", "post-kat") {
+		if len(k.Extensions) > 0 {
+			v = k
+		}
+	}
+	obj := unhex(t, v.Object)
+	p := keys.provider(t, "dave-w0003", "carol-w0002")
+	out, err := NewUpgrader(p).RewrapBytes(obj, []KeyID{keys.keyID(t, "carol-w0002")}, KeyID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, dst := mustParse(t, obj), mustParse(t, out)
+	if !bytes.Equal(src.raw[:src.contentHeaderEnd], dst.raw[:dst.contentHeaderEnd]) || len(dst.extensions) != 1 {
+		t.Fatal("content header or extension not kept")
+	}
+	if !bytes.Equal(obj[len(src.raw):], out[len(dst.raw):]) {
+		t.Fatal("body not kept")
+	}
+	if got, err := NewDecryptor(keys.provider(t, "carol-w0002")).DecryptBytes(out); err != nil || !bytes.Equal(got, unhex(t, v.Plaintext)) {
+		t.Fatal(err)
+	}
+	if _, err := NewDecryptor(keys.provider(t, "dave-w0003")).DecryptBytes(out); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("old recipient still reads the re-wrapped object: %v", err)
+	}
+	// A source the upgrader cannot read fails with one of the four errors.
+	if _, err := NewUpgrader(keys.provider(t, "carol-w0002")).RewrapBytes(obj, []KeyID{keys.keyID(t, "carol-w0002")}, KeyID{}); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("unreadable source: %v", err)
+	}
+	tampered := bytes.Clone(obj)
+	tampered[len(tampered)-1] ^= 1
+	if _, err := NewUpgrader(p).RewrapBytes(tampered, []KeyID{keys.keyID(t, "carol-w0002")}, KeyID{}); !errors.Is(err, ErrAuthentication) {
+		t.Fatalf("tampered source: %v", err)
+	}
+}
+
+func TestKeyIDsAndKeys(t *testing.T) {
+	if _, err := NewKeyID(nil); err == nil {
+		t.Fatal("accepted an empty key ID")
+	}
+	if _, err := NewKeyID(make([]byte, 256)); err == nil {
+		t.Fatal("accepted a 256-byte key ID")
+	}
+	id, err := ParseKeyID("00ff")
+	if err != nil || id.String() != "00ff" || !bytes.Equal(id.Bytes(), []byte{0, 0xff}) {
+		t.Fatal("ParseKeyID")
+	}
+	a, _ := NewKeyID([]byte{1})
+	b, _ := NewKeyID([]byte{1, 0})
+	c, _ := NewKeyID([]byte{2})
+	if compareKeyIDs(a, b) >= 0 || compareKeyIDs(b, c) >= 0 {
+		t.Fatal("key ID order: a proper prefix sorts first")
+	}
+	if _, err := NewPreSharedKey(make([]byte, 31)); err == nil {
+		t.Fatal("accepted a 31-byte PSK")
+	}
+	if _, err := NewRecipientPublicKey(&WrapSuite{}, nil, nil); err == nil {
+		t.Fatal("accepted an unregistered suite")
+	}
+	if _, err := NewRecipientPublicKey(WrapMLKEM1024P384Base, make([]byte, 1665), nil); err == nil {
+		t.Fatal("accepted an invalid public key")
+	}
+	if _, err := NewRecipientPrivateKey(WrapMLKEM1024P384PSK, make([]byte, 32), nil); err == nil {
+		t.Fatal("accepted a PSK key without a PSK identifier")
+	}
+	if _, err := NewRecipientPrivateKey(WrapMLKEM1024P384Base, make([]byte, 32), []byte("x")); err == nil {
+		t.Fatal("accepted a PSK identifier for a base suite")
+	}
+}
