@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/iotest"
 )
 
 func pattern(n int) []byte {
@@ -435,5 +436,83 @@ func TestZeroValueSignerKey(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("a zero-value signing key was accepted")
+	}
+}
+
+// TestStreamingReads reads objects through sources that return one byte at a
+// time, half of what was asked, or data together with io.EOF; cuts them at
+// (nearly) every offset; and appends bytes. Adapted from the independent
+// review's probe.
+func TestStreamingReads(t *testing.T) {
+	keys := loadTestKeys(t)
+	wrappers := map[string]func(io.Reader) io.Reader{
+		"plain":   func(r io.Reader) io.Reader { return r },
+		"onebyte": iotest.OneByteReader,
+		"dataerr": iotest.DataErrReader,
+		"half":    iotest.HalfReader,
+	}
+	for _, name := range []string{"alice-w0001", "carol-w0002"} {
+		p := keys.provider(t, name, "sam-s0001")
+		for _, signed := range []bool{false, true} {
+			opts := []EncryptOption{WithChunkSizeExp(12)}
+			if signed {
+				opts = append(opts, WithSigner(keys.keyID(t, "sam-s0001")))
+			}
+			e, err := NewEncryptor(p, []KeyID{keys.keyID(t, name)}, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []int{0, 1, 4095, 4096, 4097, 8192, 8193, 12288} {
+				pt := pattern(n)
+				obj, err := e.EncryptBytes(pt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for how, wrap := range wrappers {
+					r, err := NewDecryptor(p).Decrypt(wrap(bytes.NewReader(obj)))
+					if err != nil {
+						t.Fatalf("%s %s n=%d: %v", name, how, n, err)
+					}
+					got, err := io.ReadAll(r)
+					if err != nil || !bytes.Equal(got, pt) || !r.Complete() {
+						t.Fatalf("%s %s n=%d signed=%v: err=%v, %d bytes", name, how, n, signed, err, len(got))
+					}
+				}
+				info, err := InspectBytes(obj)
+				if err != nil {
+					t.Fatal(err)
+				}
+				footer := 0
+				if signed {
+					footer = 4627
+				}
+				near := func(cut, at int) bool { return cut >= at-24 && cut <= at+24 }
+				for cut := info.HeaderLength; cut < len(obj); cut++ {
+					body := cut - info.HeaderLength
+					// Every offset near a chunk boundary, the footer and the
+					// end; every 97th offset elsewhere.
+					if !near(body%(4096+16), 0) && !near(body%(4096+16), 4096+16) &&
+						!near(cut, len(obj)-footer) && !near(cut, len(obj)) && cut%97 != 0 {
+						continue
+					}
+					r, err := NewDecryptor(p).Decrypt(bytes.NewReader(obj[:cut]))
+					if err != nil {
+						continue // a cut header; TestTruncationAndExtension checks the error
+					}
+					if _, err := io.ReadAll(r); !errors.Is(err, ErrAuthentication) || r.Complete() {
+						t.Fatalf("%s n=%d signed=%v cut at %d: %v", name, n, signed, cut, err)
+					}
+				}
+				for _, extra := range [][]byte{{0}, make([]byte, 16), make([]byte, 4096+16), make([]byte, 4627), make([]byte, 4627+16)} {
+					r, err := NewDecryptor(p).Decrypt(bytes.NewReader(append(bytes.Clone(obj), extra...)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := io.ReadAll(r); !errors.Is(err, ErrAuthentication) || r.Complete() {
+						t.Fatalf("%s n=%d signed=%v: %d trailing bytes: %v", name, n, signed, len(extra), err)
+					}
+				}
+			}
+		}
 	}
 }

@@ -73,3 +73,11 @@ is under its control: unsigned objects whose stanzas are all W-0x0002 (the
 three `kat-w0002-*` vectors). For every other vector it checks the decrypt
 side, the section 6 intermediate values, the header MAC and the body
 re-encrypted from the recorded DEK and `object_id` (ADR 0033).
+
+## FIPS 140-3 mode
+
+The library works with `GODEBUG=fips140=on`. It does not support
+`GODEBUG=fips140=only`: that mode refuses AES-GCM with caller-built nonces,
+which the body's counter nonces (spec section 6.6) and the HPKE key schedule
+of W-0x0002 need. A FIPS-only Go mode would need a FIPS module that accepts
+these constructions.

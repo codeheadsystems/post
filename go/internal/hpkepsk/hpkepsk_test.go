@@ -479,6 +479,32 @@ func TestRandomizedRoundTrip(t *testing.T) {
 			t.Fatal("accepted a malformed enc")
 		}
 	}
+	// Malformed P-384 parts of enc: a compressed point, an off-curve point
+	// and the identity encoding, each padded to the fixed length.
+	pointAt := func(point []byte) []byte {
+		e := append([]byte{}, enc[:pqCiphertextSize]...)
+		return append(e, point...)
+	}
+	good := enc[pqCiphertextSize:]
+	compressed := append([]byte{0x02}, good[1:49]...)
+	compressed = append(compressed, make([]byte, p384PointSize-len(compressed))...)
+	offCurve := append([]byte{}, good...)
+	offCurve[p384PointSize-1] ^= 1
+	identity := append([]byte{0x00}, make([]byte, p384PointSize-1)...)
+	for name, point := range map[string][]byte{"compressed": compressed, "off-curve": offCurve, "identity": identity} {
+		if _, err := SetupPSKR(pointAt(point), sk, []byte("info"), psk, []byte("id")); err == nil {
+			t.Fatalf("accepted an enc with a %s P-384 point", name)
+		}
+	}
+	// A flipped ML-KEM ciphertext byte decapsulates (implicit rejection) to
+	// another shared secret, so the stanza does not open.
+	flipped := append([]byte{}, enc...)
+	flipped[10] ^= 1
+	if r, err := SetupPSKR(flipped, sk, []byte("info"), psk, []byte("id")); err == nil {
+		if _, err := r.Open([]byte("aad"), ct); err == nil {
+			t.Fatal("opened with a flipped ML-KEM ciphertext")
+		}
+	}
 	// PSK inputs are required in PSK mode.
 	if _, _, err := SetupPSKS(sk.PublicKey(), nil, nil, []byte("id")); err == nil {
 		t.Fatal("accepted an empty PSK")
