@@ -153,3 +153,20 @@ tasks.register("fuzz") {
     description = "Alias for the Jazzer fuzz run."
     dependsOn(fuzzRun)
 }
+
+// Writes the test runtime classpath to build/interop/classpath.txt, so the
+// cross-language interop driver (tools/interop/run.py) can start
+// InteropTool with a plain `java -cp` for each step instead of a Gradle run.
+tasks.register("writeInteropClasspath") {
+    description = "Writes the classpath for the interop tool to build/interop/classpath.txt."
+    dependsOn(tasks.named("testClasses"))
+    val runtime = sourceSets.test.get().runtimeClasspath
+    val target = layout.buildDirectory.file("interop/classpath.txt")
+    inputs.files(runtime)
+    outputs.file(target)
+    doLast {
+        val file = target.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(runtime.files.joinToString(File.pathSeparator) { it.absolutePath } + "\n")
+    }
+}

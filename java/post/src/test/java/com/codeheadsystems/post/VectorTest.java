@@ -15,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -55,77 +54,43 @@ class VectorTest {
 
     // ------------------------------------------------------------------ keys.json
 
-    record FileKey(String name, Map<String, Object> entry, boolean signer) {
-    }
-
-    static final Map<String, FileKey> KEYS = new HashMap<>();
+    static final KeysFile KEYS;
 
     static {
         try {
-            Map<String, Object> f = load("keys.json");
-            for (Object o : Json.array(f, "recipients")) {
-                Map<String, Object> e = Json.asObject(o);
-                KEYS.put(Json.string(e, "name"), new FileKey(Json.string(e, "name"), e, false));
-            }
-            for (Object o : Json.array(f, "signers")) {
-                Map<String, Object> e = Json.asObject(o);
-                KEYS.put(Json.string(e, "name"), new FileKey(Json.string(e, "name"), e, true));
-            }
+            KEYS = KeysFile.load(DIR.resolve("keys.json"));
         } catch (IOException e) {
             throw new ExceptionInInitializerError(e);
         }
     }
 
-    static int id(Map<String, Object> e, String key) {
-        return Integer.parseInt(Json.string(e, key).substring(2), 16);
-    }
-
     static RecipientPrivateKey recipient(String name) {
-        Map<String, Object> e = KEYS.get(name).entry();
-        WrapSuite suite = WrapSuite.fromId(id(e, "wrap_suite")).orElseThrow();
-        byte[] seed = hex(e, "private_seed");
-        return suite.usesPsk() ? RecipientPrivateKey.fromSeed(suite, seed, hex(e, "psk_identifier"))
-                : RecipientPrivateKey.fromSeed(suite, seed);
+        return KEYS.recipient(name);
     }
 
     static SignerPrivateKey signer(String name) {
-        Map<String, Object> e = KEYS.get(name).entry();
-        return SignerPrivateKey.fromSeed(SignatureSuite.fromId(id(e, "signature_suite")).orElseThrow(),
-                hex(e, "private_seed"));
+        return KEYS.signer(name);
     }
 
     static LocalKeyProvider provider(List<String> names) {
-        LocalKeyProvider.Builder b = LocalKeyProvider.builder();
-        for (String n : names) {
-            FileKey k = KEYS.get(n);
-            if (k.signer()) {
-                b.signerPrivateKey(signer(n));
-            } else {
-                RecipientPrivateKey r = recipient(n);
-                b.recipientPrivateKey(r);
-                if (k.entry().get("psk") != null) {
-                    b.preSharedKey(r.keyId(), PreSharedKey.of(hex(k.entry(), "psk")));
-                }
-            }
-        }
-        return b.build();
+        return KEYS.provider(names);
     }
 
     static KeyId keyId(String name) {
-        return KEYS.get(name).signer() ? signer(name).keyId() : recipient(name).keyId();
+        return KEYS.keyId(name);
     }
 
     @Test
     void keysFileIsConsistent() {
-        for (FileKey k : KEYS.values()) {
+        for (KeysFile.Entry k : KEYS.entries()) {
             if (k.signer()) {
                 SignerPrivateKey s = signer(k.name());
-                assertEquals(Json.string(k.entry(), "public_key"), Bytes.hex(s.publicKey().encoded()), k.name());
-                assertEquals(Json.string(k.entry(), "key_id"), s.keyId().toHex(), k.name());
+                assertEquals(Json.string(k.fields(), "public_key"), Bytes.hex(s.publicKey().encoded()), k.name());
+                assertEquals(Json.string(k.fields(), "key_id"), s.keyId().toHex(), k.name());
             } else {
                 RecipientPrivateKey r = recipient(k.name());
-                assertEquals(Json.string(k.entry(), "public_key"), Bytes.hex(r.publicKey().encoded()), k.name());
-                assertEquals(Json.string(k.entry(), "key_id"), r.keyId().toHex(), k.name());
+                assertEquals(Json.string(k.fields(), "public_key"), Bytes.hex(r.publicKey().encoded()), k.name());
+                assertEquals(Json.string(k.fields(), "key_id"), r.keyId().toHex(), k.name());
             }
         }
     }

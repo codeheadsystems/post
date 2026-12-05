@@ -47,3 +47,6 @@ add a line below. Every registry change needs an ADR.
 | [0030](0030-extension-type-encoding.md) | Encode extension types as a critical bit and a 15-bit number | Accepted |
 | [0031](0031-uniform-error-model.md) | Report every failure as one of four uniform error types | Accepted |
 | [0032](0032-reader-policy-defaults.md) | Default reader policy: Active and Deprecated, class 5, no experimental suites | Accepted |
+| [0033](0033-go-library-setup.md) | Build the Go library on the standard library alone | Accepted |
+| [0034](0034-rust-library-setup.md) | Build the Rust library on the hpke crate and RustCrypto | Accepted |
+| [0035](0035-interop-matrix-and-ci.md) | Run a cross-language interop matrix from one corpus, in CI | Accepted |

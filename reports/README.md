@@ -13,3 +13,5 @@ Phase reports and the evidence behind them.
   against upstream test vectors, so the survey can be reproduced.
 - [`phase1-report.md`](phase1-report.md): what Phase 1 built, the gate,
   deviations from the prompt, and open issues for Phase 2.
+- [`phase2-plan.md`](phase2-plan.md): the scope and gate of Phase 2 (Go, Rust,
+  the interop matrix and CI).
