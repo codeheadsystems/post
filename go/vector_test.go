@@ -314,8 +314,11 @@ func TestNegativeVectors(t *testing.T) {
 					t.Fatalf("%s: the error must be one of the four, with no cause", how)
 				}
 			}
-			_, err := d.DecryptBytes(object)
+			got, err := d.DecryptBytes(object)
 			check("in memory", err)
+			if got != nil {
+				t.Fatalf("DecryptBytes returned %d bytes with the error", len(got))
+			}
 			_, _, err = decryptAll(d, newTrickleReader(object))
 			check("trickle", err)
 		})

@@ -115,7 +115,7 @@ func resolveRecipients(p KeyProvider, ids []KeyID, h *hooks) ([]recipient, error
 // written.
 func resolveSigner(p KeyProvider, id KeyID, h *hooks) (*SignerPrivateKey, error) {
 	k, err := p.SignerPrivateKey(id)
-	if err != nil || k == nil {
+	if err != nil || k == nil || k.public == nil || k.key == nil {
 		return nil, fmt.Errorf("post: the key provider has no signing key for %v", id)
 	}
 	if k.KeyID() != id {

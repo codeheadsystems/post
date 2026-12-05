@@ -152,7 +152,10 @@ func TestTruncationAndExtension(t *testing.T) {
 		d := NewDecryptor(p)
 		step := 1
 		for cut := 0; cut < len(obj); cut += step {
-			_, err := d.DecryptBytes(obj[:cut])
+			got, err := d.DecryptBytes(obj[:cut])
+			if got != nil {
+				t.Fatalf("signed=%v cut at %d: DecryptBytes returned %d bytes with the error", signed, cut, len(got))
+			}
 			want := ErrAuthentication
 			if cut < info.HeaderLength {
 				want = ErrFormat
@@ -380,5 +383,57 @@ func TestKeyIDsAndKeys(t *testing.T) {
 	}
 	if _, err := NewRecipientPrivateKey(WrapMLKEM1024P384Base, make([]byte, 32), []byte("x")); err == nil {
 		t.Fatal("accepted a PSK identifier for a base suite")
+	}
+}
+
+// TestReadAfterClose checks that a closed Reader never looks fully read: Read
+// returns ErrClosed after Close, whether or not the object was complete.
+func TestReadAfterClose(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := keys.provider(t, "alice-w0001")
+	e, err := NewEncryptor(p, []KeyID{keys.keyID(t, "alice-w0001")}, WithChunkSizeExp(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{100, 10000} { // one chunk (complete once buffered), three chunks
+		obj, err := e.EncryptBytes(pattern(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := NewDecryptor(p).Decrypt(bytes.NewReader(obj))
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 10)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if k, err := r.Read(buf); k != 0 || !errors.Is(err, ErrClosed) {
+			t.Fatalf("%d bytes: Read after Close = %d, %v; want 0, ErrClosed", n, k, err)
+		}
+	}
+}
+
+// zeroSignerProvider answers signing-key lookups with a zero-value key.
+type zeroSignerProvider struct{ *LocalKeyProvider }
+
+func (zeroSignerProvider) SignerPrivateKey(KeyID) (*SignerPrivateKey, error) {
+	return &SignerPrivateKey{}, nil
+}
+
+// TestZeroValueSignerKey checks that a provider answering with a zero-value
+// signing key gives an error, not a panic.
+func TestZeroValueSignerKey(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := zeroSignerProvider{keys.provider(t, "alice-w0001", "sam-s0001")}
+	e, err := NewEncryptor(p, []KeyID{keys.keyID(t, "alice-w0001")}, WithSigner(keys.keyID(t, "sam-s0001")))
+	if err == nil {
+		_, err = e.EncryptBytes(pattern(10))
+	}
+	if err == nil {
+		t.Fatal("a zero-value signing key was accepted")
 	}
 }

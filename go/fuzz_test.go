@@ -146,6 +146,9 @@ func FuzzBodyReader(f *testing.F) {
 			if !errors.Is(err, ErrAuthentication) {
 				t.Fatalf("unexpected error %v", err)
 			}
+			if pt != nil {
+				t.Fatal("DecryptBytes returned plaintext with an error")
+			}
 			return
 		}
 		if !bytes.Equal(body, bodyFuzz.bodies[variant]) || !bytes.Equal(pt, bodyFuzz.pt) {

@@ -37,7 +37,8 @@ func (d *Decryptor) WithPolicy(p Policy) *Decryptor {
 //
 // Every failure is ErrFormat, ErrPolicy, ErrKeyUnavailable or
 // ErrAuthentication, except that an error from src itself is returned
-// unchanged.
+// unchanged, and Reader.Read returns ErrClosed when called after Close (a
+// usage error that says nothing about the object).
 func (d *Decryptor) Decrypt(src io.Reader) (*Reader, error) {
 	or, err := openObject(src, d.keys, d.policy)
 	if err != nil {
@@ -48,14 +49,19 @@ func (d *Decryptor) Decrypt(src io.Reader) (*Reader, error) {
 
 // DecryptBytes decrypts a whole object held in memory. It returns the
 // plaintext only if the whole object, including any verified signature,
-// authenticates.
+// authenticates; on any failure it returns nil and erases what it had read.
 func (d *Decryptor) DecryptBytes(object []byte) ([]byte, error) {
 	r, err := d.Decrypt(bytes.NewReader(object))
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	return io.ReadAll(r)
+	pt, err := io.ReadAll(r)
+	if err != nil {
+		clear(pt)
+		return nil, err
+	}
+	return pt, nil
 }
 
 // Reader returns the plaintext of one object. It never returns plaintext from
@@ -69,11 +75,15 @@ type Reader struct {
 	info     *HeaderInfo
 	pt       []byte
 	complete bool
+	closed   bool
 	err      error
 }
 
 // Read implements io.Reader.
 func (r *Reader) Read(p []byte) (int, error) {
+	if r.closed {
+		return 0, ErrClosed
+	}
 	for len(r.pt) == 0 {
 		if r.complete {
 			return 0, io.EOF
@@ -115,17 +125,17 @@ func (r *Reader) VerifiedSigner() (KeyID, bool) {
 func (r *Reader) Header() *HeaderInfo { return r.info }
 
 // Close erases the reader's keys and buffered plaintext. It does not close
-// the source.
+// the source. Read returns ErrClosed afterwards, even if the object was
+// complete, so that a closed reader never looks like a fully read one.
 func (r *Reader) Close() error {
 	clear(r.or.pt)
+	clear(r.pt)
 	r.pt = nil
 	r.or.close()
-	if r.err == nil && !r.complete {
-		r.err = errReaderClosed
-	}
+	r.closed = true
 	return nil
 }
 
-// errReaderClosed is returned by Read after Close on an incomplete Reader. It
-// is a usage error, not a property of the object.
-var errReaderClosed = errors.New("post: read after close")
+// ErrClosed is returned by Reader.Read after Close. It is a usage error, not
+// one of the four error types: it says nothing about the object.
+var ErrClosed = errors.New("post: read after close")
