@@ -28,12 +28,22 @@ gradle.beforeSettings { settings ->
     }
 }
 
-allprojects {
-    tasks.register('resolveIdeArtifacts') {
+allprojects { p ->
+    // Captured while configuring, so the task never touches Task.project at
+    // execution time (deprecated, and an error from Gradle 10).
+    def configurations = p.configurations
+    def dependencies = p.dependencies
+    def path = p.path
+    def isRoot = p == p.rootProject
+    def gradleVersion = p.gradle.gradleVersion
+    p.tasks.register('resolveIdeArtifacts') {
         description = 'Resolves what an IDE sync downloads: sources, javadoc, Gradle and Kotlin sources.'
         doLast {
             def notations = []
-            project.configurations.findAll { it.canBeResolved }.each { c ->
+            configurations.toList().each { c ->
+                if (!c.canBeResolved) {
+                    return
+                }
                 c.incoming.resolutionResult.allComponents.each { comp ->
                     if (comp.id instanceof ModuleComponentIdentifier) {
                         ['sources', 'javadoc'].each { classifier ->
@@ -42,9 +52,9 @@ allprojects {
                     }
                 }
             }
-            if (project == project.rootProject) {
+            if (isRoot) {
                 def kotlinVersion = kotlin.KotlinVersion.CURRENT.toString()
-                notations << "gradle:gradle:${project.gradle.gradleVersion}:src@zip"
+                notations << "gradle:gradle:${gradleVersion}:src@zip"
                 notations << "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}:sources@jar"
                 notations << "org.jetbrains.kotlin:kotlin-reflect:${kotlinVersion}:sources@jar"
             }
@@ -53,7 +63,7 @@ allprojects {
             int unpublished = 0
             def failures = []
             unique.each { notation ->
-                def conf = project.configurations.detachedConfiguration(project.dependencies.create(notation))
+                def conf = configurations.detachedConfiguration(dependencies.create(notation))
                 conf.transitive = false
                 try {
                     conf.resolve()
@@ -68,7 +78,7 @@ allprojects {
                 }
             }
             if (!unique.isEmpty()) {
-                println "${project.path}: ${resolved} IDE artifacts resolved, ${unpublished} not published"
+                println "${path}: ${resolved} IDE artifacts resolved, ${unpublished} not published"
             }
             failures.each { println "  FAILED $it" }
             if (failures) {
