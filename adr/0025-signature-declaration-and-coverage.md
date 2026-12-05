@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0025. Declare signatures inside the MAC and sign the body in a footer
 
-- **Status:** **Proposed**, partly decided (the declaration is agreed; what the signature covers is open)
+- **Status:** Accepted (option A, by the maintainer, 2026-12-05)
 - **Date:** 2026-12-05
 - **Related:** ADR 0010, ADR 0024, spec/threat-model.md (T9)
 
@@ -62,18 +62,31 @@ body or make two passes; not streaming.
 
 ## Decision
 
-**Agreed (maintainer, 2026-12-05):** the signature is declared inside the
-MAC-covered header. `sig_suite_id` (u16, `0x0000` for unsigned) and, when
-non-zero, `signer_key_id` sit after the recipients and before the header MAC.
-This is common to options A and B and closes the stripping problem.
+Option A, agreed by the maintainer on 2026-12-05.
 
-**Open:** what the signature covers and where it sits.
+- The header declares the signature: `sig_suite_id` (u16, `0x0000` for
+  unsigned) and, when non-zero, `signer_key_id`, after the recipients and
+  before the header MAC. The MAC covers the declaration, so a signature cannot
+  be stripped without breaking the MAC.
+- The signature is a footer of fixed length (set by the signature suite) after
+  the final chunk.
+- The signature covers the header and the body: ML-DSA-87 with context string
+  `"post/<major>/signature"` over
+  `SHA-384(header from the magic through the header MAC) || SHA-384(body)`,
+  where the body is every chunk's ciphertext and tag as on the wire.
+- A reader verifies the footer after the final chunk. The stream reports
+  success only after both the final chunk and the signature verify.
+- Re-wrap and header transform re-sign with the signer's key from the
+  KeyProvider, or drop the signature (`sig_suite_id = 0`, no footer). The body
+  chunks are untouched either way.
+- The exact encoding is in the Phase 1 spec.
 
-- Option A: a footer after the final chunk, covering the header and the body.
-  Closes insider forgery; the reader holds back the footer bytes while
-  streaming and reports success only after the signature verifies.
-- Option B: right after the header MAC, covering the header only. Simpler;
-  signatures then authenticate the sender against non-recipients only, and
-  the spec must say so.
+## Consequences
 
-Recommendation: option A.
+- No recipient can replace the body of a signed object without the signature
+  failing.
+- A streaming reader holds back the last chunk plus the signature length
+  before deciding where the body ends; at most 1 MiB + 16 + 4627 bytes.
+- Plaintext released before the end of the stream is authenticated by the
+  header MAC and chunk tags but not yet by the signer. The API documentation
+  says so; callers that need sender authenticity act only after success.

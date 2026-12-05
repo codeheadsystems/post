@@ -39,5 +39,11 @@ add a line below. Every registry change needs an ADR.
 | [0022](0022-pin-bouncy-castle-and-check-providers.md) | Pin Bouncy Castle 1.87 and check it against upstream vectors | Accepted |
 | [0023](0023-test-only-deterministic-randomness.md) | Inject deterministic randomness only in test builds | Accepted |
 | [0024](0024-bind-body-and-stanzas-to-the-object.md) | Bind the body and the stanzas to the object, not to the header version | Accepted |
-| [0025](0025-signature-declaration-and-coverage.md) | Declare signatures inside the MAC and sign the body in a footer | **Proposed** (declaration agreed; coverage open) |
+| [0025](0025-signature-declaration-and-coverage.md) | Declare signatures inside the MAC and sign the body in a footer | Accepted |
 | [0026](0026-go-psk-suite-on-stdlib-primitives.md) | Build W-0x0002 in Go on standard-library primitives | Accepted |
+| [0027](0027-test-only-wrap-suite-w8001.md) | Use MLKEM768-P256 for the test-only wrap suite W-0x8001 | Accepted |
+| [0028](0028-stanza-aad-and-psk-identifier.md) | Bind the wrap suite in the stanza AAD and derive the PSK identifier from the key ID | Accepted |
+| [0029](0029-canonical-order-and-unknown-suites.md) | Require canonical order and reject any unknown suite in an object | Accepted |
+| [0030](0030-extension-type-encoding.md) | Encode extension types as a critical bit and a 15-bit number | Accepted |
+| [0031](0031-uniform-error-model.md) | Report every failure as one of four uniform error types | Accepted |
+| [0032](0032-reader-policy-defaults.md) | Default reader policy: Active and Deprecated, class 5, no experimental suites | Accepted |

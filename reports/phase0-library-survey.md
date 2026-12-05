@@ -172,10 +172,9 @@ Sources: <https://crates.io/crates/hpke>, <https://crates.io/crates/hpke-rs>,
 
 ## 5. Decisions put in doubt
 
-> **Outcome (2026-12-05):** the maintainer accepted the recommendation in
-> 5.1 (ADR 0026) and option A of ADR 0024. For ADR 0025 the maintainer agreed
-> to declare the signature inside the MAC-covered header; what the signature
-> covers is still open.
+> **Outcome (2026-12-05):** the maintainer accepted every recommendation:
+> 5.1 (ADR 0026), option A of ADR 0024, option A of ADR 0025, and MLKEM768-P256
+> for the test-only suite W-0x8001 (ADR 0027).
 
 ### 5.1 Decision 9 (PSK suite in v1) in Go
 

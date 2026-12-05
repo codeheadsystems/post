@@ -14,8 +14,8 @@ assumptions, and what it deliberately leaves to the caller. Every threat
 names its mitigations and the residual risk. Section numbers in `post.md`
 are filled in when the spec exists.
 
-Where this document depends on a design question still open, it says so and
-names the ADR (0025).
+Design questions raised while writing this model are settled in ADRs 0024
+and 0025.
 
 ## 1. What post protects
 
@@ -45,7 +45,7 @@ names the ADR (0025).
 6. **Fail-closed parsing:** malformed input is rejected with a uniform error,
    with bounded resources, before any key is used.
 7. **Optional sender authenticity:** when signatures are used, a reader can
-   tell which signer produced the object (scope depends on ADR 0025).
+   tell which signer produced the object, header and body (ADR 0025).
 8. **Upgradeability:** any object a released version wrote can be brought to the
    current suites by a defined operation.
 
@@ -239,11 +239,10 @@ anyone who has a recipient's public key can create a valid object for it.
 require a signature from a given signer.
 
 **Decided (ADR 0025).** The signature is declared inside the MAC-covered
-header, so stripping it breaks the header MAC.
-
-**Open issue (ADR 0025).** If the signature covers only the header, any
-recipient of a multi-recipient object can replace the body under the sender's
-valid signature. ADR 0025 recommends signing header and body in a footer.
+header, so stripping it breaks the header MAC. It sits in a footer and covers
+both the header and the body, so no recipient of a multi-recipient object can
+replace the body under the sender's signature. Plaintext released before the
+stream reports success is not yet authenticated by the signer (see T6).
 
 ### T10. Key and nonce misuse
 
@@ -281,8 +280,8 @@ post does not try to detect that.
 
 **Mitigations.** The header MAC is verified before any plaintext leaves the
 library. Chunk plaintext is released only after that chunk's tag verifies.
-Success is reported only after the final chunk (and, under ADR 0025 option A,
-the signature) verifies.
+Success is reported only after the final chunk and, for signed objects, the
+signature verify.
 
 ### T14. Error and timing oracles (A2, A6)
 
@@ -317,4 +316,4 @@ anyway (T8).
 | T6 Truncation and reordering | Counter and last-chunk nonce; final-chunk rule | Truncated body; reordered and dropped chunks |
 | T7 Parser | Canonical encoding; limits; uniform errors; fuzzing | Duplicate and trailing fields; over-limit fields |
 | T8 Metadata | Documented non-goal | |
-| T9 Sender authenticity | ML-DSA-87 signatures (ADR 0025 open) | Signature vectors (Phase 1, after ADR 0025) |
+| T9 Sender authenticity | ML-DSA-87 footer signature over header and body (ADR 0025) | Signed KAT; flipped signature; removed footer |
