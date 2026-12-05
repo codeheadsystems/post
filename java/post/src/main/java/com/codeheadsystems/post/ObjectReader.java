@@ -6,6 +6,7 @@ package com.codeheadsystems.post;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
 import org.bouncycastle.crypto.digests.SHA384Digest;
 
@@ -59,18 +60,41 @@ final class ObjectReader implements AutoCloseable {
         Header header = HeaderCodec.parse(in);
         policy.check(header);
         byte[] dek = unwrap(header, keys);
-        SignerPublicKey verificationKey = null;
-        if (header.signed()) {
-            Optional<SignerPublicKey> key = keys.signerPublicKey(header.signerKeyId())
-                    .filter(k -> k.suite() == header.signatureSuite() && k.keyId().equals(header.signerKeyId()));
-            if (key.isPresent()) {
-                verificationKey = key.get();
-            } else if (policy.requiresSignature()) {
+        boolean opened = false;
+        try {
+            SignerPublicKey verificationKey = null;
+            if (header.signed()) {
+                Optional<SignerPublicKey> key = lookup(() -> keys.signerPublicKey(header.signerKeyId()))
+                        .filter(k -> k.suite() == header.signatureSuite() && k.keyId().equals(header.signerKeyId()));
+                if (key.isPresent()) {
+                    verificationKey = key.get();
+                } else if (policy.requiresSignature()) {
+                    throw Fail.keyUnavailable();
+                }
+            }
+            ObjectReader reader = new ObjectReader(in, header, dek, verificationKey);
+            opened = true;
+            return reader;
+        } finally {
+            if (!opened) {
                 Bytes.zero(dek);
-                throw Fail.keyUnavailable();
             }
         }
-        return new ObjectReader(in, header, dek, verificationKey);
+    }
+
+    /**
+     * Asks the key provider for a key. Key IDs come from the unauthenticated
+     * header, so a provider that throws (an outage, an odd ID, a destroyed key)
+     * is treated as not holding the key: its exception never escapes the four
+     * error types (ADR 0031).
+     */
+    private static <T> Optional<T> lookup(Supplier<Optional<T>> query) {
+        try {
+            Optional<T> result = query.get();
+            return result == null ? Optional.empty() : result;
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     /**
@@ -85,21 +109,26 @@ final class ObjectReader implements AutoCloseable {
         boolean triedAny = false;
         for (Stanza s : header.stanzas()) {
             WrapSuite suite = WrapSuite.fromId(s.wrapSuiteId()).orElseThrow(Fail::format);
-            Optional<RecipientPrivateKey> key = keys.recipientPrivateKey(s.keyId())
+            Optional<RecipientPrivateKey> key = lookup(() -> keys.recipientPrivateKey(s.keyId()))
                     .filter(k -> k.suite() == suite && k.keyId().equals(s.keyId()));
             if (key.isEmpty()) {
                 continue;
             }
             byte[] psk = null;
             if (suite.usesPsk()) {
-                Optional<PreSharedKey> p = keys.preSharedKey(s.keyId());
+                Optional<byte[]> p = lookup(() -> keys.preSharedKey(s.keyId()).map(PreSharedKey::key));
                 if (p.isEmpty()) {
                     continue;
                 }
-                psk = p.get().key();
+                psk = p.get();
+            }
+            Optional<AsymmetricCipherKeyPair> expanded = lookup(() -> Optional.of(key.get().keyPair()));
+            if (expanded.isEmpty()) {
+                Bytes.zero(psk);
+                continue; // for example a destroyed key
             }
             triedAny = true;
-            AsymmetricCipherKeyPair keyPair = key.get().keyPair();
+            AsymmetricCipherKeyPair keyPair = expanded.get();
             byte[] dek = null;
             byte[] headerKey = null;
             try {

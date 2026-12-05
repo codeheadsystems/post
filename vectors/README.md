@@ -13,8 +13,8 @@ byte-identical files, and CI checks that.
 | File | Contents |
 | --- | --- |
 | [`keys.json`](keys.json) | Every test key by name: recipient keys (wrap suite, private seed, public key, PSK identifier and PSK, key ID) and signer keys. Test keys only. |
-| [`kat.json`](kat.json) | 14 known-answer vectors: every Active suite with empty, single-chunk and multi-chunk bodies, a plaintext of exactly two chunks, the default 64 KiB chunk size, a signed object, three recipients with an unknown non-critical extension, and the test-only suite. Each lists its inputs (`object_id`, `dek`, each stanza's `ikmE`, the signature randomness) and the intermediate values of spec section 6. |
-| [`negative.json`](negative.json) | 40 objects that must be rejected, each with the expected error type: 21 `format`, 14 `authentication`, 3 `policy`, 2 `key-unavailable`. |
+| [`kat.json`](kat.json) | 15 known-answer vectors: every Active suite with empty, single-chunk and multi-chunk bodies, a plaintext of exactly two chunks, the default 64 KiB and the largest 1 MiB chunk sizes, a signed object, three recipients with an unknown non-critical extension, and the test-only suite. Each lists its inputs (`object_id`, `dek`, each stanza's `ikmE`, the signature randomness) and the intermediate values of spec section 6. |
+| [`negative.json`](negative.json) | 44 objects that must be rejected, each with the expected error type: 24 `format`, 15 `authentication`, 3 `policy`, 2 `key-unavailable`. |
 | [`upgrade.json`](upgrade.json) | 3 re-wrap vectors: W-0x8001 to W-0x0001, W-0x0003 to W-0x0001 (keeping an unknown extension), and re-wrap with a new signature. |
 
 ## Using them
@@ -27,7 +27,7 @@ byte-identical files, and CI checks that.
   | `default` | Active and Deprecated suites, class 5, no experimental IDs, signature optional |
   | `allow-experimental` | `default` plus experimental IDs, minimum class 3 |
   | `require-signature` | `default` plus a required, verified signature |
-  | `upgrade-source` | every known suite in any state, experimental allowed, minimum class 1 |
+  | `upgrade-source` | every known suite in any released state (not Proposed), experimental allowed, minimum class 1 |
 
 - **Known-answer:** decrypt `object` and compare with `plaintext`. A library
   that can derandomize HPKE encapsulation should also rebuild `object` byte for

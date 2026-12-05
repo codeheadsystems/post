@@ -198,6 +198,8 @@ public final class VectorGenerator {
                 List.of("alice-w0001"), null, EXP, List.of(), 8192, "default", List.of("alice-w0001")));
         out.add(kat("kat-w0001-default-chunk-size", "Default 64 KiB chunks; 70000 bytes in two chunks.",
                 List.of("alice-w0001"), null, 16, List.of(), 70000, "default", List.of("alice-w0001")));
+        out.add(kat("kat-w0001-max-chunk-size", "The largest chunk size, 1 MiB (chunk_size_exp 20); 100 bytes in one chunk.",
+                List.of("alice-w0001"), null, 20, List.of(), 100, "default", List.of("alice-w0001")));
         out.add(kat("kat-s0001-signed-multi-chunk", "Signed with ML-DSA-87 (S-0x0001): footer over header and body.",
                 List.of("alice-w0001"), "sam-s0001", EXP, List.of(), MULTI, "require-signature",
                 List.of("alice-w0001", "sam-s0001")));
@@ -415,6 +417,20 @@ public final class VectorGenerator {
                 withHeader(base, stanzasHeader(base, 1, List.of(rawStanza(aliceStanza.wrapSuiteId(), new byte[0],
                         aliceStanza.enc().length, aliceStanza.enc(), aliceStanza.sealedDek().length, aliceStanza.sealedDek())))),
                 alice, "default", "format"));
+        byte[] lastKeyId = new byte[32];
+        Arrays.fill(lastKeyId, (byte) 0xFF);
+        out.add(neg("neg-unknown-wrap-suite-second-stanza",
+                "A valid stanza for alice, then a stanza with unregistered wrap suite 0x0004: the whole object is rejected.",
+                withHeader(base, stanzasHeader(base, 2, List.of(rawStanza(aliceStanza), rawStanza(0x0004, lastKeyId,
+                        aliceStanza.enc().length, aliceStanza.enc(), aliceStanza.sealedDek().length, aliceStanza.sealedDek())))),
+                alice, "default", "format"));
+        out.add(neg("neg-key-id-prefix-out-of-order",
+                "Alice's stanza, then a stanza whose key ID is the first two bytes of alice's. A proper prefix sorts first,"
+                        + " so this order is invalid.",
+                withHeader(base, stanzasHeader(base, 2, List.of(rawStanza(aliceStanza), rawStanza(aliceStanza.wrapSuiteId(),
+                        Arrays.copyOf(aliceStanza.keyId().raw(), 2), aliceStanza.enc().length, aliceStanza.enc(),
+                        aliceStanza.sealedDek().length, aliceStanza.sealedDek())))),
+                alice, "default", "format"));
         out.add(neg("neg-unknown-wrap-suite", "Wrap suite 0x0004 is not registered.",
                 withHeader(base, stanzasHeader(base, 1, List.of(rawStanza(0x0004, aliceStanza.keyId().raw(),
                         aliceStanza.enc().length, aliceStanza.enc(), aliceStanza.sealedDek().length, aliceStanza.sealedDek())))),
@@ -434,6 +450,9 @@ public final class VectorGenerator {
         out.add(neg("neg-unknown-signature-suite", "Signature suite 0x0002 is not registered.",
                 withHeader(base, header(bh.preamble(), bh.contentHeader(), 1, List.of(rawStanza(aliceStanza)),
                         unknownSig.toByteArray(), base.dek(), base.objectId(), 0)), alice, "default", "format"));
+        out.add(neg("neg-empty-signer-key-id", "A signature declaration for ML-DSA-87 with signer_key_id_length 0.",
+                withHeader(base, header(bh.preamble(), bh.contentHeader(), 1, List.of(rawStanza(aliceStanza)),
+                        new byte[] {0x00, 0x01, 0x00}, base.dek(), base.objectId(), 0)), alice, "default", "format"));
         out.add(neg("neg-truncated-header", "The object ends inside the first stanza.",
                 Arrays.copyOf(base.object(), 100), alice, "default", "format"));
 
@@ -498,6 +517,8 @@ public final class VectorGenerator {
         out.add(neg("neg-signature-footer-removed", "The signature footer removed; the header still declares it.",
                 Arrays.copyOf(signed.object(), signed.object().length - 4627), aliceSam, "require-signature",
                 "authentication"));
+        out.add(neg("neg-trailing-byte-after-footer", "One byte appended after the signature footer.",
+                Bytes.concat(signed.object(), new byte[1]), aliceSam, "require-signature", "authentication"));
         out.add(neg("neg-signer-key-unavailable", "A signed object, a policy that requires signatures, and no verification key.",
                 signed.object(), alice, "require-signature", "key-unavailable"));
         out.add(neg("neg-insider-body-swap",

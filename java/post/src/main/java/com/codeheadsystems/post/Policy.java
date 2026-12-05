@@ -57,12 +57,14 @@ public final class Policy {
     }
 
     /**
-     * The upgrade tool's source policy: every known suite in any state,
-     * experimental suites included, any security class.
+     * The upgrade tool's source policy: every known suite in any released state
+     * (Active, Deprecated, Retired, Withdrawn; not Proposed), experimental
+     * suites included, any security class.
      */
     public static Policy upgradeSource() {
         return builder()
-                .allowedStates(EnumSet.allOf(SuiteState.class))
+                .allowedStates(EnumSet.of(SuiteState.ACTIVE, SuiteState.DEPRECATED, SuiteState.RETIRED,
+                        SuiteState.WITHDRAWN))
                 .allowExperimental(true)
                 .minimumSecurityClass(1)
                 .build();

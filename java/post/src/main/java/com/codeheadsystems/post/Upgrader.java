@@ -24,6 +24,11 @@ import org.bouncycastle.crypto.digests.SHA384Digest;
  * {@link Policy#upgradeSource()}) and fully authenticated while it is copied,
  * including its signature when the key provider holds the verification key. If
  * re-wrap fails, the output is incomplete and must be discarded.
+ *
+ * <p>Re-signing attests to the body as read. If the source is signed but the
+ * key provider does not hold its verification key, the old signature is not
+ * checked; to require it, use a source policy with
+ * {@link Policy.Builder#requireSignature(boolean)}.
  */
 public final class Upgrader {
 

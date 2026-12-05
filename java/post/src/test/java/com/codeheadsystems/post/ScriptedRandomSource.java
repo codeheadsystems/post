@@ -22,6 +22,10 @@ import org.bouncycastle.crypto.digests.SHAKEDigest;
  * its global random source for the duration of one encapsulation: the
  * {@code ikmE} bytes first, then a filler for EC blinding, which does not
  * change any output. This class lives only in the test source set.
+ *
+ * <p>The pin is JVM-global and is reset to Bouncy Castle's default afterwards,
+ * so tests that use this class must not run in parallel with other tests that
+ * use Bouncy Castle randomness. JUnit runs tests sequentially in this build.
  */
 final class ScriptedRandomSource implements RandomSource {
 

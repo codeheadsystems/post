@@ -249,8 +249,10 @@ footer =
   - `key_id_length` MUST be between 1 and 255.
   - `enc_length` MUST equal the wrap suite's `Nenc` (1665 for W-0x0001 and
     W-0x0002, 1568 for W-0x0003, 1153 for W-0x8001).
-  - `sealed_dek_length` MUST equal `DEK length + Nt` of the wrap suite's HPKE
-    AEAD: 48 for every v0.1 suite.
+  - `sealed_dek_length` MUST equal the wrap suite's registered sealed DEK
+    length: the 32-byte DEK plus the 16-byte tag of its HPKE AEAD, 48 for every
+    v0.1 suite. After opening, a reader MUST also check that the DEK has the
+    content suite's DEK length (32 for C-0x0001).
 - Stanzas MUST appear in strictly increasing order of `key_id`, compared as
   unsigned byte strings lexicographically, where a byte string that is a
   proper prefix of another sorts first. Key IDs within an object are therefore
@@ -406,8 +408,11 @@ signature = ML-DSA.Sign(sk, M, ctx)                  (FIPS 204, Algorithm 2)
 ```
 
 `header` is every header byte from `magic` through `header_mac`; `body` is
-every chunk byte as on the wire. Writers SHOULD use hedged signing (fresh
-randomness); deterministic signing is for test vectors. Verification is
+every chunk byte as on the wire. Writers SHOULD use hedged signing: the 32
+bytes `rnd` of FIPS 204 come from a cryptographically secure random number
+generator. Test vectors record that `rnd` (`signature_rnd`) so the signature
+can be reproduced with FIPS 204's internal signing function; they do not use
+the deterministic variant (`rnd` all zero). Verification is
 `ML-DSA.Verify(pk, M, signature, ctx)` (FIPS 204, Algorithm 3).
 
 ### 6.8 Erasure
@@ -572,7 +577,7 @@ the PSK from their key providers by key ID (ADR 0028).
 
 Keys are distributed as JWKs (RFC 7517) of key type `AKP` (RFC 9964):
 
-| Member | Recipient key (W-xxxx) | Signer key (S-0x0001) |
+| Member | Recipient key (any wrap suite) | Signer key (S-0x0001) |
 | --- | --- | --- |
 | `kty` | `"AKP"` | `"AKP"` |
 | `alg` | `"post-W-0x0001"` (the letter, then the ID in lower-case hex) | `"ML-DSA-87"` (registered by RFC 9964) |
@@ -599,6 +604,13 @@ local key storage out of the format. It answers, by key ID:
 
 Any answer may be "not held". The reference library provides an in-memory
 provider; KMS and HSM adapters implement the same interface.
+
+Readers query the key provider with key IDs taken from the header **before**
+the header MAC is verified: up to 64 recipient lookups (and PSK lookups) and
+one signer lookup per object, all attacker-chosen. Key providers MUST treat key
+IDs as untrusted input, SHOULD answer from local or cached state, and SHOULD
+rate-limit any remote lookups. A reader MUST treat a provider failure as "not
+held", so that it surfaces only as one of the four error types.
 
 ## 10. Sender authentication
 
@@ -724,7 +736,9 @@ rewrap(source, new_recipients, signer = none):
 Re-wrap needs one existing recipient key (or its key provider) and the new
 recipients' public keys. The body is not re-encrypted. Unknown non-critical
 extensions are preserved. An existing signature is either replaced (with the
-signer's key) or dropped.
+signer's key) or dropped. A new signature attests to the body as read; an
+upgrader that must not re-sign content whose original signature it could not
+check MUST use a source policy that requires a signature.
 
 ### 12.3 Header transform
 
@@ -791,7 +805,12 @@ detail. In summary:
 - Compare MACs and tags in constant time.
 - Erase DEKs, derived keys, PSKs and seeds after use where the platform allows.
 - Follow the streaming rules of section 7.2.
-- Never select deterministic randomness outside tests (ADR 0023).
+- Never select deterministic randomness outside tests (ADR 0023). Every
+  random value, including HPKE encapsulation randomness, MUST come from a
+  cryptographically secure generator. In Java, Bouncy Castle draws HPKE
+  encapsulation randomness from the JVM-wide
+  `CryptoServicesRegistrar.getSecureRandom()`; applications MUST NOT install a
+  weak or deterministic source there.
 - Never re-encode a header to verify it; MAC and signature inputs are the raw
   bytes as read.
 
@@ -833,7 +852,7 @@ lower-case hex. Every file has the top-level members `format`, `version`,
 | `default` | The default policy (section 11.3). |
 | `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
 | `require-signature` | The default policy, plus a required signature. |
-| `upgrade-source` | Every known suite in any state, experimental IDs allowed, minimum class 1. |
+| `upgrade-source` | Every known suite in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
 
 ### 15.3 Claiming conformance
 

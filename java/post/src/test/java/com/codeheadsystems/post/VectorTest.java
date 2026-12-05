@@ -153,6 +153,12 @@ class VectorTest {
             }
         }
 
+        // The same through a source that returns only a few bytes per read.
+        try (DecryptingInputStream in = Decryptor.builder(provider(names(v, "decrypt_with"))).policy(policy).build()
+                .decrypt(new TrickleInputStream(object))) {
+            assertArrayEquals(pt, in.readAllBytes());
+        }
+
         // Re-encrypt from the recorded inputs: byte for byte.
         Map<String, Object> inputs = Json.object(v, "inputs");
         List<byte[]> bytes = new ArrayList<>(List.of(hex(inputs, "object_id"), hex(inputs, "dek")));
@@ -210,6 +216,13 @@ class VectorTest {
             PostException e = assertThrows(PostException.class, () -> d.decrypt(hex(v, "object")));
             assertEquals(Json.string(v, "expected_error"), e.vectorName());
             assertEquals(null, e.getCause());
+            // The same through a source that returns only a few bytes per read.
+            PostException t = assertThrows(PostException.class, () -> {
+                try (DecryptingInputStream in = d.decrypt(new TrickleInputStream(hex(v, "object")))) {
+                    in.readAllBytes();
+                }
+            });
+            assertEquals(Json.string(v, "expected_error"), t.vectorName());
         }));
     }
 

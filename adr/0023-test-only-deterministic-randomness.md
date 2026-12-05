@@ -54,3 +54,10 @@ Phase 0 findings about Bouncy Castle 1.87:
 - Languages without a derandomized encapsulation path (Go's standard library,
   for example) verify the known-answer vectors on the decrypt side only and use
   round trips for encryption.
+- In production, Bouncy Castle draws HPKE encapsulation randomness from the
+  JVM-wide `CryptoServicesRegistrar.getSecureRandom()`, not from the library's
+  `RandomSource`. Its default is a CSPRNG; an application that installs a weak
+  source there weakens every stanza. The spec (section 14) and the library
+  documentation say so. Pinning the registrar in production would change
+  global state for every other Bouncy Castle user in the JVM, so the library
+  does not do it.

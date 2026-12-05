@@ -6,7 +6,13 @@ package com.codeheadsystems.post;
 import java.security.SecureRandom;
 import java.util.function.Supplier;
 
-/** The production randomness source: the platform CSPRNG. */
+/**
+ * The production randomness source: the platform CSPRNG for object IDs, DEKs
+ * and signature randomness. HPKE encapsulation randomness is drawn by Bouncy
+ * Castle from {@code CryptoServicesRegistrar.getSecureRandom()}, a JVM-wide
+ * setting: applications must not install a non-cryptographic or
+ * deterministic source there (spec section 14).
+ */
 final class SystemRandomSource implements RandomSource {
 
     static final SystemRandomSource INSTANCE = new SystemRandomSource();

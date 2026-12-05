@@ -28,11 +28,19 @@ The default policy:
   holds the signer's verification key.
 
 Presets: `strict` (Active only), `cnsa` (W-0x0003, C-0x0001 and S-0x0001
-only) and the upgrade tool's source policy (every known suite in any state,
-experimental allowed). Callers may narrow any limit in ADR 0020, never widen
+only) and the upgrade tool's source policy (every known suite in any released
+state, experimental allowed). Callers may narrow any limit in ADR 0020, never widen
 it.
 
 ## Consequences
 
 Every standard v0.1 suite is class 5, so the default class costs nothing now;
 a future class 3 standard suite would need an explicit policy.
+
+## Amendment (2026-12-05, before any release)
+
+The first text of this ADR said the upgrade source policy accepts suites "in
+any state". That contradicted the lifecycle table (ADR 0012, spec section
+11.3), under which the upgrade tool refuses Proposed suites. The upgrade
+source policy accepts Active, Deprecated, Retired and Withdrawn suites, not
+Proposed ones. Found in the Phase 1 review.
