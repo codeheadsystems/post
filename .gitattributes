@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+
+# Text files are stored and checked out with LF so that regenerated vectors
+# are byte-identical on every platform.
+* text=auto eol=lf
+
+*.json text eol=lf
+*.md   text eol=lf
+*.java text eol=lf
+*.kts  text eol=lf
+
+*.bat  text eol=crlf
+*.jar  binary
+*.bin  binary

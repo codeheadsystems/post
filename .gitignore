@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+
+# Gradle / Java
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+.kotlin/
+
+# Rust
+/rust/target/
+**/target/
+
+# Go
+/go/bin/
+
+# Fuzzing (Jazzer writes crash files and corpora here)
+.cifuzz-corpus/
+crash-*
+timeout-*
+slow-unit-*
+
+# IDEs and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

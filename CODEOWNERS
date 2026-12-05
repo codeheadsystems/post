@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+#
+# The specification, the registry and the vectors are the product.
+# Every change to them needs review from a spec owner and an ADR.
+# Replace the individual owner with a team (for example
+# @codeheadsystems/post-spec) once the organization has one.
+
+/spec/      @wolpert
+/registry/  @wolpert
+/vectors/   @wolpert
+/adr/       @wolpert

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+#
+# Licensing for files that cannot carry an SPDX comment header (JSON, binary
+# fixtures, the Gradle wrapper). Every other file carries its own header.
+# See adr/0005-license-mit-with-spdx-headers.md.
+
+version = 1
+
+[[annotations]]
+path = ["registry/**.json", "vectors/**.json", "spec/**.json"]
+SPDX-FileCopyrightText = "2026 The post authors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["java/gradle/wrapper/gradle-wrapper.jar", "java/gradle/wrapper/gradle-wrapper.properties", "java/gradlew", "java/gradlew.bat"]
+SPDX-FileCopyrightText = "Gradle, Inc."
+SPDX-License-Identifier = "Apache-2.0"
