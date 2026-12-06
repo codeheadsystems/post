@@ -313,21 +313,24 @@ struct Identity {
     inode: u64,
     size: u64,
     modified: Option<SystemTime>,
+    /// The hard link count: a link made during the upgrade would be split.
+    links: u64,
 }
 
 fn identity(meta: &Metadata) -> Identity {
     #[cfg(unix)]
-    let (device, inode) = {
+    let (device, inode, links) = {
         use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
+        (meta.dev(), meta.ino(), meta.nlink())
     };
     #[cfg(not(unix))]
-    let (device, inode) = (0, 0);
+    let (device, inode, links) = (0, 0, 1);
     Identity {
         device,
         inode,
         size: meta.len(),
         modified: meta.modified().ok(),
+        links,
     }
 }
 
@@ -546,6 +549,12 @@ fn upgrade_one(
     let original = std::fs::symlink_metadata(&entry.path)
         .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
     let before = identity(&original);
+    if before.links > 1 {
+        return Err(format!(
+            "the object has {} hard links; replacing it would split them",
+            before.links
+        ));
+    }
 
     // A signed source is re-signed only if its signature verifies (spec 12.2).
     let signed = info.signature.is_some();
