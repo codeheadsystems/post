@@ -12,6 +12,7 @@ use post_envelope::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
+use zeroize::Zeroizing;
 
 /// A recipient key from the JWK Set.
 #[derive(Clone)]
@@ -54,6 +55,70 @@ fn optional_bytes(jwk: &Value, member: &str, which: usize) -> Result<Option<Vec<
     }
 }
 
+/// Parses the PSK file: one JSON object whose members are strings. Unlike a
+/// general JSON parser, it rejects a member name that appears twice (a
+/// duplicate `kid` must not silently replace another's PSK). Escapes are not
+/// needed for `kid`s or base64url and are rejected.
+fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String> {
+    let mut chars = text.char_indices().peekable();
+    let skip_ws = |c: &mut std::iter::Peekable<std::str::CharIndices>| {
+        while c.peek().is_some_and(|&(_, ch)| ch.is_ascii_whitespace()) {
+            c.next();
+        }
+    };
+    let string = |c: &mut std::iter::Peekable<std::str::CharIndices>| -> Result<String, String> {
+        match c.next() {
+            Some((_, '"')) => {}
+            _ => return Err("expected a string".into()),
+        }
+        let mut s = String::new();
+        loop {
+            match c.next() {
+                Some((_, '"')) => return Ok(s),
+                Some((_, '\\')) => return Err("escapes are not supported".into()),
+                Some((_, ch)) if !ch.is_control() => s.push(ch),
+                _ => return Err("unterminated string".into()),
+            }
+        }
+    };
+    let bad = |what: String| format!("PSK file: {what}");
+    skip_ws(&mut chars);
+    if chars.next().map(|(_, c)| c) != Some('{') {
+        return Err(bad("expected an object of kid to PSK".into()));
+    }
+    let mut out: Vec<(String, Zeroizing<String>)> = Vec::new();
+    skip_ws(&mut chars);
+    if chars.peek().map(|&(_, c)| c) == Some('}') {
+        chars.next();
+    } else {
+        loop {
+            skip_ws(&mut chars);
+            let key = string(&mut chars).map_err(bad)?;
+            skip_ws(&mut chars);
+            if chars.next().map(|(_, c)| c) != Some(':') {
+                return Err(bad("expected `:`".into()));
+            }
+            skip_ws(&mut chars);
+            let value = Zeroizing::new(string(&mut chars).map_err(bad)?);
+            if out.iter().any(|(k, _)| *k == key) {
+                return Err(bad(format!("the kid {key} appears twice")));
+            }
+            out.push((key, value));
+            skip_ws(&mut chars);
+            match chars.next().map(|(_, c)| c) {
+                Some(',') => continue,
+                Some('}') => break,
+                _ => return Err(bad("expected `,` or `}`".into())),
+            }
+        }
+    }
+    skip_ws(&mut chars);
+    if chars.next().is_some() {
+        return Err(bad("trailing data after the object".into()));
+    }
+    Ok(out)
+}
+
 /// `alg` of a recipient JWK: `post-W-0x` and the wrap suite ID in lower-case
 /// hex (spec section 8.4).
 fn wrap_suite_of(alg: &str) -> Option<WrapSuite> {
@@ -77,7 +142,8 @@ impl KeyRing {
         let text_of = |p: &Path| {
             std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))
         };
-        let set: Value = serde_json::from_str(&text_of(jwks)?)
+        let set_text = Zeroizing::new(text_of(jwks)?);
+        let set: Value = serde_json::from_str(&set_text)
             .map_err(|e| format!("{}: not JSON: {e}", jwks.display()))?;
         let keys = set["keys"]
             .as_array()
@@ -87,19 +153,15 @@ impl KeyRing {
             ring.add_jwk(jwk, i)?;
         }
         if let Some(p) = psks {
-            let map: Value = serde_json::from_str(&text_of(p)?)
-                .map_err(|e| format!("{}: not JSON: {e}", p.display()))?;
-            let map = map
-                .as_object()
-                .ok_or_else(|| format!("{}: expected an object of kid to PSK", p.display()))?;
-            for (kid, psk) in map {
-                let id = b64::decode(kid)
+            let text = Zeroizing::new(text_of(p)?);
+            for (kid, psk) in parse_psk_file(&text)? {
+                let id = b64::decode(&kid)
                     .and_then(|b| KeyId::from_bytes(&b).ok())
                     .ok_or_else(|| format!("PSK file: `{kid}` is not a kid"))?;
-                let psk = psk
-                    .as_str()
-                    .and_then(b64::decode)
-                    .ok_or_else(|| format!("PSK file: the PSK for {kid} is not base64url"))?;
+                let psk = Zeroizing::new(
+                    b64::decode(&psk)
+                        .ok_or_else(|| format!("PSK file: the PSK for {kid} is not base64url"))?,
+                );
                 let psk = PreSharedKey::new(&psk).map_err(|e| format!("PSK file: {kid}: {e}"))?;
                 let r = ring
                     .recipients
@@ -120,7 +182,7 @@ impl KeyRing {
         }
         let alg = text(jwk, "alg", i)?;
         let public = bytes(jwk, "pub", i)?;
-        let private = optional_bytes(jwk, "priv", i)?;
+        let private = optional_bytes(jwk, "priv", i)?.map(Zeroizing::new);
         let kid = KeyId::from_bytes(&bytes(jwk, "kid", i)?)
             .map_err(|e| format!("JWK {i}: `kid`: {e}"))?;
         let mismatch = || format!("JWK {i}: `kid` does not match the key ID of the key");
@@ -365,5 +427,31 @@ mod tests {
             Ok(id.clone())
         );
         assert!(KeyRing::parse_key_id("not a key id!").is_err());
+    }
+
+    #[test]
+    fn the_psk_file_rejects_duplicate_kids() {
+        let parsed = parse_psk_file(" {\n \"a\": \"QUFB\" , \"b\":\"QkJC\" }\n").expect("parses");
+        assert_eq!(
+            parsed
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("a", "QUFB"), ("b", "QkJC")]
+        );
+        assert!(parse_psk_file("{}").expect("empty").is_empty());
+        let e = parse_psk_file("{\"a\": \"QUFB\", \"a\": \"QkJC\"}").expect_err("duplicate");
+        assert!(e.contains("twice"), "{e}");
+        for bad in [
+            "",
+            "[]",
+            "{\"a\": 1}",
+            "{\"a\": \"x\",}",
+            "{\"a\": \"x\"} trailing",
+            "{\"a\\u0041\": \"x\"}",
+            "{\"a\": \"x\"",
+        ] {
+            assert!(parse_psk_file(bad).is_err(), "{bad}");
+        }
     }
 }

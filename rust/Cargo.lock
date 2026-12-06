@@ -488,6 +488,7 @@ dependencies = [
  "post-envelope",
  "serde_json",
  "sha2",
+ "zeroize",
 ]
 
 [[package]]

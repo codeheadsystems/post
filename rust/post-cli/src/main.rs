@@ -13,7 +13,7 @@ mod plan;
 mod runner;
 
 use keys::KeyRing;
-use plan::{Target, assess, describe};
+use plan::{Kind, Target, assess, describe, refusal};
 use post_envelope::{ContentSuite, Encryptor, FormatVersion, Inspector, KeyId};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,9 +40,30 @@ struct Args {
     flags: BTreeSet<String>,
 }
 
-const FLAGS: [&str; 3] = ["drop-signatures", "reencrypt", "test-corrupt"];
+/// The options of `post upgrade plan`.
+const PLAN_VALUES: [&str; 8] = [
+    "store",
+    "keys",
+    "psks",
+    "to",
+    "format",
+    "content-suite",
+    "chunk-size-exp",
+    "signer",
+];
+const PLAN_FLAGS: [&str; 2] = ["drop-signatures", "reencrypt"];
+/// The extra options of `post upgrade run`, including the hidden test hooks.
+const RUN_VALUES: [&str; 3] = ["audit-log", "operator", "test-stop"];
+const RUN_FLAGS: [&str; 3] = ["test-corrupt", "test-substitute", "test-touch-source"];
 
-fn parse_args(args: &[String]) -> Result<Args, String> {
+/// Parses options against the subcommand's lists. An unknown option, a
+/// repeated one, or a missing value is an error (exit status 2) before any
+/// object is touched.
+fn parse_args(
+    args: &[String],
+    values_allowed: &[&str],
+    flags_allowed: &[&str],
+) -> Result<Args, String> {
     let mut values = BTreeMap::new();
     let mut flags = BTreeSet::new();
     let mut i = 0;
@@ -50,17 +71,22 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         let name = args[i]
             .strip_prefix("--")
             .ok_or_else(|| format!("unexpected argument {}", args[i]))?;
-        if FLAGS.contains(&name) {
-            flags.insert(name.to_string());
+        if flags_allowed.contains(&name) {
+            if !flags.insert(name.to_string()) {
+                return Err(format!("--{name} given twice"));
+            }
             i += 1;
-        } else {
+        } else if values_allowed.contains(&name) {
             let value = args
                 .get(i + 1)
+                .filter(|v| !v.starts_with("--"))
                 .ok_or_else(|| format!("--{name} needs a value"))?;
             if values.insert(name.to_string(), value.clone()).is_some() {
                 return Err(format!("--{name} given twice"));
             }
             i += 2;
+        } else {
+            return Err(format!("unknown option --{name}"));
         }
     }
     Ok(Args { values, flags })
@@ -205,14 +231,32 @@ fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
             .entry(key)
             .or_default() += 1;
     };
+    let mut unreadable = false;
     for e in &entries {
-        let Some(info) = &e.info else {
-            bump("status", "not-post".into());
-            println!("{}", json!({ "path": e.name, "status": "not-post" }));
-            continue;
+        let info = match (e.kind(), &e.info) {
+            (Kind::Object, Some(info)) => info,
+            (Kind::Unreadable, _) => {
+                unreadable = true;
+                bump("status", "unreadable".into());
+                println!(
+                    "{}",
+                    json!({ "path": e.name, "status": "unreadable",
+                            "reason": "starts like a post object but its header does not parse" })
+                );
+                continue;
+            }
+            _ => {
+                bump("status", "not-post".into());
+                println!("{}", json!({ "path": e.name, "status": "not-post" }));
+                continue;
+            }
         };
         let a = assess(info, target);
-        let status = if a.blocked.is_some() {
+        let reason = a
+            .blocked
+            .map(str::to_string)
+            .or_else(|| (!a.ops.is_empty()).then(|| refusal(e)).flatten());
+        let status = if reason.is_some() {
             "blocked"
         } else if a.ops.is_empty() {
             "at-target"
@@ -242,49 +286,63 @@ fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
         line["status"] = Value::from(status);
         line["operations"] = json!(a.ops.iter().map(|o| o.name()).collect::<Vec<_>>());
         line["priority"] = Value::from(a.priority);
-        if let Some(why) = a.blocked {
+        if let Some(why) = reason {
             line["reason"] = Value::from(why);
         }
         println!("{line}");
     }
     println!("{}", json!({ "summary": counts }));
-    Ok(ExitCode::SUCCESS)
+    Ok(if unreadable {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn upgrade(args: &[String]) -> Result<ExitCode, String> {
-    let (Some(sub), Ok(parsed)) = (args.first(), parse_args(&args[1..])) else {
+    let Some(sub) = args.first() else {
         return Ok(usage());
+    };
+    let parsed = match sub.as_str() {
+        "plan" => parse_args(&args[1..], &PLAN_VALUES, &PLAN_FLAGS)?,
+        "run" => {
+            let values: Vec<&str> = PLAN_VALUES.iter().chain(&RUN_VALUES).copied().collect();
+            let flags: Vec<&str> = PLAN_FLAGS.iter().chain(&RUN_FLAGS).copied().collect();
+            parse_args(&args[1..], &values, &flags)?
+        }
+        _ => return Ok(usage()),
     };
     let (ring, target) = setup(&parsed)?;
     let store = PathBuf::from(parsed.require("store")?);
     if !store.is_dir() {
         return Err(format!("--store {}: not a directory", store.display()));
     }
-    match sub.as_str() {
-        "plan" => upgrade_plan(&store, &target),
-        "run" => {
-            let stop = parsed
-                .get("test-stop")
-                .map(|s| runner::Stop::parse(s).ok_or_else(|| format!("--test-stop {s}")))
-                .transpose()?;
-            let opts = runner::Options {
-                store: &store,
-                audit_log: parsed.get("audit-log").map_or_else(
-                    || store.join(plan::STATE_DIR).join("audit.jsonl"),
-                    PathBuf::from,
-                ),
-                operator: parsed
-                    .get("operator")
-                    .map(str::to_string)
-                    .or_else(|| std::env::var("USER").ok())
-                    .unwrap_or_else(|| "unknown".into()),
-                stop,
-                corrupt: parsed.flags.contains("test-corrupt"),
-            };
-            Ok(ExitCode::from(runner::run(&ring, &target, &opts)?))
-        }
-        _ => Ok(usage()),
+    if sub == "plan" {
+        return upgrade_plan(&store, &target);
     }
+    let hooks = runner::TestHooks {
+        stop: parsed
+            .get("test-stop")
+            .map(|s| runner::Stop::parse(s).ok_or_else(|| format!("--test-stop {s}")))
+            .transpose()?,
+        corrupt: parsed.flags.contains("test-corrupt"),
+        substitute: parsed.flags.contains("test-substitute"),
+        touch_source: parsed.flags.contains("test-touch-source"),
+    };
+    let opts = runner::Options {
+        store: &store,
+        audit_log: parsed.get("audit-log").map_or_else(
+            || store.join(plan::STATE_DIR).join("audit.jsonl"),
+            PathBuf::from,
+        ),
+        operator: parsed
+            .get("operator")
+            .map(str::to_string)
+            .or_else(|| std::env::var("USER").ok())
+            .unwrap_or_else(|| "unknown".into()),
+        hooks,
+    };
+    Ok(ExitCode::from(runner::run(&ring, &target, &opts)?))
 }
 
 fn main() -> ExitCode {

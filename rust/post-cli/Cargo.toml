@@ -22,6 +22,8 @@ post-envelope = { path = "../post-envelope" }
 serde_json = "=1.0.154"
 # SHA-384 of plaintexts for verify-before-replace (the version post-envelope pins).
 sha2 = { version = "=0.11.3", default-features = false }
+# Erasure of decoded private seeds and PSKs (the version post-envelope pins).
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 
 [features]
 # Lets `post upgrade` write format 1, the test-only preview of 1.0, for the

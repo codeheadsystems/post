@@ -723,3 +723,329 @@ fn state_directories_of_sub_stores_are_not_objects() {
         "a sub-store's state directory was reported as a store entry"
     );
 }
+
+fn result_of<'a>(lines: &'a [Value], path: &str) -> &'a Value {
+    lines
+        .iter()
+        .find(|l| l["path"] == path)
+        .unwrap_or_else(|| panic!("no line for {path}"))
+}
+
+#[cfg(unix)]
+#[test]
+fn permissions_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    for (name, mode) in [("a.post", 0o640), ("c.post", 0o604)] {
+        std::fs::set_permissions(f.store.join(name), std::fs::Permissions::from_mode(mode))
+            .expect("chmod");
+    }
+    let out = f.post("run", &["--to", &kid(keys.bob.key_id())]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (name, mode) in [("a.post", 0o640), ("c.post", 0o604)] {
+        let now = std::fs::metadata(f.store.join(name))
+            .expect("meta")
+            .permissions()
+            .mode();
+        assert_eq!(now & 0o7777, mode, "{name}");
+        assert_eq!(recipients_of(&f.get(name)), vec![keys.bob.key_id().clone()]);
+    }
+}
+
+#[test]
+fn a_hard_linked_object_is_refused() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    std::fs::hard_link(f.store.join("a.post"), f.root.join("outside-link")).expect("link");
+    let to = kid(keys.bob.key_id());
+    let plan = lines(&f.post("plan", &["--to", &to]));
+    assert_eq!(result_of(&plan, "a.post")["status"], "blocked");
+    let out = f.post("run", &["--to", &to]);
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    assert_eq!(result_of(&l, "a.post")["result"], "blocked");
+    assert!(
+        result_of(&l, "a.post")["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("hard links"))
+    );
+    assert_eq!(
+        f.get("a.post"),
+        objects[0].1,
+        "the linked object is untouched"
+    );
+    assert_eq!(
+        std::fs::read(f.root.join("outside-link")).expect("link"),
+        objects[0].1
+    );
+    // The other objects are upgraded.
+    assert_eq!(
+        recipients_of(&f.get("c.post")),
+        vec![keys.bob.key_id().clone()]
+    );
+}
+
+#[test]
+fn only_the_runner_s_own_temporaries_are_removed() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    // Objects whose names merely contain the marker are objects.
+    let lookalikes = ["innocent.post-upgrade-tmp-1", ".hidden.post-upgrade-tmp-12"];
+    for name in lookalikes {
+        f.put(name, &objects[0].1);
+    }
+    // A real stray temporary of a crashed run.
+    f.put(".a.post.post-upgrade-tmp-999-0", b"partial");
+    let to = kid(keys.bob.key_id());
+    let out = f.post("run", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let l = lines(&out);
+    assert_eq!(
+        result_of(&l, ".a.post.post-upgrade-tmp-999-0")["result"],
+        "removed-temporary"
+    );
+    assert!(!f.store.join(".a.post.post-upgrade-tmp-999-0").exists());
+    for name in lookalikes {
+        assert_eq!(result_of(&l, name)["result"], "upgraded", "{name}");
+        assert_eq!(
+            recipients_of(&f.get(name)),
+            vec![keys.bob.key_id().clone()],
+            "{name}"
+        );
+        assert_eq!(
+            plaintext_of(&keys, &f.get(name)),
+            plaintext_of(&keys, &objects[0].1)
+        );
+    }
+}
+
+#[test]
+fn unknown_options_and_missing_values_exit_2_and_change_nothing() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.bob.key_id());
+    for extra in [
+        vec!["--to", to.as_str(), "--content-suit", "0x0001"],
+        vec!["--to", "--format", "1"],
+        vec!["--to", to.as_str(), "--signer"],
+        vec!["--to", to.as_str(), "--reencrypt", "--reencrypt"],
+        vec!["--to", to.as_str(), "stray"],
+    ] {
+        for sub in ["plan", "run"] {
+            let out = f.post(sub, &extra);
+            assert_eq!(out.status.code(), Some(2), "{sub} {extra:?}");
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).is_empty(),
+                "{sub} {extra:?}"
+            );
+        }
+    }
+    // Run-only options are not plan options.
+    let out = f.post("plan", &["--to", &to, "--operator", "x"]);
+    assert_eq!(out.status.code(), Some(2));
+    for (name, bytes) in &objects {
+        assert_eq!(&f.get(name), bytes, "{name}");
+    }
+    assert!(
+        !f.store.join(".post-upgrade").exists(),
+        "nothing was written"
+    );
+}
+
+#[test]
+fn unverifiable_source_signatures_are_not_re_signed() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    // Signed by a key the runner's key file does not hold.
+    let rogue = SignerPrivateKey::generate(SignatureSuite::MlDsa87).expect("rogue");
+    let mut p = keys.provider();
+    p.add_signer_private_key(rogue.clone());
+    let unverifiable = Encryptor::builder()
+        .recipient(keys.dave.key_id().clone())
+        .signer(rogue.key_id().clone())
+        .build(&p)
+        .expect("encryptor")
+        .encrypt(&plaintext(7, 2000))
+        .expect("encrypts");
+    let verifiable = encrypt(&keys, &[&keys.dave], true, &plaintext(8, 2000));
+    f.put("rogue.post", &unverifiable);
+    f.put("sam.post", &verifiable);
+    let to = kid(keys.alice.key_id());
+    let sam = kid(keys.sam.key_id());
+
+    let out = f.post("run", &["--to", &to, "--signer", &sam]);
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    assert_eq!(result_of(&l, "rogue.post")["result"], "failed");
+    assert!(
+        result_of(&l, "rogue.post")["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("signature cannot be verified")),
+        "{}",
+        result_of(&l, "rogue.post")
+    );
+    assert_eq!(f.get("rogue.post"), unverifiable, "left unchanged");
+    assert_eq!(result_of(&l, "sam.post")["result"], "upgraded");
+
+    // Dropping is allowed, and says whether the dropped signature verified.
+    let f2 = Fixture::new(&keys);
+    f2.put("rogue.post", &unverifiable);
+    f2.put("sam.post", &verifiable);
+    let out = f2.post("run", &["--to", &to, "--drop-signatures"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let l = lines(&out);
+    assert_eq!(
+        result_of(&l, "rogue.post")["dropped_signature"],
+        "not verified"
+    );
+    assert_eq!(result_of(&l, "sam.post")["dropped_signature"], "verified");
+    let audit = f2.audit();
+    let entry = audit
+        .iter()
+        .find(|e| e["path"] == "rogue.post")
+        .expect("audit");
+    assert_eq!(entry["dropped_signature"], "not verified");
+}
+
+#[test]
+fn damaged_post_objects_are_unreadable_failures() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    let mut damaged = encrypt(&keys, &[&keys.dave], false, &plaintext(6, 100));
+    damaged[6] = 0xff; // the content suite ID
+    damaged[7] = 0xff;
+    f.put("damaged.post", &damaged);
+    let mut newer = encrypt(&keys, &[&keys.dave], false, &plaintext(6, 100));
+    newer[5] = 9; // format_major 9
+    f.put("newer.post", &newer);
+    let to = kid(keys.bob.key_id());
+
+    let out = f.post("plan", &["--to", &to]);
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    assert_eq!(result_of(&l, "damaged.post")["status"], "unreadable");
+    assert_eq!(result_of(&l, "newer.post")["status"], "unreadable");
+    assert_eq!(result_of(&l, "notes.txt")["status"], "not-post");
+
+    let out = f.post("run", &["--to", &to]);
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    assert_eq!(result_of(&l, "damaged.post")["result"], "unreadable");
+    assert_eq!(f.get("damaged.post"), damaged);
+    assert_eq!(result_of(&l, "a.post")["result"], "upgraded");
+    assert!(f.audit().iter().any(|e| e["path"] == "damaged.post"));
+}
+
+/// The host name the runner records in its lock.
+fn hostname() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|h| h.trim().to_string())
+}
+
+#[test]
+fn a_second_run_is_refused_while_the_lock_is_held() {
+    let Some(host) = hostname() else {
+        return; // stale-lock detection needs Linux /proc
+    };
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.bob.key_id());
+    let lock = f.store.join(".post-upgrade/lock");
+    std::fs::create_dir_all(lock.parent().expect("dir")).expect("mkdir");
+    // Held by a running process on this host (this test).
+    std::fs::write(
+        &lock,
+        json!({ "pid": std::process::id(), "host": host, "started": "now" }).to_string(),
+    )
+    .expect("lock");
+    let out = f.post("run", &["--to", &to]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("lock"));
+    for (name, bytes) in &objects {
+        assert_eq!(&f.get(name), bytes, "{name}");
+    }
+    // A lock left by a process that no longer runs is taken over.
+    std::fs::write(
+        &lock,
+        json!({ "pid": 999_999_999u64, "host": host, "started": "then" }).to_string(),
+    )
+    .expect("lock");
+    let out = f.post("run", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        lines(&out)
+            .iter()
+            .any(|l| l["note"].as_str().is_some_and(|n| n.contains("took over")))
+    );
+    assert!(!lock.exists(), "released at the end of the run");
+}
+
+#[test]
+fn a_source_changed_before_the_rename_is_not_replaced() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let out = f.post(
+        "run",
+        &["--to", &kid(keys.bob.key_id()), "--test-touch-source"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    for (name, bytes) in &objects[..3] {
+        assert_eq!(result_of(&l, name)["result"], "failed", "{name}");
+        assert!(
+            result_of(&l, name)["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("changed"))
+        );
+        assert_eq!(&f.get(name), bytes, "{name} replaced");
+    }
+    assert_eq!(f.temporaries(), 0);
+}
+
+#[test]
+fn a_result_with_other_plaintext_fails_verification() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let out = f.post(
+        "run",
+        &["--to", &kid(keys.bob.key_id()), "--test-substitute"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let l = lines(&out);
+    for (name, bytes) in &objects[..3] {
+        assert!(
+            result_of(&l, name)["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("plaintext differs")),
+            "{name}: {}",
+            result_of(&l, name)
+        );
+        assert_eq!(&f.get(name), bytes, "{name} replaced");
+    }
+}

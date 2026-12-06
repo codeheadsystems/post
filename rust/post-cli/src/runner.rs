@@ -4,36 +4,45 @@
 //! `post upgrade run`: applies the plan object by object (spec section 12.6,
 //! ADR 0042).
 //!
-//! For each object that needs an upgrade:
+//! A run holds an exclusive lock on the store for its whole duration. For
+//! each object that needs an upgrade:
 //!
 //! 1. the journal records the start and the plan;
-//! 2. the source is read once to compute the SHA-384 of its plaintext;
+//! 2. the object's identity (device, inode, size, modification time) is
+//!    recorded, and the source is read once to compute the SHA-384 of its
+//!    plaintext; a signed source that will be re-signed must verify;
 //! 3. the operations run in turn, each from the previous file into a new
-//!    temporary file next to the object;
+//!    temporary file next to the object (created exclusively, mode 0600);
 //! 4. the result is read back with a target recipient's key, its header is
 //!    checked against the target, and its plaintext digest must equal the
 //!    source's;
-//! 5. the result is synced and renamed over the object (atomic on one file
-//!    system), and the directory is synced;
+//! 5. the result takes the object's owner and permissions, the object's
+//!    identity is checked again, the result is renamed over the object
+//!    (atomic on one file system), and the directory is synced;
 //! 6. the audit log and the journal record the outcome.
 //!
 //! A failure at any step removes the temporary files and leaves the object
 //! untouched. After an interruption, a new run removes stray temporary files
-//! and plans again: every object is either the original or the verified new
-//! version, so finished objects are skipped and the rest redone.
+//! (only names of the exact pattern the runner creates) and plans again:
+//! every object is either the original or the verified new version, so
+//! finished objects are skipped and the rest redone.
 
 use crate::keys::KeyRing;
-use crate::plan::{Entry, Op, STATE_DIR, TEMP_MARKER, Target, assess, describe};
+use crate::plan::{
+    Entry, Kind, Op, STATE_DIR, Target, assess, describe, is_temporary, kid, refusal,
+    temporary_name,
+};
 use post_envelope::{
     ConfigError, Decryptor, Encryptor, Error, FormatVersion, HeaderInfo, Inspector, KeyId,
-    LocalKeyProvider, Policy, Upgrader,
+    LocalKeyProvider, Policy, SuiteState, Upgrader,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha384};
-use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Where a test run stops, simulating a crash (`--test-stop`, hidden).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,18 +74,33 @@ impl Stop {
 /// The exit status of a run stopped by `--test-stop`.
 pub const STOPPED: u8 = 3;
 
+/// Test-only failure hooks (hidden options). Each can only make the run stop
+/// early or make an object fail; none changes what a successful run writes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TestHooks {
+    /// `--test-stop`: exit (status 3) at this point, leaving the lock behind
+    /// as a crash would.
+    pub stop: Option<Stop>,
+    /// `--test-corrupt`: flip the last bit of each result before verification.
+    pub corrupt: bool,
+    /// `--test-substitute`: replace each result by a valid object with other
+    /// plaintext before verification.
+    pub substitute: bool,
+    /// `--test-touch-source`: change the source's modification time after
+    /// verification, as a concurrent writer would.
+    pub touch_source: bool,
+}
+
 pub struct Options<'a> {
     pub store: &'a Path,
     pub audit_log: PathBuf,
     pub operator: String,
-    pub stop: Option<Stop>,
-    /// Corrupt each result before verification (`--test-corrupt`, hidden).
-    pub corrupt: bool,
+    pub hooks: TestHooks,
 }
 
 /// The current UTC time as RFC 3339, to the second.
 pub fn now() -> String {
-    let secs = std::time::SystemTime::now()
+    let secs = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
@@ -130,6 +154,93 @@ fn journal_path(store: &Path) -> PathBuf {
     store.join(STATE_DIR).join("journal.jsonl")
 }
 
+/// The store's lock file.
+pub fn lock_path(store: &Path) -> PathBuf {
+    store.join(STATE_DIR).join("lock")
+}
+
+/// The exclusive lock of a run, released when dropped. A run that crashes
+/// (or stops through `--test-stop`) leaves the file behind.
+struct Lock(PathBuf);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn hostname() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+}
+
+/// Whether a process is running, where the platform can tell (Linux `/proc`).
+fn process_running(pid: u64) -> Option<bool> {
+    Path::new("/proc/self")
+        .exists()
+        .then(|| Path::new(&format!("/proc/{pid}")).exists())
+}
+
+/// Takes the store's lock: `.post-upgrade/lock`, created exclusively and
+/// holding the process ID, the host and the start time. A lock left by a run
+/// that crashed on this host (its process no longer runs) is taken over; any
+/// other lock refuses the run. Returns the lock and a note if a stale lock
+/// was taken over.
+fn acquire_lock(store: &Path) -> Result<(Lock, Option<String>), String> {
+    let path = lock_path(store);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let mut note = None;
+    for _ in 0..2 {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                let me = json!({
+                    "pid": std::process::id(),
+                    "host": hostname(),
+                    "started": now(),
+                });
+                f.write_all(format!("{me}\n").as_bytes())
+                    .and_then(|()| f.sync_all())
+                    .map_err(|e| format!("cannot write the lock {}: {e}", path.display()))?;
+                return Ok((Lock(path), note));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let held: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                let stale = match (held["pid"].as_u64(), held["host"].as_str(), hostname()) {
+                    (Some(pid), Some(host), Some(me)) if host == me => {
+                        process_running(pid) == Some(false)
+                    }
+                    _ => false,
+                };
+                // Take over only the lock that was judged stale.
+                if stale && std::fs::read_to_string(&path).unwrap_or_default() == text {
+                    std::fs::remove_file(&path).map_err(|e| {
+                        format!("cannot remove the stale lock {}: {e}", path.display())
+                    })?;
+                    note = Some(format!(
+                        "took over the lock of process {} on this host, which no longer runs",
+                        held["pid"]
+                    ));
+                    continue;
+                }
+                return Err(format!(
+                    "another run holds the store's lock {} ({}); if no run is active, remove that \
+                     file and run again",
+                    path.display(),
+                    text.trim()
+                ));
+            }
+            Err(e) => return Err(format!("cannot create the lock {}: {e}", path.display())),
+        }
+    }
+    Err(format!("cannot take the lock {}", path.display()))
+}
+
 /// The journal's start entries without a matching end: objects a previous
 /// run was interrupted in.
 fn interrupted(store: &Path) -> BTreeMap<String, Value> {
@@ -153,17 +264,24 @@ fn interrupted(store: &Path) -> BTreeMap<String, Value> {
     open
 }
 
-/// Removes the runner's temporary files left in the store.
-fn remove_stray_temporaries(dir: &Path) -> io::Result<usize> {
-    let mut removed = 0;
+/// Removes the runner's temporary files (names of the exact pattern only)
+/// left in the store; returns their paths relative to the store.
+fn remove_stray_temporaries(dir: &Path, prefix: &str) -> io::Result<Vec<String>> {
+    let mut removed = Vec::new();
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         let ty = e.file_type()?;
+        let file_name = e.file_name().to_string_lossy().into_owned();
+        let name = if prefix.is_empty() {
+            file_name.clone()
+        } else {
+            format!("{prefix}/{file_name}")
+        };
         if ty.is_dir() {
-            removed += remove_stray_temporaries(&e.path())?;
-        } else if ty.is_file() && e.file_name().to_string_lossy().contains(TEMP_MARKER) {
+            removed.extend(remove_stray_temporaries(&e.path(), &name)?);
+        } else if ty.is_file() && is_temporary(&file_name) {
             std::fs::remove_file(e.path())?;
-            removed += 1;
+            removed.push(name);
         }
     }
     Ok(removed)
@@ -174,7 +292,72 @@ fn temporary(path: &Path, step: usize) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}{TEMP_MARKER}{}-{step}", std::process::id()))
+    path.with_file_name(temporary_name(&name, std::process::id(), step))
+}
+
+/// Creates a temporary file exclusively (never following or reusing an
+/// existing name, including a symbolic link), readable by its owner only.
+fn create_temporary(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// What identifies the object's content on disk: if any of these changes
+/// between reading the source and replacing it, someone else wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+fn identity(meta: &Metadata) -> Identity {
+    #[cfg(unix)]
+    let (device, inode) = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    };
+    #[cfg(not(unix))]
+    let (device, inode) = (0, 0);
+    Identity {
+        device,
+        inode,
+        size: meta.len(),
+        modified: meta.modified().ok(),
+    }
+}
+
+/// Gives the result the original's owner and permissions. Fails rather than
+/// leave the object with another owner.
+fn keep_owner_and_mode(original: &Metadata, result: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let now = std::fs::metadata(result)
+            .map_err(|e| format!("cannot stat the result: {}", e.kind()))?;
+        if (now.uid(), now.gid()) != (original.uid(), original.gid()) {
+            std::os::unix::fs::chown(result, Some(original.uid()), Some(original.gid())).map_err(
+                |e| {
+                    format!(
+                        "cannot give the result the object's owner {}:{} ({})",
+                        original.uid(),
+                        original.gid(),
+                        e.kind()
+                    )
+                },
+            )?;
+        }
+    }
+    std::fs::set_permissions(result, original.permissions()).map_err(|e| {
+        format!(
+            "cannot give the result the object's permissions: {}",
+            e.kind()
+        )
+    })
 }
 
 /// A short, fixed description of a failure (never key material or content).
@@ -188,34 +371,73 @@ fn describe_io(e: &io::Error) -> String {
     }
 }
 
-/// SHA-384 of the plaintext of the object in `path`, read under `policy`.
+/// The upgrade source policy, also requiring a verified signature (spec
+/// section 12.2: an upgrader that must not re-sign unchecked content).
+fn checked_source_policy() -> Policy {
+    Policy::builder()
+        .allowed_states(&[
+            SuiteState::Active,
+            SuiteState::Deprecated,
+            SuiteState::Retired,
+            SuiteState::Withdrawn,
+        ])
+        .allow_experimental(true)
+        .minimum_security_class(1)
+        .require_signature(true)
+        .build()
+        .expect("a valid policy")
+}
+
+/// SHA-384 of the plaintext of the object in `path`, read under `policy`,
+/// and the signer whose signature verified, if any.
 fn plaintext_digest(
     provider: &LocalKeyProvider,
     policy: Policy,
     path: &Path,
-) -> Result<([u8; 48], Option<KeyId>), String> {
-    let file = File::open(path).map_err(|e| format!("cannot open: {}", e.kind()))?;
+) -> Result<([u8; 48], Option<KeyId>), Error> {
+    let fail = |e: &io::Error| Error::from_io(e).unwrap_or(Error::Format);
+    let file = File::open(path).map_err(|_| Error::Format)?;
     let mut reader = Decryptor::with_policy(provider, policy)
         .reader(BufReader::new(file))
-        .map_err(|e| describe_io(&e))?;
+        .map_err(|e| fail(&e))?;
     let mut hash = Sha384::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| describe_io(&e))?;
+        let n = reader.read(&mut buf).map_err(|e| fail(&e))?;
         if n == 0 {
             break;
         }
         hash.update(&buf[..n]);
     }
     if !reader.is_complete() {
-        return Err("the object did not complete".into());
+        return Err(Error::Authentication);
     }
     Ok((hash.finalize().into(), reader.verified_signer().cloned()))
 }
 
-/// Runs one operation from `source` into a new file `out`.
+/// The encryptor for re-encrypted objects (and the test substitute).
+fn target_encryptor(
+    provider: &LocalKeyProvider,
+    target: &Target,
+    chunk_size_exp: u8,
+    sign: Option<&KeyId>,
+) -> Result<Encryptor, String> {
+    let mut b = Encryptor::builder()
+        .recipients(target.recipients.iter().cloned())
+        .content_suite(target.content_suite)
+        .chunk_size_exp(chunk_size_exp)
+        .format_version(target.format);
+    if let Some(s) = sign {
+        b = b.signer(s.clone());
+    }
+    b.build(provider).map_err(|e| e.to_string())
+}
+
+/// Runs one operation from `source` into the new file `out`.
+#[allow(clippy::too_many_arguments)]
 fn apply(
-    upgrader: &Upgrader<&LocalKeyProvider>,
+    provider: &LocalKeyProvider,
+    source_policy: Policy,
     op: Op,
     source: &Path,
     out: &Path,
@@ -223,25 +445,19 @@ fn apply(
     info: &HeaderInfo,
     sign: Option<&KeyId>,
 ) -> Result<(), String> {
+    let upgrader = Upgrader::new(provider).with_source_policy(source_policy);
     let input =
         BufReader::new(File::open(source).map_err(|e| format!("cannot open: {}", e.kind()))?);
-    let file =
-        File::create(out).map_err(|e| format!("cannot create a temporary file: {}", e.kind()))?;
+    let file = create_temporary(out)
+        .map_err(|e| format!("cannot create a temporary file: {}", e.kind()))?;
     let mut sink = BufWriter::new(file);
     let recipients: Vec<KeyId> = target.recipients.iter().cloned().collect();
     let result = match op {
         Op::Rewrap => upgrader.rewrap(input, &mut sink, &recipients, sign),
         Op::Transform => upgrader.transform(input, &mut sink, target.format, sign),
         Op::Reencrypt => {
-            let mut b = Encryptor::builder()
-                .recipients(recipients)
-                .content_suite(target.content_suite)
-                .chunk_size_exp(target.chunk_size_exp.unwrap_or(info.chunk_size_exp))
-                .format_version(target.format);
-            if let Some(s) = sign {
-                b = b.signer(s.clone());
-            }
-            let encryptor = b.build(upgrader.provider()).map_err(|e| e.to_string())?;
+            let exp = target.chunk_size_exp.unwrap_or(info.chunk_size_exp);
+            let encryptor = target_encryptor(provider, target, exp, sign)?;
             upgrader.reencrypt(input, &mut sink, &encryptor)
         }
     };
@@ -267,18 +483,14 @@ fn verify(
     let recipients: Vec<KeyId> = info.recipients.iter().map(|r| r.key_id.clone()).collect();
     if FormatVersion::from_major(info.format_major) != Some(target.format)
         || info.content_suite != target.content_suite
-        || recipients
-            .iter()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            != target.recipients
+        || recipients.iter().cloned().collect::<BTreeSet<_>>() != target.recipients
         || info.signature.as_ref().map(|s| &s.key_id) != target.signer.as_ref()
     {
         return Err("verification: the result does not match the target".into());
     }
     let provider = ring.verification_provider(&recipients);
     let (digest, signer) = plaintext_digest(&provider, Policy::upgrade_source(), result)
-        .map_err(|e| format!("verification: {e}"))?;
+        .map_err(|e| format!("verification: the result does not read back ({e})"))?;
     if &digest != source_digest {
         return Err("verification: the plaintext differs".into());
     }
@@ -288,15 +500,33 @@ fn verify(
     Ok(info)
 }
 
-fn sync_dir(path: &Path) {
-    if let Some(dir) = path.parent()
-        && let Ok(d) = File::open(dir)
-    {
-        let _ = d.sync_all();
-    }
+/// Syncs the directory that holds `path`, so the rename is durable.
+fn sync_dir(path: &Path) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| "the object has no directory".to_string())?;
+    File::open(dir).and_then(|d| d.sync_all()).map_err(|e| {
+        format!(
+            "the directory could not be synced after the rename ({})",
+            e.kind()
+        )
+    })
 }
 
-/// Upgrades one object; returns the new header.
+/// What happened to one upgraded object.
+struct Upgraded {
+    info: HeaderInfo,
+    /// For a signature dropped with `--drop-signatures`: whether it verified.
+    dropped_signature: Option<&'static str>,
+    /// A problem after the replace that did not undo it.
+    warning: Option<String>,
+}
+
+/// The reason given when a signed source cannot be re-signed.
+const UNVERIFIABLE: &str =
+    "the object is signed, and its signature cannot be verified with the keys given";
+
+/// Upgrades one object.
 #[allow(clippy::too_many_arguments)]
 fn upgrade_one(
     ring: &KeyRing,
@@ -307,13 +537,43 @@ fn upgrade_one(
     ops: &[Op],
     opts: &Options,
     first: bool,
-) -> Result<HeaderInfo, String> {
-    let stop_here = |s: Stop| first && opts.stop == Some(s);
+) -> Result<Upgraded, String> {
+    let hooks = opts.hooks;
+    let stop_here = |s: Stop| first && hooks.stop == Some(s);
     if stop_here(Stop::Started) {
         std::process::exit(i32::from(STOPPED));
     }
-    let (source_digest, _) = plaintext_digest(provider, Policy::upgrade_source(), &entry.path)?;
-    let upgrader = Upgrader::new(provider);
+    let original = std::fs::symlink_metadata(&entry.path)
+        .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
+    let before = identity(&original);
+
+    // A signed source is re-signed only if its signature verifies (spec 12.2).
+    let signed = info.signature.is_some();
+    let resign = signed && target.signer.is_some();
+    let source_policy = if resign {
+        checked_source_policy()
+    } else {
+        Policy::upgrade_source()
+    };
+    let (source_digest, verified) = plaintext_digest(provider, source_policy.clone(), &entry.path)
+        .map_err(|e| {
+            if resign && matches!(e, Error::KeyUnavailable | Error::Authentication) {
+                format!("{UNVERIFIABLE} (source {})", e.vector_name())
+            } else {
+                format!("source {}", e.vector_name())
+            }
+        })?;
+    if resign && verified.is_none() {
+        return Err(UNVERIFIABLE.into());
+    }
+    let dropped_signature = (signed && target.signer.is_none()).then(|| {
+        if verified.is_some() {
+            "verified"
+        } else {
+            "not verified"
+        }
+    });
+
     let mut temporaries = Vec::new();
     let result = (|| {
         let mut current = entry.path.clone();
@@ -326,26 +586,65 @@ fn upgrade_one(
             } else {
                 None
             };
-            apply(&upgrader, *op, &current, &out, target, info, sign)?;
+            // Only the first operation reads the source; later ones read
+            // this run's own unsigned temporaries.
+            let policy = if i == 0 {
+                source_policy.clone()
+            } else {
+                Policy::upgrade_source()
+            };
+            apply(provider, policy, *op, &current, &out, target, info, sign)?;
             current = out;
         }
         if stop_here(Stop::Written) {
             std::process::exit(i32::from(STOPPED));
         }
-        if opts.corrupt {
+        if hooks.corrupt {
             let mut bytes = std::fs::read(&current).map_err(|e| e.kind().to_string())?;
             let last = bytes.len() - 1;
             bytes[last] ^= 1;
             std::fs::write(&current, bytes).map_err(|e| e.kind().to_string())?;
         }
+        if hooks.substitute {
+            let encryptor = target_encryptor(
+                provider,
+                target,
+                info.chunk_size_exp,
+                target.signer.as_ref(),
+            )?;
+            let other = encryptor
+                .encrypt(b"a substituted plaintext")
+                .map_err(|e| describe_io(&e))?;
+            std::fs::write(&current, other).map_err(|e| e.kind().to_string())?;
+        }
         let new_info = verify(ring, target, &current, &source_digest)?;
         if stop_here(Stop::Verified) {
             std::process::exit(i32::from(STOPPED));
         }
+        if hooks.touch_source {
+            let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+            OpenOptions::new()
+                .write(true)
+                .open(&entry.path)
+                .and_then(|f| f.set_modified(later))
+                .map_err(|e| e.kind().to_string())?;
+        }
+        keep_owner_and_mode(&original, &current)?;
+        let now = std::fs::symlink_metadata(&entry.path)
+            .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
+        if identity(&now) != before {
+            return Err(
+                "the object changed while it was being upgraded; it was not replaced".into(),
+            );
+        }
         std::fs::rename(&current, &entry.path)
             .map_err(|e| format!("cannot replace the object: {}", e.kind()))?;
-        sync_dir(&entry.path);
-        Ok(new_info)
+        let warning = sync_dir(&entry.path).err();
+        Ok(Upgraded {
+            info: new_info,
+            dropped_signature,
+            warning,
+        })
     })();
     for t in &temporaries {
         let _ = std::fs::remove_file(t);
@@ -358,9 +657,18 @@ fn upgrade_one(
 
 /// Runs the upgrade; returns the process exit status.
 pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String> {
+    let (lock, note) = acquire_lock(opts.store)?;
+    if let Some(note) = note {
+        println!("{}", json!({ "note": note }));
+    }
     let open_before = interrupted(opts.store);
-    remove_stray_temporaries(opts.store)
+    let removed = remove_stray_temporaries(opts.store, "")
         .map_err(|e| format!("cannot clean temporary files: {e}"))?;
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for path in &removed {
+        *counts.entry("removed-temporary").or_default() += 1;
+        println!("{}", json!({ "path": path, "result": "removed-temporary" }));
+    }
     let mut journal = Log::open(&journal_path(opts.store))?;
     let mut audit = Log::open(&opts.audit_log)?;
     let provider = ring.provider();
@@ -368,14 +676,31 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
     let mut entries = crate::plan::walk(opts.store)?;
     // Withdrawn or retired suites first (spec section 12.6).
     entries.sort_by_key(|e| !e.info.as_ref().is_some_and(|i| assess(i, target).priority));
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut upgraded = 0usize;
     let mut failed = false;
     for entry in &entries {
-        let Some(info) = &entry.info else {
-            *counts.entry("not_post").or_default() += 1;
-            println!("{}", json!({ "path": entry.name, "result": "not-post" }));
-            continue;
+        let info = match (entry.kind(), &entry.info) {
+            (Kind::Object, Some(info)) => info,
+            (Kind::Unreadable, _) => {
+                failed = true;
+                *counts.entry("unreadable").or_default() += 1;
+                let reason = "starts like a post object but its header does not parse (damaged, \
+                              an unknown suite or a newer format)";
+                audit.append(&json!({
+                    "time": now(), "operator": opts.operator, "path": entry.name,
+                    "result": format!("unreadable: {reason}"),
+                }))?;
+                println!(
+                    "{}",
+                    json!({ "path": entry.name, "result": "unreadable", "reason": reason })
+                );
+                continue;
+            }
+            _ => {
+                *counts.entry("not_post").or_default() += 1;
+                println!("{}", json!({ "path": entry.name, "result": "not-post" }));
+                continue;
+            }
         };
         let a = assess(info, target);
         let base = json!({
@@ -403,7 +728,8 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
             continue;
         }
         let ops: Vec<&str> = a.ops.iter().map(|o| o.name()).collect();
-        if let Some(why) = a.blocked {
+        let blocked = a.blocked.map(str::to_string).or_else(|| refusal(entry));
+        if let Some(why) = blocked {
             *counts.entry("blocked").or_default() += 1;
             failed = true;
             let mut line = base.clone();
@@ -436,22 +762,30 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
         line["target"] = json!({
             "format_major": target.format.major(),
             "content_suite": format!("0x{:04x}", target.content_suite.id()),
-            "recipients": target.recipients.iter().map(crate::plan::kid).collect::<Vec<_>>(),
-            "signer": target.signer.as_ref().map(crate::plan::kid),
+            "recipients": target.recipients.iter().map(kid).collect::<Vec<_>>(),
+            "signer": target.signer.as_ref().map(kid),
         });
         match outcome {
-            Ok(new_info) => {
+            Ok(done) => {
                 line["result"] = Value::from("upgraded");
-                line["new"] = describe(&new_info);
+                line["new"] = describe(&done.info);
+                let mut out = json!({ "path": entry.name, "result": "upgraded", "operations": ops, "priority": a.priority });
+                if let Some(d) = done.dropped_signature {
+                    line["dropped_signature"] = Value::from(d);
+                    out["dropped_signature"] = Value::from(d);
+                }
+                if let Some(w) = &done.warning {
+                    line["warning"] = Value::from(w.as_str());
+                    out["warning"] = Value::from(w.as_str());
+                }
                 audit.append(&line)?;
                 journal.append(&json!({ "time": now(), "path": entry.name, "event": "end", "result": "upgraded" }))?;
                 *counts.entry("upgraded").or_default() += 1;
                 upgraded += 1;
-                println!(
-                    "{}",
-                    json!({ "path": entry.name, "result": "upgraded", "operations": ops, "priority": a.priority })
-                );
-                if opts.stop == Some(Stop::Objects(upgraded)) {
+                println!("{out}");
+                if hooks_stop_after(opts, upgraded) {
+                    // A crash after N objects: leave the lock behind.
+                    std::mem::forget(lock);
                     return Ok(STOPPED);
                 }
             }
@@ -469,5 +803,73 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
         }
     }
     println!("{}", json!({ "summary": counts }));
+    drop(lock);
     Ok(u8::from(failed))
+}
+
+fn hooks_stop_after(opts: &Options, upgraded: usize) -> bool {
+    opts.hooks.stop == Some(Stop::Objects(upgraded))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("post-cli-runner-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        d
+    }
+
+    #[test]
+    fn temporaries_are_created_exclusively_and_privately() {
+        let d = temp_dir("tmp");
+        let p = d.join(".a.post.post-upgrade-tmp-1-0");
+        let f = create_temporary(&p).expect("creates");
+        drop(f);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(
+            create_temporary(&p).is_err(),
+            "an existing file is not reused"
+        );
+        #[cfg(unix)]
+        {
+            let target = d.join("elsewhere");
+            let link = d.join(".b.post.post-upgrade-tmp-1-0");
+            std::os::unix::fs::symlink(&target, &link).expect("symlink");
+            assert!(
+                create_temporary(&link).is_err(),
+                "a symbolic link is not followed"
+            );
+            assert!(!target.exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_lock_is_exclusive_and_stale_locks_are_taken_over() {
+        let d = temp_dir("lock");
+        let (lock, note) = acquire_lock(&d).expect("first");
+        assert!(note.is_none());
+        assert!(acquire_lock(&d).is_err(), "a second run is refused");
+        drop(lock);
+        assert!(!lock_path(&d).exists(), "released");
+        if hostname().is_some() && process_running(1).is_some() {
+            // A lock of a process that no longer runs, on this host.
+            std::fs::write(
+                lock_path(&d),
+                json!({ "pid": 999_999_999u64, "host": hostname(), "started": now() }).to_string(),
+            )
+            .expect("write");
+            let (_lock, note) = acquire_lock(&d).expect("stale lock taken over");
+            assert!(note.is_some());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

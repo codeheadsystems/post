@@ -4,19 +4,38 @@
 //! The upgrade target, and what each stored object needs to reach it (spec
 //! section 12.6, ADR 0042).
 
+use post_envelope::wire::MAGIC;
 use post_envelope::{ContentSuite, FormatVersion, HeaderInfo, Inspector, KeyId, SuiteState};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-/// The directory, at the store's root, that holds the runner's journal and,
-/// by default, its audit log. The runner never treats it as objects.
+/// The directory, at the store's root, that holds the runner's journal, its
+/// lock and, by default, its audit log. The runner never treats it as objects.
 pub const STATE_DIR: &str = ".post-upgrade";
 
 /// The marker in the names of the runner's temporary files.
 pub const TEMP_MARKER: &str = ".post-upgrade-tmp-";
+
+/// The name of a temporary file for `object_name`: `.`, the object's name,
+/// the marker, the runner's process ID, `-` and the step.
+pub fn temporary_name(object_name: &str, pid: u32, step: usize) -> String {
+    format!(".{object_name}{TEMP_MARKER}{pid}-{step}")
+}
+
+/// Whether a file name is exactly the runner's temporary pattern (see
+/// [`temporary_name`]). Any other file is a candidate object, even if its
+/// name contains the marker.
+pub fn is_temporary(file_name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    file_name
+        .strip_prefix('.')
+        .and_then(|rest| rest.rsplit_once(TEMP_MARKER))
+        .and_then(|(object, tail)| Some((object, tail.split_once('-')?)))
+        .is_some_and(|(object, (pid, step))| !object.is_empty() && digits(pid) && digits(step))
+}
 
 /// What every object should look like after the upgrade.
 #[derive(Debug, Clone)]
@@ -123,6 +142,52 @@ pub struct Entry {
     pub path: PathBuf,
     /// The header, or `None` if the file is not a readable post object.
     pub info: Option<HeaderInfo>,
+    /// Whether the file starts with the post magic. A file that does but has
+    /// no readable header is a damaged or newer object: "unreadable".
+    pub has_magic: bool,
+    /// The number of hard links to the file (1 where the platform cannot tell).
+    pub links: u64,
+}
+
+/// How the runner sees a file of the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Object,
+    /// Starts with the post magic but does not parse (damaged, an unknown
+    /// suite, a newer format): a failure, never skipped silently.
+    Unreadable,
+    NotPost,
+}
+
+impl Entry {
+    pub fn kind(&self) -> Kind {
+        match (&self.info, self.has_magic) {
+            (Some(_), _) => Kind::Object,
+            (None, true) => Kind::Unreadable,
+            (None, false) => Kind::NotPost,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn link_count(meta: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::nlink(meta)
+}
+
+#[cfg(not(unix))]
+fn link_count(_meta: &std::fs::Metadata) -> u64 {
+    1
+}
+
+/// Why an object is refused before any work, whatever the target: more than
+/// one hard link (the atomic replace would split them).
+pub fn refusal(entry: &Entry) -> Option<String> {
+    (entry.links > 1).then(|| {
+        format!(
+            "the object has {} hard links; replacing it would split them",
+            entry.links
+        )
+    })
 }
 
 /// Every regular file of the store, in name order, except runner state
@@ -150,20 +215,30 @@ pub fn walk(store: &Path) -> Result<Vec<Entry>, String> {
                     continue;
                 }
                 stack.push((e.path(), name));
-            } else if ty.is_file() && !file_name.contains(TEMP_MARKER) {
+            } else if ty.is_file() && !is_temporary(&file_name) {
                 out.push(Entry {
                     name,
                     path: e.path(),
                     info: None,
+                    has_magic: false,
+                    links: 1,
                 });
             }
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     for e in &mut out {
-        e.info = File::open(&e.path)
-            .ok()
-            .and_then(|f| Inspector::inspect_reader(BufReader::new(f)).ok());
+        e.links = std::fs::metadata(&e.path).map_or(1, |m| link_count(&m));
+        let Ok(mut f) = File::open(&e.path) else {
+            continue;
+        };
+        let mut magic = [0u8; 4];
+        e.has_magic = f.read_exact(&mut magic).is_ok() && magic == MAGIC;
+        if e.has_magic {
+            e.info = File::open(&e.path)
+                .ok()
+                .and_then(|f| Inspector::inspect_reader(BufReader::new(f)).ok());
+        }
     }
     Ok(out)
 }
@@ -189,4 +264,28 @@ pub fn describe(info: &HeaderInfo) -> Value {
         "signer": info.signature.as_ref().map(|s| kid(&s.key_id)),
         "signature_suite": info.signature.as_ref().map(|s| format!("0x{:04x}", s.suite.id())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_temporary_pattern_is_a_temporary() {
+        assert!(is_temporary(&temporary_name("a.post", 123, 0)));
+        assert!(is_temporary(".x.post-upgrade-tmp-1-2"));
+        for name in [
+            "innocent.post-upgrade-tmp-1",
+            "innocent.post-upgrade-tmp-1-2",
+            ".x.post-upgrade-tmp-1",
+            ".x.post-upgrade-tmp-1-",
+            ".x.post-upgrade-tmp--2",
+            ".x.post-upgrade-tmp-1-2a",
+            "..post-upgrade-tmp-1-2",
+            ".x.post-upgrade-tmp-1-2.bak",
+            "a.post",
+        ] {
+            assert!(!is_temporary(name), "{name}");
+        }
+    }
 }
