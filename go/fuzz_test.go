@@ -23,7 +23,12 @@ import (
 // the Java fuzz seeds.
 func addHeaderSeeds(f *testing.F) {
 	for _, v := range loadVectors[katVector](f, "kat.json", "post-kat") {
-		f.Add(unhex(f, v.Object)[:v.Intermediates.HeaderLength])
+		header := unhex(f, v.Object)[:v.Intermediates.HeaderLength]
+		f.Add(header)
+		// The same header in the other format version (spec section 5.12).
+		other := bytes.Clone(header)
+		other[5] ^= 1
+		f.Add(other)
 	}
 	seeds, _ := filepath.Glob(filepath.Join("..", "java", "post", "src", "fuzz", "seeds", "*.bin"))
 	for _, s := range seeds {
@@ -60,6 +65,12 @@ func FuzzHeaderParser(f *testing.F) {
 		}
 		if len(h.stanzas) < 1 || len(h.stanzas) > maxRecipients || len(h.extensions) > maxExtensions {
 			t.Fatal("accepted a count outside its limit")
+		}
+		if !isRegisteredFormat(h.format) {
+			t.Fatal("accepted an unregistered format version")
+		}
+		if !(preambleLength < h.contentHeaderEnd && h.contentHeaderEnd < h.recipientsEnd && h.recipientsEnd < h.macOffset) {
+			t.Fatal("header offsets out of order")
 		}
 		info, err := InspectBytes(data)
 		if err != nil || info.HeaderLength != len(h.raw) {

@@ -6,8 +6,9 @@ SPDX-License-Identifier: MIT
 # go
 
 The Go library for post (tier 1): module `github.com/wolpert/post/go`,
-package `post`, specification 0.1, registry snapshot 0.1.0. Pre-1.0: do not
-protect real data with it.
+package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
+protect real data with it. It reads format versions 0 and 1 and writes 0;
+format 1 is a test-only preview of 1.0 (ADR 0039).
 
 It uses the Go standard library only (ADR 0033): `crypto/hpke` for wrap
 suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
@@ -24,6 +25,18 @@ err = w.Close() // writes the final chunk (and the signature)
 r, err := post.NewDecryptor(aliceKeys).Decrypt(src) // authenticates the header
 _, err = io.Copy(out, r) // io.EOF only after the final chunk verifies
 ```
+
+`post.Upgrader` implements the three upgrade operations of spec section 12:
+`Rewrap` (new recipients), `Transform` (another format version; content
+header, stanzas and body copied byte for byte) and `Reencrypt` (a new object
+with a fresh DEK and `object_id`, taking the same options as
+`NewEncryptor`). If one fails, discard its output: it never ends with a final
+chunk that verifies.
+
+Format 1 is written only through test switches: unexported hooks in tests,
+and `internal/preview`, which only code inside this module (the interop tool)
+can import. W-0x8001 is withdrawn from 0.2 (ADR 0041): only
+`post.UpgradeSourcePolicy()` reads it, and only tests write it, as fixtures.
 
 Every failure to read an object is `post.ErrFormat`, `post.ErrPolicy`,
 `post.ErrKeyUnavailable` or `post.ErrAuthentication` (compare with

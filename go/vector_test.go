@@ -23,6 +23,7 @@ type katExtension struct {
 
 type katVector struct {
 	ID           string         `json:"id"`
+	FormatMajor  int            `json:"format_major"`
 	Policy       string         `json:"policy"`
 	Recipients   []string       `json:"recipients"`
 	Signer       *string        `json:"signer"`
@@ -57,17 +58,29 @@ type negativeVector struct {
 	Object        string   `json:"object"`
 }
 
+// upgradeVector is an upgrade vector of spec section 15.1; each operation uses
+// the fields it needs.
 type upgradeVector struct {
-	ID             string   `json:"id"`
-	Operation      string   `json:"operation"`
-	SourcePolicy   string   `json:"source_policy"`
-	DecryptWith    []string `json:"decrypt_with"`
-	NewRecipients  []string `json:"new_recipients"`
-	Signer         *string  `json:"signer"`
-	ExpectedPolicy string   `json:"expected_policy"`
-	Plaintext      string   `json:"plaintext"`
-	Source         string   `json:"source"`
-	Expected       string   `json:"expected"`
+	ID                string   `json:"id"`
+	Operation         string   `json:"operation"`
+	SourcePolicy      string   `json:"source_policy"`
+	DecryptWith       []string `json:"decrypt_with"`
+	NewRecipients     []string `json:"new_recipients"`
+	TargetFormatMajor *int     `json:"target_format_major"`
+	ContentSuite      *string  `json:"content_suite"`
+	ChunkSizeExp      *int     `json:"chunk_size_exp"`
+	Signer            *string  `json:"signer"`
+	ExpectedWith      []string `json:"expected_with"`
+	ExpectedPolicy    string   `json:"expected_policy"`
+	Inputs            struct {
+		ObjectID     string   `json:"object_id"`
+		DEK          string   `json:"dek"`
+		StanzaIKME   []string `json:"stanza_ikme"`
+		SignatureRnd *string  `json:"signature_rnd"`
+	} `json:"inputs"`
+	Plaintext string `json:"plaintext"`
+	Source    string `json:"source"`
+	Expected  string `json:"expected"`
 }
 
 type vectorFile[V any] struct {
@@ -194,12 +207,12 @@ func TestKnownAnswerVectors(t *testing.T) {
 			}
 			im := v.Intermediates
 			objectID, dek := unhex(t, v.Inputs.ObjectID), unhex(t, v.Inputs.DEK)
-			if !bytes.Equal(info.ObjectID, objectID) || info.ChunkSizeExp != v.ChunkSizeExp {
+			if !bytes.Equal(info.ObjectID, objectID) || info.ChunkSizeExp != v.ChunkSizeExp || int(info.FormatMajor) != v.FormatMajor {
 				t.Fatal("header fields differ from the inputs")
 			}
 			oc := objectContext(info.ContentSuite.ID(), objectID, uint8(v.ChunkSizeExp))
 			hOC := objectContextHash(oc)
-			kHdr := headerKey(dek, objectID, 0, 48)
+			kHdr := headerKey(dek, objectID, info.FormatMajor, 48)
 			kBody := bodyKey(dek, objectID, info.ContentSuite.ID(), 32)
 			for _, c := range []struct {
 				what string
@@ -265,11 +278,12 @@ func TestKnownAnswerVectors(t *testing.T) {
 				exts = append(exts, extension{number: e.Number, critical: e.Critical, value: unhex(t, e.Value)})
 			}
 			e, err := NewEncryptor(keys.provider(t, v.Recipients...), keys.keyIDs(t, v.Recipients),
-				WithChunkSizeExp(v.ChunkSizeExp), withHooks(&hooks{
-					random:      replayRandom(objectID, dek),
-					ikmE:        ikmEScript(t, v.Inputs.StanzaIKME),
-					mlkemDerand: mlkemDerand,
-					extensions:  exts,
+				WithChunkSizeExp(v.ChunkSizeExp), WithFormatVersion(info.Format), withHooks(&hooks{
+					random:        replayRandom(objectID, dek),
+					ikmE:          ikmEScript(t, v.Inputs.StanzaIKME),
+					mlkemDerand:   mlkemDerand,
+					extensions:    exts,
+					allowAnyState: true, // fixtures may use format 1 (ADR 0041)
 				}))
 			if err != nil {
 				t.Fatal(err)
@@ -284,8 +298,8 @@ func TestKnownAnswerVectors(t *testing.T) {
 			rebuilt++
 		})
 	}
-	if rebuilt != 3 {
-		t.Errorf("rebuilt %d objects byte for byte, expected the 3 W-0x0002 vectors", rebuilt)
+	if rebuilt < 3 {
+		t.Errorf("rebuilt %d objects byte for byte, expected at least the 3 format 0 W-0x0002 vectors", rebuilt)
 	}
 }
 
@@ -334,81 +348,149 @@ func TestNegativeVectors(t *testing.T) {
 func TestUpgradeVectors(t *testing.T) {
 	keys := loadTestKeys(t)
 	vectors := loadVectors[upgradeVector](t, "upgrade.json", "post-upgrade")
-	if len(vectors) != 3 {
-		t.Fatalf("expected 3 upgrade vectors, found %d", len(vectors))
-	}
+	ops := map[string]int{}
 	for _, v := range vectors {
+		ops[v.Operation]++
 		t.Run(v.ID, func(t *testing.T) {
-			if v.Operation != "rewrap" {
-				t.Fatalf("unknown operation %s", v.Operation)
-			}
 			pt, source, expected := unhex(t, v.Plaintext), unhex(t, v.Source), unhex(t, v.Expected)
 			got, err := NewDecryptor(keys.provider(t, v.DecryptWith...)).
 				WithPolicy(mustPolicy(t, v.SourcePolicy)).DecryptBytes(source)
 			if err != nil || !bytes.Equal(got, pt) {
 				t.Fatalf("source: %v", err)
 			}
-			readers := []string{v.NewRecipients[0]}
-			if v.Signer != nil {
-				readers = append(readers, *v.Signer)
+			if len(v.ExpectedWith) == 0 {
+				t.Fatal("no expected_with keys")
 			}
-			reader := NewDecryptor(keys.provider(t, readers...)).WithPolicy(mustPolicy(t, v.ExpectedPolicy))
-			if got, err := reader.DecryptBytes(expected); err != nil || !bytes.Equal(got, pt) {
+			reader := NewDecryptor(keys.provider(t, v.ExpectedWith...)).WithPolicy(mustPolicy(t, v.ExpectedPolicy))
+			got, r, err := decryptAll(reader, bytes.NewReader(expected))
+			if err != nil || !bytes.Equal(got, pt) {
 				t.Fatalf("expected: %v", err)
 			}
+			if s, ok := r.VerifiedSigner(); (v.Signer != nil) != ok || (ok && s != keys.keyID(t, *v.Signer)) {
+				t.Fatal("expected object's signer not verified as recorded")
+			}
 
-			// Re-wrap with this library; Go cannot derandomize the target
-			// suite's encapsulation, so compare everything but the stanzas,
-			// the MAC and the signature.
-			all := append(append([]string{}, v.DecryptWith...), v.NewRecipients...)
+			held := append(append([]string{}, v.DecryptWith...), v.NewRecipients...)
 			var signer KeyID
 			if v.Signer != nil {
-				all = append(all, *v.Signer)
+				held = append(held, *v.Signer)
 				signer = keys.keyID(t, *v.Signer)
 			}
-			out, err := NewUpgrader(keys.provider(t, all...)).WithSourcePolicy(mustPolicy(t, v.SourcePolicy)).
-				RewrapBytes(source, keys.keyIDs(t, v.NewRecipients), signer)
-			if err != nil {
-				t.Fatalf("rewrap: %v", err)
-			}
-			for _, obj := range [][]byte{out, expected} {
-				if got, err := reader.DecryptBytes(obj); err != nil || !bytes.Equal(got, pt) {
-					t.Fatalf("re-wrapped object: %v", err)
+			u := NewUpgrader(keys.provider(t, held...)).WithSourcePolicy(mustPolicy(t, v.SourcePolicy))
+			// Fixtures may use format 1 and withdrawn suites (ADR 0041).
+			u.hooks = &hooks{allowAnyState: true}
+			footer := func(obj []byte) int {
+				info, err := InspectBytes(obj)
+				if err != nil {
+					t.Fatal(err)
 				}
+				if info.SignatureSuite == nil {
+					return 0
+				}
+				return info.SignatureSuite.SignatureLength()
 			}
-			before, _ := InspectBytes(source)
-			after, _ := InspectBytes(out)
-			want, _ := InspectBytes(expected)
-			srcHeader := mustParse(t, source)
-			outHeader := mustParse(t, out)
-			if !bytes.Equal(srcHeader.raw[:srcHeader.contentHeaderEnd], outHeader.raw[:outHeader.contentHeaderEnd]) {
-				t.Fatal("preamble and content header not copied byte for byte")
+			body := func(obj []byte) []byte {
+				info, _ := InspectBytes(obj)
+				return obj[info.HeaderLength : len(obj)-footer(obj)]
 			}
-			if len(after.Recipients) != len(want.Recipients) {
-				t.Fatal("recipient count differs")
+
+			var out []byte
+			switch v.Operation {
+			case "rewrap":
+				// Go cannot derandomize the target suites' encapsulation (ADR
+				// 0033), so compare everything but the stanzas, the MAC and
+				// the signature.
+				if out, err = u.RewrapBytes(source, keys.keyIDs(t, v.NewRecipients), signer); err != nil {
+					t.Fatalf("rewrap: %v", err)
+				}
+				src, oh := mustParse(t, source), mustParse(t, out)
+				if !bytes.Equal(src.raw[:src.contentHeaderEnd], oh.raw[:oh.contentHeaderEnd]) {
+					t.Fatal("preamble and content header not copied byte for byte")
+				}
+				if !bytes.Equal(body(source), body(out)) || !bytes.Equal(body(out), body(expected)) {
+					t.Fatal("body not copied byte for byte")
+				}
+			case "transform":
+				// Deterministic except for the signature randomness, which Go
+				// does not take: everything before the footer must match.
+				if v.TargetFormatMajor == nil {
+					t.Fatal("no target_format_major")
+				}
+				target, ok := FormatVersionByMajor(uint16(*v.TargetFormatMajor))
+				if !ok {
+					t.Fatal("unregistered target format version")
+				}
+				if out, err = u.TransformBytes(source, target, signer); err != nil {
+					t.Fatalf("transform: %v", err)
+				}
+				f := footer(out)
+				if len(out) != len(expected) || !bytes.Equal(out[:len(out)-f], expected[:len(expected)-f]) {
+					t.Fatal("transform differs from the expected object before the footer")
+				}
+				if f == 0 && !bytes.Equal(out, expected) {
+					t.Fatal("unsigned transform differs from the expected object")
+				}
+			case "reencrypt":
+				if v.TargetFormatMajor == nil || v.ChunkSizeExp == nil || v.ContentSuite == nil {
+					t.Fatal("reencrypt vector without target_format_major, chunk_size_exp or content_suite")
+				}
+				target, ok := FormatVersionByMajor(uint16(*v.TargetFormatMajor))
+				if !ok {
+					t.Fatal("unregistered target format version")
+				}
+				cs, ok := ContentSuiteByID(parseID16(t, *v.ContentSuite))
+				if !ok {
+					t.Fatal("unregistered content suite")
+				}
+				u.hooks.random = replayRandom(unhex(t, v.Inputs.ObjectID), unhex(t, v.Inputs.DEK))
+				u.hooks.ikmE = ikmEScript(t, v.Inputs.StanzaIKME)
+				u.hooks.mlkemDerand = mlkemDerand
+				opts := []EncryptOption{WithFormatVersion(target), WithContentSuite(cs), WithChunkSizeExp(*v.ChunkSizeExp)}
+				if v.Signer != nil {
+					opts = append(opts, WithSigner(signer))
+				}
+				if out, err = u.ReencryptBytes(source, keys.keyIDs(t, v.NewRecipients), opts...); err != nil {
+					t.Fatalf("reencrypt: %v", err)
+				}
+				// The body depends only on the DEK, object_id and plaintext.
+				if !bytes.Equal(body(out), body(expected)) {
+					t.Fatal("re-encrypted body differs from the expected object")
+				}
+				oh, eh := mustParse(t, out), mustParse(t, expected)
+				if !bytes.Equal(oh.raw[:oh.contentHeaderEnd], eh.raw[:eh.contentHeaderEnd]) {
+					t.Fatal("preamble or content header differs from the expected object")
+				}
+				allPSK := true
+				for _, s := range oh.stanzas {
+					allPSK = allPSK && s.suite == WrapMLKEM1024P384PSK
+				}
+				if allPSK && v.Signer == nil && !bytes.Equal(out, expected) {
+					t.Fatal("re-encrypt from the recorded inputs differs")
+				}
+			default:
+				t.Fatalf("unknown operation %s", v.Operation)
 			}
-			for i := range want.Recipients {
-				if after.Recipients[i] != want.Recipients[i] {
+			// Whatever this library wrote reads back like the expected object.
+			if got, err := reader.DecryptBytes(out); err != nil || !bytes.Equal(got, pt) {
+				t.Fatalf("this library's upgraded object: %v", err)
+			}
+			wantInfo, _ := InspectBytes(expected)
+			gotInfo, _ := InspectBytes(out)
+			if gotInfo.FormatMajor != wantInfo.FormatMajor || len(gotInfo.Recipients) != len(wantInfo.Recipients) ||
+				gotInfo.SignerKeyID != wantInfo.SignerKeyID || gotInfo.HeaderLength != wantInfo.HeaderLength {
+				t.Fatal("format, recipients, signer or header length differ from the expected object")
+			}
+			for i := range wantInfo.Recipients {
+				if gotInfo.Recipients[i] != wantInfo.Recipients[i] {
 					t.Fatal("stanza order or key IDs differ from the expected object")
 				}
 			}
-			if (after.SignatureSuite == nil) != (want.SignatureSuite == nil) || after.SignerKeyID != want.SignerKeyID {
-				t.Fatal("signature declaration differs")
-			}
-			body := func(obj []byte, info *HeaderInfo) []byte {
-				f := 0
-				if info.SignatureSuite != nil {
-					f = info.SignatureSuite.SignatureLength()
-				}
-				return obj[info.HeaderLength : len(obj)-f]
-			}
-			if !bytes.Equal(body(source, before), body(out, after)) || !bytes.Equal(body(out, after), body(expected, want)) {
-				t.Fatal("body not copied byte for byte")
-			}
-			if after.HeaderLength != want.HeaderLength || len(out) != len(expected) {
-				t.Fatal("lengths differ from the expected object")
-			}
 		})
+	}
+	for _, op := range []string{"rewrap", "transform", "reencrypt"} {
+		if ops[op] == 0 {
+			t.Errorf("no %s vectors", op)
+		}
 	}
 }
 
