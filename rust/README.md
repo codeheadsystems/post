@@ -7,14 +7,23 @@ SPDX-License-Identifier: MIT
 
 The Rust library for post (tier 1), built as ADR 0034 describes: the crate
 [`post-envelope`](post-envelope/) on `hpke` 0.15.2 and RustCrypto, for spec
-v0.1 and registry 0.1.0.
+v0.2 and registry 0.2.0: format versions 0 and 1 (format 1 is a test-only
+preview of 1.0, ADR 0039), and re-wrap, header transform and re-encrypt
+(spec section 12).
 
 | Path | Contents |
 | --- | --- |
 | `post-envelope/` | The library (published as `post-envelope`, imported as `post_envelope`). |
+| `post-cli/` | The `post` tool: `post inspect` and the upgrade runner `post upgrade plan`/`run` (ADR 0042). Unpublished. See [its README](post-cli/README.md). |
 | `post-registry-gen/` | Generates `post-envelope/src/registry.rs` from `registry/post-registry.json`. Unpublished. |
 | `post-interop/` | The `post-interop` tool of the cross-language matrix (`tools/interop`, ADR 0035). Unpublished; uses the test keys. |
 | `fuzz/` | cargo-fuzz targets, outside the workspace. |
+
+**Format 1 and the `unstable-format-1` feature.** Writers refuse format 1
+unless `post-envelope` is built with `unstable-format-1` (off by default;
+ADR 0042). The interop tool turns it on; build `post` with
+`--features unstable-format-1` for the upgrade drill. Readers accept both
+formats in every build.
 
 ## Build and test
 
@@ -28,8 +37,11 @@ cargo build
 cargo test                                   # vectors, provider conformance, registry drift, API tests
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets -p post-envelope -p post-cli --features post-cli/unstable-format-1 -- -D warnings
+cargo test -p post-cli --features unstable-format-1   # the runner's format 1 paths
 cargo run -p post-registry-gen               # regenerate post-envelope/src/registry.rs after a registry change
 cargo build --release --locked --bin post-interop   # the interop tool (tools/interop/run.py builds it too)
+cargo build --release --locked -p post-cli --features unstable-format-1   # `post`, as the drill uses it
 ```
 
 From the repository root, `tools/interop/run.py --impls java,rust` (or all
@@ -52,14 +64,24 @@ three libraries) runs the cross-language matrix.
   Wycheproof. A dependency upgrade lands only if these and the vectors pass.
 - **Registry drift** (`registry_drift.rs`): the committed `registry.rs` must
   equal a fresh generation.
-- **API behaviour** (`api.rs`): chunk boundaries, writer rules, truncation,
-  no plaintext after a failure, key provider failures, policies, re-wrap
-  rules, inspection, and the parser's re-encoding identity.
+- **API behaviour** (`api.rs`): chunk boundaries, writer rules (including the
+  withdrawn W-0x8001 and test-only format 1), truncation, no plaintext after
+  a failure, key provider failures, policies, re-wrap rules, inspection, and
+  the parser's re-encoding identity.
+- **Upgrade operations** (`upgrade_ops.rs`): what the header transform and
+  re-encrypt copy and change, the target label of the transformed header
+  MAC, their writer rules, unknown format versions, and that a failing
+  source (any cut, a bad signature) never yields a readable output for any
+  operation.
+- **The runner** (`post-cli/tests/upgrade.rs`, through the binary): the dry
+  run, a second run changing nothing, resume after an interruption at every
+  stage, a failed verification leaving the original, the audit log,
+  signatures, forced re-encrypt, withdrawn suites first, format 1.
 
 The deterministic randomness that rebuilds vectors exists only under
 `#[cfg(test)]` (ADR 0023): the published crate always uses the operating
-system's RNG, and the test-only suite W-0x8001 is writable only from the
-crate's own tests.
+system's RNG. The withdrawn test-only suite W-0x8001 is writable only from the
+crate's own tests, with the test-only and any-state switches (ADR 0041).
 
 ## Fuzzing
 
