@@ -151,8 +151,12 @@ def main():
     IMPLS[:] = [i.strip() for i in args.impls.split(",") if i.strip()]
     out = Path(args.out).resolve()
     if out.exists():
-        shutil.rmtree(out)
-    (out / "bin").mkdir(parents=True)
+        # Keep the built tools (out/bin) when reusing the last build.
+        for child in out.iterdir():
+            if args.skip_build and child.name == "bin":
+                continue
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
+    (out / "bin").mkdir(parents=True, exist_ok=True)
 
     if not args.skip_build:
         for impl in IMPLS:
