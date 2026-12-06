@@ -157,6 +157,11 @@ impl Policy {
 
     /// Checks a parsed header (spec section 11.3).
     pub(crate) fn check(&self, header: &Header) -> Result<(), Error> {
+        // The format version passes the state check (ADR 0039); readers need
+        // no test-only gate for it.
+        if self.allowed_states & header.format.state().bit() == 0 {
+            return Err(Error::Policy);
+        }
         let c = header.content_suite;
         self.check_suite(
             c.id(),

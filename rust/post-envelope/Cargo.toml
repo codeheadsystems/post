@@ -4,7 +4,7 @@
 [package]
 name = "post-envelope"
 version = "0.1.0"
-description = "post: post-quantum envelope encryption (spec v0.1, format_major 0). Pre-1.0; do not protect real data."
+description = "post: post-quantum envelope encryption (spec v0.2). Pre-1.0; do not protect real data."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -32,6 +32,10 @@ rand_core = { version = "=0.10.1", default-features = false }
 # Exposes the header parser's re-encoding check to the cargo-fuzz targets in
 # rust/fuzz. It adds no test randomness and no test-only switch (ADR 0034).
 fuzzing = []
+# Lets non-test builds write format 1, the test-only preview of 1.0 (ADR 0039),
+# for the upgrade drill (ADR 0042). Off by default; objects written with it may
+# become unreadable if format 1 changes before 1.0. Removed at 1.0.
+unstable-format-1 = []
 
 [dev-dependencies]
 serde_json = "=1.0.154"

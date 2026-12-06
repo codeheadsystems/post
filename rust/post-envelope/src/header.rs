@@ -11,10 +11,10 @@ use crate::error::{Error, Fail};
 use crate::keys::KeyId;
 use crate::registry::REGISTERED_EXTENSIONS;
 use crate::wire::{
-    FORMAT_MAJOR, MAGIC, MAX_EXTENSION_LENGTH, MAX_EXTENSIONS, MAX_HEADER_LENGTH,
-    MAX_KEY_ID_LENGTH, MAX_RECIPIENTS,
+    MAGIC, MAX_EXTENSION_LENGTH, MAX_EXTENSIONS, MAX_HEADER_LENGTH, MAX_KEY_ID_LENGTH,
+    MAX_RECIPIENTS,
 };
-use crate::{ContentSuite, SignatureSuite, WrapSuite};
+use crate::{ContentSuite, FormatVersion, SignatureSuite, WrapSuite};
 use std::io::{self, Read};
 
 /// A content-header extension.
@@ -42,9 +42,11 @@ pub(crate) struct Header {
     /// Where the content header ends (the preamble and content header are
     /// `raw[..content_end]`).
     pub(crate) content_end: usize,
+    /// Where the recipients end and the signature declaration starts.
+    pub(crate) recipients_end: usize,
     /// Where the header MAC starts.
     pub(crate) mac_offset: usize,
-    pub(crate) format_major: u16,
+    pub(crate) format: FormatVersion,
     pub(crate) content_suite: ContentSuite,
     pub(crate) object_id: [u8; 32],
     pub(crate) chunk_size_exp: u8,
@@ -77,7 +79,7 @@ impl Header {
     #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn reencode(&self) -> Vec<u8> {
         let mut out = content_header(
-            self.format_major,
+            self.format,
             self.content_suite,
             &self.object_id,
             self.chunk_size_exp,
@@ -91,7 +93,7 @@ impl Header {
 
 /// The preamble and content header.
 pub(crate) fn content_header(
-    format_major: u16,
+    format: FormatVersion,
     content_suite: ContentSuite,
     object_id: &[u8; 32],
     chunk_size_exp: u8,
@@ -99,7 +101,7 @@ pub(crate) fn content_header(
 ) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&format_major.to_be_bytes());
+    out.extend_from_slice(&format.major().to_be_bytes());
     out.extend_from_slice(&content_suite.id().to_be_bytes());
     out.extend_from_slice(object_id);
     out.push(chunk_size_exp);
@@ -224,10 +226,8 @@ pub(crate) fn parse<R: Read>(input: &mut R) -> Result<Header, Fail> {
     if f.take(4)? != MAGIC {
         return Err(format());
     }
-    let format_major = f.u16()?;
-    if format_major != FORMAT_MAJOR {
-        return Err(format());
-    }
+    // Any format version of the registry (5.12); the policy checks its state.
+    let format_version = FormatVersion::from_major(f.u16()?).ok_or_else(format)?;
 
     // 5.4 Content header.
     let content_suite = ContentSuite::from_id(f.u16()?).ok_or_else(format)?;
@@ -302,6 +302,8 @@ pub(crate) fn parse<R: Read>(input: &mut R) -> Result<Header, Fail> {
         });
     }
 
+    let recipients_end = f.raw.len();
+
     // 5.6 Signature declaration.
     let sig_suite_id = f.u16()?;
     let signature = if sig_suite_id == 0 {
@@ -322,8 +324,9 @@ pub(crate) fn parse<R: Read>(input: &mut R) -> Result<Header, Fail> {
     Ok(Header {
         raw: f.raw,
         content_end,
+        recipients_end,
         mac_offset,
-        format_major,
+        format: format_version,
         content_suite,
         object_id,
         chunk_size_exp,

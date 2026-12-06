@@ -9,10 +9,77 @@
 use crate::SuiteState;
 
 /// The registry version this library was generated from.
-pub const REGISTRY_VERSION: &str = "0.1.0";
+pub const REGISTRY_VERSION: &str = "0.2.0";
 
 /// The specification version of the registry snapshot.
-pub const SPEC_VERSION: &str = "0.1";
+pub const SPEC_VERSION: &str = "0.2";
+
+/// A format version: the `format_major` of an object (spec section 5.12,
+/// ADR 0039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum FormatVersion {
+    /// `format_major = 0`.
+    ///
+    /// The pre-1.0 format (spec sections 5.2 to 5.11). Labels post/0/header and
+    /// post/0/signature.
+    V0,
+    /// `format_major = 1`.
+    ///
+    /// Test-only preview of 1.0: format 0's layout with labels post/1/header and
+    /// post/1/signature (spec 5.12). Written only by test builds until 1.0 makes it
+    /// the default.
+    V1,
+}
+
+impl FormatVersion {
+    /// Every format version in the registry snapshot, in order.
+    pub const ALL: &'static [FormatVersion] = &[FormatVersion::V0, FormatVersion::V1];
+
+    /// The format version writers produce by default.
+    pub const DEFAULT: FormatVersion = FormatVersion::V0;
+
+    /// The format version with this `format_major`, if the registry has one.
+    pub const fn from_major(major: u16) -> Option<Self> {
+        match major {
+            0 => Some(FormatVersion::V0),
+            1 => Some(FormatVersion::V1),
+            _ => None,
+        }
+    }
+
+    /// The `format_major` value.
+    pub const fn major(self) -> u16 {
+        match self {
+            FormatVersion::V0 => 0,
+            FormatVersion::V1 => 1,
+        }
+    }
+
+    /// Whether writers produce this version by default.
+    pub const fn is_default(self) -> bool {
+        match self {
+            FormatVersion::V0 => true,
+            FormatVersion::V1 => false,
+        }
+    }
+
+    /// Whether only test builds may write this version (ADR 0039).
+    pub const fn is_test_only(self) -> bool {
+        match self {
+            FormatVersion::V0 => false,
+            FormatVersion::V1 => true,
+        }
+    }
+
+    /// The lifecycle state in this registry snapshot.
+    pub const fn state(self) -> SuiteState {
+        match self {
+            FormatVersion::V0 => SuiteState::Active,
+            FormatVersion::V1 => SuiteState::Active,
+        }
+    }
+}
 
 /// A wrap suite: how the DEK is sealed to one recipient (spec section 6.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -33,8 +100,9 @@ pub enum WrapSuite {
     Mlkem1024Base,
     /// W-0x8001 `TEST-MLKEM768-P256-BASE`.
     ///
-    /// Test only and deliberately weaker (ADR 0027). Experimental range: refused by
-    /// default policy. To be withdrawn in v0.2 through the emergency path.
+    /// Test only and deliberately weaker (ADR 0027). Experimental range. Withdrawn
+    /// in 0.2 through the emergency path (ADR 0041): only the upgrade source policy
+    /// reads it; upgrade runners re-wrap it first.
     TestMlkem768P256Base,
 }
 
@@ -194,7 +262,7 @@ impl WrapSuite {
             WrapSuite::Mlkem1024P384Base => SuiteState::Active,
             WrapSuite::Mlkem1024P384Psk => SuiteState::Active,
             WrapSuite::Mlkem1024Base => SuiteState::Active,
-            WrapSuite::TestMlkem768P256Base => SuiteState::Active,
+            WrapSuite::TestMlkem768P256Base => SuiteState::Withdrawn,
         }
     }
 }

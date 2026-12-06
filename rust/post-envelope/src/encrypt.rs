@@ -14,27 +14,53 @@ use crate::keyschedule::{
 };
 use crate::provider::KeyProvider;
 use crate::rng::Randomness;
-use crate::wire::{
-    FORMAT_MAJOR, MAX_HEADER_LENGTH, MAX_RECIPIENTS, TAG_LENGTH, is_experimental_suite_id,
-};
-use crate::{ContentSuite, SignatureSuite, SuiteState, hpke_ops, mldsa_ops};
+use crate::wire::{MAX_HEADER_LENGTH, MAX_RECIPIENTS, TAG_LENGTH, is_experimental_suite_id};
+use crate::{ContentSuite, FormatVersion, SignatureSuite, SuiteState, hpke_ops, mldsa_ops};
 use sha2::{Digest, Sha384};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use zeroize::Zeroizing;
 
+/// What a writer may produce beyond the writer rules of spec section 7.1.
+/// Production code never sets these; only `#[cfg(test)]` hooks do (ADR 0023,
+/// ADR 0027, ADR 0039, ADR 0041).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct WriterSwitches {
+    /// Test-only and experimental suites, and test-only format versions.
+    pub(crate) test_only: bool,
+    /// Suites and format versions in any lifecycle state, to write fixtures
+    /// for withdrawn suites (ADR 0041).
+    pub(crate) any_state: bool,
+}
+
 /// Writers produce only Active suites; test-only and experimental suites
-/// need the test-only switch (ADR 0027).
+/// need the test-only switch (ADR 0027, ADR 0036).
 pub(crate) fn check_writable(
     id: u16,
     state: SuiteState,
     test_only: bool,
-    allow_test_only: bool,
+    switches: WriterSwitches,
 ) -> Result<(), ConfigError> {
-    if state != SuiteState::Active
-        || ((test_only || is_experimental_suite_id(id)) && !allow_test_only)
+    if (state != SuiteState::Active && !switches.any_state)
+        || ((test_only || is_experimental_suite_id(id)) && !switches.test_only)
     {
         return Err(ConfigError::SuiteNotWritable);
+    }
+    Ok(())
+}
+
+/// The writer rules for the format version (ADR 0039): Active, and a
+/// test-only version only with the test-only switch, or format 1 with the
+/// `unstable-format-1` feature (ADR 0042).
+pub(crate) fn check_format_writable(
+    format: FormatVersion,
+    switches: WriterSwitches,
+) -> Result<(), ConfigError> {
+    let preview = cfg!(feature = "unstable-format-1") && format == FormatVersion::V1;
+    if (format.state() != SuiteState::Active && !switches.any_state)
+        || (format.is_test_only() && !(switches.test_only || preview))
+    {
+        return Err(ConfigError::FormatNotWritable);
     }
     Ok(())
 }
@@ -51,7 +77,7 @@ pub(crate) struct Recipient {
 pub(crate) fn resolve_recipients<P: KeyProvider + ?Sized>(
     provider: &P,
     ids: &[KeyId],
-    allow_test_only: bool,
+    switches: WriterSwitches,
 ) -> Result<Vec<Recipient>, ConfigError> {
     if ids.is_empty() {
         return Err(ConfigError::NoRecipients);
@@ -73,12 +99,7 @@ pub(crate) fn resolve_recipients<P: KeyProvider + ?Sized>(
             return Err(ConfigError::KeyIdMismatch);
         }
         let suite = key.suite();
-        check_writable(
-            suite.id(),
-            suite.state(),
-            suite.is_test_only(),
-            allow_test_only,
-        )?;
+        check_writable(suite.id(), suite.state(), suite.is_test_only(), switches)?;
         if !hpke_ops::supports(suite) {
             return Err(ConfigError::SuiteNotWritable);
         }
@@ -106,7 +127,7 @@ pub(crate) fn resolve_recipients<P: KeyProvider + ?Sized>(
 pub(crate) fn resolve_signer<P: KeyProvider + ?Sized>(
     provider: &P,
     id: &KeyId,
-    allow_test_only: bool,
+    switches: WriterSwitches,
 ) -> Result<SignerPrivateKey, ConfigError> {
     let key = provider
         .signer_private_key(id)
@@ -116,7 +137,7 @@ pub(crate) fn resolve_signer<P: KeyProvider + ?Sized>(
         return Err(ConfigError::KeyIdMismatch);
     }
     let s = key.suite();
-    check_writable(s.id(), s.state(), s.is_test_only(), allow_test_only)?;
+    check_writable(s.id(), s.state(), s.is_test_only(), switches)?;
     Ok(key)
 }
 
@@ -217,6 +238,7 @@ pub struct Encryptor {
     signer: Option<SignerPrivateKey>,
     content_suite: ContentSuite,
     chunk_size_exp: u8,
+    format: FormatVersion,
     extensions: Vec<Extension>,
 }
 
@@ -237,6 +259,7 @@ impl std::fmt::Debug for Encryptor {
             )
             .field("content_suite", &self.content_suite)
             .field("chunk_size_exp", &self.chunk_size_exp)
+            .field("format", &self.format)
             .finish_non_exhaustive()
     }
 }
@@ -248,13 +271,15 @@ pub struct EncryptorBuilder {
     signer: Option<KeyId>,
     content_suite: ContentSuite,
     chunk_size_exp: u8,
+    format: FormatVersion,
     extensions: Vec<Extension>,
-    allow_test_only: bool,
+    switches: WriterSwitches,
 }
 
 impl Encryptor {
-    /// A builder with the default content suite (C-0x0001) and chunk size
-    /// (2^16 bytes), no recipients and no signer.
+    /// A builder with the default content suite (C-0x0001), chunk size
+    /// (2^16 bytes) and format version ([`FormatVersion::DEFAULT`]), no
+    /// recipients and no signer.
     pub fn builder() -> EncryptorBuilder {
         let content_suite = ContentSuite::Aes256GcmStream;
         EncryptorBuilder {
@@ -262,9 +287,61 @@ impl Encryptor {
             signer: None,
             content_suite,
             chunk_size_exp: content_suite.chunk_size_exp_default(),
+            format: FormatVersion::DEFAULT,
             extensions: Vec::new(),
-            allow_test_only: false,
+            switches: WriterSwitches::default(),
         }
+    }
+
+    /// The format version this encryptor writes.
+    pub fn format_version(&self) -> FormatVersion {
+        self.format
+    }
+
+    /// The content suite this encryptor writes.
+    pub fn content_suite(&self) -> ContentSuite {
+        self.content_suite
+    }
+
+    /// The chunk size exponent this encryptor writes.
+    pub fn chunk_size_exp(&self) -> u8 {
+        self.chunk_size_exp
+    }
+
+    /// The recipients' key IDs, in key ID order.
+    pub fn recipient_key_ids(&self) -> Vec<KeyId> {
+        self.recipients
+            .iter()
+            .map(|r| r.key.key_id().clone())
+            .collect()
+    }
+
+    /// The signer's key ID, if objects are signed.
+    pub fn signer_key_id(&self) -> Option<&KeyId> {
+        self.signer.as_ref().map(SignerPrivateKey::key_id)
+    }
+
+    /// This encryptor with raw extensions in place of its own: re-encrypt
+    /// copies the source's (spec section 12.4). They are checked as a
+    /// writer's are, and so is the header size.
+    pub(crate) fn with_extensions(
+        &self,
+        extensions: Vec<Extension>,
+    ) -> Result<Encryptor, ConfigError> {
+        if !header::extensions_valid(&extensions) {
+            return Err(ConfigError::InvalidExtension);
+        }
+        let mut e = self.clone();
+        e.extensions = extensions;
+        check_header_size(
+            e.format,
+            e.content_suite,
+            e.chunk_size_exp,
+            &e.extensions,
+            &e.recipients,
+            e.signer.as_ref(),
+        )?;
+        Ok(e)
     }
 
     /// Starts an object: writes its header to `sink` and returns a writer
@@ -306,14 +383,19 @@ impl Encryptor {
         let stanzas = seal_stanzas(&self.recipients, &dek, &stanza_info(&h_oc), &mut randomness)?;
         let signature = signature_declaration(self.signer.as_ref());
         let mut header = header::content_header(
-            FORMAT_MAJOR,
+            self.format,
             cs,
             &object_id,
             self.chunk_size_exp,
             &self.extensions,
         );
         header::append_recipients_and_signature(&mut header, &stanzas, signature.as_ref());
-        let k_hdr = header_key(&dek, &object_id, FORMAT_MAJOR, cs.header_mac_length());
+        let k_hdr = header_key(
+            &dek,
+            &object_id,
+            self.format.major(),
+            cs.header_mac_length(),
+        );
         let mac = header_mac(&k_hdr, &header);
         header.extend_from_slice(&mac);
         debug_assert!(header.len() <= MAX_HEADER_LENGTH);
@@ -325,7 +407,7 @@ impl Encryptor {
         let signing = self
             .signer
             .clone()
-            .map(|k| Signing::new(k, &header, FORMAT_MAJOR));
+            .map(|k| Signing::new(k, &header, self.format.major()));
         Ok(EncryptingWriter {
             sink: Some(sink),
             cipher: ChunkCipher::new(&k_body, h_oc),
@@ -338,6 +420,30 @@ impl Encryptor {
             failed: false,
         })
     }
+}
+
+/// Fails if a header with these parts would exceed the limit of spec
+/// section 5.10, before any work is done.
+fn check_header_size(
+    format: FormatVersion,
+    content_suite: ContentSuite,
+    chunk_size_exp: u8,
+    extensions: &[Extension],
+    recipients: &[Recipient],
+    signer: Option<&SignerPrivateKey>,
+) -> Result<(), ConfigError> {
+    let content_header_length =
+        header::content_header(format, content_suite, &[0; 32], chunk_size_exp, extensions).len();
+    if header_length(
+        content_header_length,
+        recipients,
+        signer,
+        content_suite.header_mac_length(),
+    ) > MAX_HEADER_LENGTH
+    {
+        return Err(ConfigError::HeaderTooLarge);
+    }
+    Ok(())
 }
 
 impl EncryptorBuilder {
@@ -372,17 +478,35 @@ impl EncryptorBuilder {
         self
     }
 
-    /// Test hook: raw extensions (the v0.1 registry defines none).
+    /// The format version (default [`FormatVersion::DEFAULT`]). The writer
+    /// rules apply (spec section 7.1): format 1 is test-only until 1.0
+    /// (ADR 0039), so [`EncryptorBuilder::build`] refuses it unless the
+    /// `unstable-format-1` feature is on (ADR 0042).
+    pub fn format_version(mut self, format: FormatVersion) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Test hook: raw extensions.
     #[cfg(test)]
     pub(crate) fn extensions(mut self, extensions: Vec<Extension>) -> Self {
         self.extensions = extensions;
         self
     }
 
-    /// Test hook (ADR 0027): allow test-only and experimental suites.
+    /// Test hook (ADR 0027, ADR 0039): allow test-only and experimental
+    /// suites and test-only format versions.
     #[cfg(test)]
     pub(crate) fn allow_test_only_suites(mut self, allow: bool) -> Self {
-        self.allow_test_only = allow;
+        self.switches.test_only = allow;
+        self
+    }
+
+    /// Test hook (ADR 0041): allow suites and format versions in any
+    /// lifecycle state, to write fixtures for withdrawn suites.
+    #[cfg(test)]
+    pub(crate) fn allow_any_state(mut self, allow: bool) -> Self {
+        self.switches.any_state = allow;
         self
     }
 
@@ -390,7 +514,8 @@ impl EncryptorBuilder {
     /// spec section 7.1.
     pub fn build<P: KeyProvider + ?Sized>(self, provider: &P) -> Result<Encryptor, ConfigError> {
         let cs = self.content_suite;
-        check_writable(cs.id(), cs.state(), cs.is_test_only(), self.allow_test_only)?;
+        check_format_writable(self.format, self.switches)?;
+        check_writable(cs.id(), cs.state(), cs.is_test_only(), self.switches)?;
         if self.chunk_size_exp < cs.chunk_size_exp_min()
             || self.chunk_size_exp > cs.chunk_size_exp_max()
         {
@@ -399,33 +524,25 @@ impl EncryptorBuilder {
         if !header::extensions_valid(&self.extensions) {
             return Err(ConfigError::InvalidExtension);
         }
-        let recipients = resolve_recipients(provider, &self.recipients, self.allow_test_only)?;
+        let recipients = resolve_recipients(provider, &self.recipients, self.switches)?;
         let signer = match &self.signer {
-            Some(id) => Some(resolve_signer(provider, id, self.allow_test_only)?),
+            Some(id) => Some(resolve_signer(provider, id, self.switches)?),
             None => None,
         };
-        let content_header_length = header::content_header(
-            FORMAT_MAJOR,
+        check_header_size(
+            self.format,
             cs,
-            &[0; 32],
             self.chunk_size_exp,
             &self.extensions,
-        )
-        .len();
-        if header_length(
-            content_header_length,
             &recipients,
             signer.as_ref(),
-            cs.header_mac_length(),
-        ) > MAX_HEADER_LENGTH
-        {
-            return Err(ConfigError::HeaderTooLarge);
-        }
+        )?;
         Ok(Encryptor {
             recipients,
             signer,
             content_suite: cs,
             chunk_size_exp: self.chunk_size_exp,
+            format: self.format,
             extensions: self.extensions,
         })
     }

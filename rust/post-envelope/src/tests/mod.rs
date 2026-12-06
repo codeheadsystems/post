@@ -8,6 +8,7 @@
 mod api;
 mod provider_conformance;
 mod registry_drift;
+mod upgrade_ops;
 mod vectors;
 
 use crate::util::unhex;

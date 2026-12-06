@@ -147,7 +147,16 @@ fn writer_rules() {
     assert_eq!(
         build(Encryptor::builder().recipient(keys.key_id("erin-w8001"))),
         Err(ConfigError::SuiteNotWritable),
-        "the test-only suite needs the test switch"
+        "the withdrawn test-only suite needs both test switches"
+    );
+    assert_eq!(
+        build(
+            Encryptor::builder()
+                .recipient(keys.key_id("erin-w8001"))
+                .allow_test_only_suites(true)
+        ),
+        Err(ConfigError::SuiteNotWritable),
+        "W-0x8001 is Withdrawn (ADR 0041): the test-only switch alone is not enough"
     );
     assert_eq!(
         build(
@@ -155,8 +164,32 @@ fn writer_rules() {
                 .recipient(alice.clone())
                 .recipient(keys.key_id("erin-w8001"))
                 .allow_test_only_suites(true)
+                .allow_any_state(true)
         ),
         Err(ConfigError::MixedSecurityClasses)
+    );
+    // Format 1 is test-only (ADR 0039): writable with the test switch, or with
+    // the unstable-format-1 feature (ADR 0042).
+    assert_eq!(
+        build(
+            Encryptor::builder()
+                .recipient(alice.clone())
+                .format_version(crate::FormatVersion::V1)
+        ),
+        if cfg!(feature = "unstable-format-1") {
+            Ok(())
+        } else {
+            Err(ConfigError::FormatNotWritable)
+        }
+    );
+    assert_eq!(
+        build(
+            Encryptor::builder()
+                .recipient(alice.clone())
+                .format_version(crate::FormatVersion::V1)
+                .allow_test_only_suites(true)
+        ),
+        Ok(())
     );
     for exp in [11, 21] {
         assert_eq!(
@@ -391,14 +424,26 @@ fn rewrap_rules() {
         ConfigError::from_io(&e),
         Some(ConfigError::SuiteNotWritable)
     );
-    let out = Upgrader::new(&provider)
+    let e = Upgrader::new(&provider)
         .allow_test_only_suites(true)
         .rewrap_to_vec(&source, std::slice::from_ref(&erin), None)
-        .expect("rewraps with the test switch");
-    let d = Decryptor::with_policy(
+        .expect_err("withdrawn target");
+    assert_eq!(
+        ConfigError::from_io(&e),
+        Some(ConfigError::SuiteNotWritable)
+    );
+    let out = Upgrader::new(&provider)
+        .allow_test_only_suites(true)
+        .allow_any_state(true)
+        .rewrap_to_vec(&source, std::slice::from_ref(&erin), None)
+        .expect("rewraps with both test switches");
+    // From 0.2 only the upgrade source policy reads W-0x8001 (ADR 0041).
+    let allow_experimental = Decryptor::with_policy(
         keys.provider(&["erin-w8001"]),
         Policy::named("allow-experimental").expect("p"),
     );
+    assert_eq!(allow_experimental.decrypt(&out), Err(Error::Policy));
+    let d = Decryptor::with_policy(keys.provider(&["erin-w8001"]), Policy::upgrade_source());
     assert_eq!(
         d.decrypt(&out).expect("decrypts"),
         hex_field(&kat["vectors"][1], "plaintext")

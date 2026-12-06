@@ -84,7 +84,7 @@ impl Inspector {
 
 fn info(h: header::Header) -> HeaderInfo {
     HeaderInfo {
-        format_major: h.format_major,
+        format_major: h.format.major(),
         content_suite: h.content_suite,
         object_id: h.object_id,
         chunk_size_exp: h.chunk_size_exp,

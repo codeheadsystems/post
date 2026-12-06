@@ -10,7 +10,9 @@ use crate::header::Extension;
 use crate::keyschedule::{body_key, header_key, object_context, sha384, stanza_info};
 use crate::rng::Randomness;
 use crate::util::hex;
-use crate::{Decryptor, Encryptor, Error, Inspector, Policy, Upgrader};
+use crate::{
+    ContentSuite, Decryptor, Encryptor, Error, FormatVersion, Inspector, Policy, Upgrader,
+};
 use serde_json::Value;
 use std::io::Read;
 
@@ -27,6 +29,12 @@ fn policy(name: &str) -> Policy {
 
 fn signer_name(v: &Value) -> Option<String> {
     v["signer"].as_str().map(str::to_string)
+}
+
+/// A known-answer vector's `format_major` (spec 15.1).
+fn format_of(v: &Value) -> FormatVersion {
+    let major = v["format_major"].as_u64().expect("format_major");
+    FormatVersion::from_major(u16::try_from(major).expect("u16")).expect("a registry format")
 }
 
 #[test]
@@ -114,11 +122,14 @@ fn check_kat(keys: &Keys, v: &Value) {
             value: hex_field(e, "value"),
         })
         .collect();
+    let format = format_of(v);
     let mut builder = Encryptor::builder()
         .recipients(names(v, "recipients").iter().map(|n| keys.key_id(n)))
         .chunk_size_exp(u8::try_from(v["chunk_size_exp"].as_u64().expect("exp")).expect("u8"))
+        .format_version(format)
         .extensions(extensions)
-        .allow_test_only_suites(true);
+        .allow_test_only_suites(true)
+        .allow_any_state(true);
     if let Some(s) = &signer {
         builder = builder.signer(keys.key_id(s));
     }
@@ -148,8 +159,9 @@ fn check_kat(keys: &Keys, v: &Value) {
         str_field(im, "stanza_info"),
         "{id}: stanza info"
     );
+    assert_eq!(info.format_major, format.major(), "{id}: format");
     assert_eq!(
-        hex(&header_key(&dek, &object_id, 0, 48)),
+        hex(&header_key(&dek, &object_id, format.major(), 48)),
         str_field(im, "k_hdr"),
         "{id}: K_hdr"
     );
@@ -245,21 +257,27 @@ fn negative_vectors() {
     );
 }
 
+/// The format version a vector field names.
+fn format_field(v: &Value, key: &str) -> FormatVersion {
+    let major = v[key].as_u64().unwrap_or_else(|| panic!("{key}"));
+    FormatVersion::from_major(u16::try_from(major).expect("u16")).expect("a registry format")
+}
+
 #[test]
 fn upgrade_vectors() {
     let keys = Keys::load();
     let all = vectors("upgrade.json");
-    assert_eq!(all.len(), 3);
+    assert!(!all.is_empty());
     for v in &all {
         let id = str_field(v, "id");
-        assert_eq!(str_field(v, "operation"), "rewrap", "{id}");
+        let operation = str_field(v, "operation");
         let plaintext = hex_field(v, "plaintext");
         let source = hex_field(v, "source");
         let expected = hex_field(v, "expected");
         let decrypt_with = names(v, "decrypt_with");
-        let new_recipients = names(v, "new_recipients");
         let signer = signer_name(v);
 
+        // Both objects decrypt to the plaintext (spec 15.1).
         let source_policy = policy(str_field(v, "source_policy"));
         let got = Decryptor::with_policy(keys.provider(&decrypt_with), source_policy.clone())
             .decrypt(&source);
@@ -268,10 +286,8 @@ fn upgrade_vectors() {
             plaintext,
             "{id}: source"
         );
-        let mut readers = vec![new_recipients[0].clone()];
-        readers.extend(signer.clone());
         let got = Decryptor::with_policy(
-            keys.provider(&readers),
+            keys.provider(&names(v, "expected_with")),
             policy(str_field(v, "expected_policy")),
         )
         .decrypt(&expected);
@@ -285,47 +301,95 @@ fn upgrade_vectors() {
         let inputs = &v["inputs"];
         let ikme: Vec<Vec<u8>> = inputs["stanza_ikme"]
             .as_array()
-            .expect("ikme")
-            .iter()
-            .map(hex_of)
-            .collect();
-        let bytes = if inputs["signature_rnd"].is_null() {
+            .map(|a| a.iter().map(hex_of).collect())
+            .unwrap_or_default();
+        let mut bytes = Vec::new();
+        if operation == "reencrypt" {
+            bytes.push(hex_field(inputs, "object_id"));
+            bytes.push(hex_field(inputs, "dek"));
+        }
+        if !inputs["signature_rnd"].is_null() {
+            bytes.push(hex_field(inputs, "signature_rnd"));
+        }
+        let randomness = Randomness::scripted(bytes, ikme);
+        let new_recipients = if v["new_recipients"].is_null() {
             Vec::new()
         } else {
-            vec![hex_field(inputs, "signature_rnd")]
+            names(v, "new_recipients")
         };
         let mut all_keys = decrypt_with.clone();
         all_keys.extend(new_recipients.clone());
         all_keys.extend(signer.clone());
-        let upgrader = Upgrader::new(keys.provider(&all_keys)).with_source_policy(source_policy);
+        let provider = keys.provider(&all_keys);
+        let upgrader = Upgrader::new(&provider)
+            .with_source_policy(source_policy)
+            .allow_test_only_suites(true);
         let ids: Vec<_> = new_recipients.iter().map(|n| keys.key_id(n)).collect();
         let signer_id = signer.as_deref().map(|s| keys.key_id(s));
         let mut rebuilt = Vec::new();
-        upgrader
-            .rewrap_with(
+        match operation {
+            "rewrap" => upgrader.rewrap_with(
                 &source[..],
                 &mut rebuilt,
                 &ids,
                 signer_id.as_ref(),
-                Randomness::scripted(bytes, ikme),
-            )
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
+                randomness,
+            ),
+            "transform" => upgrader.transform_with(
+                &source[..],
+                &mut rebuilt,
+                format_field(v, "target_format_major"),
+                signer_id.as_ref(),
+                randomness,
+            ),
+            "reencrypt" => {
+                let content_suite = ContentSuite::from_id(
+                    u16::from_str_radix(str_field(v, "content_suite").trim_start_matches("0x"), 16)
+                        .expect("content suite ID"),
+                )
+                .expect("a registry content suite");
+                let mut b = Encryptor::builder()
+                    .recipients(ids.clone())
+                    .content_suite(content_suite)
+                    .chunk_size_exp(
+                        u8::try_from(v["chunk_size_exp"].as_u64().expect("exp")).expect("u8"),
+                    )
+                    .format_version(format_field(v, "target_format_major"))
+                    .allow_test_only_suites(true);
+                if let Some(s) = &signer_id {
+                    b = b.signer(s.clone());
+                }
+                let target = b.build(&provider).unwrap_or_else(|e| panic!("{id}: {e}"));
+                upgrader.reencrypt_with(&source[..], &mut rebuilt, &target, randomness)
+            }
+            other => panic!("{id}: unknown operation {other}"),
+        }
+        .unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(rebuilt == expected, "{id}: rebuilt object differs");
 
-        // The content header and the body are unchanged.
+        // What the operation keeps (spec 12.2 to 12.4).
         let before = Inspector::inspect(&source).expect("source header");
         let after = Inspector::inspect(&expected).expect("expected header");
-        assert_eq!(before.object_id, after.object_id, "{id}");
-        assert_eq!(before.extensions, after.extensions, "{id}");
+        assert_eq!(before.extensions, after.extensions, "{id}: extensions");
         let footer = |i: &crate::HeaderInfo| {
             i.signature
                 .as_ref()
                 .map_or(0, |s| s.suite.signature_length())
         };
-        assert_eq!(
-            &source[before.header_length..source.len() - footer(&before)],
-            &expected[after.header_length..expected.len() - footer(&after)],
-            "{id}: body copied byte for byte"
-        );
+        let body_before = &source[before.header_length..source.len() - footer(&before)];
+        let body_after = &expected[after.header_length..expected.len() - footer(&after)];
+        match operation {
+            "rewrap" | "transform" => {
+                assert_eq!(before.object_id, after.object_id, "{id}");
+                assert_eq!(body_before, body_after, "{id}: body copied byte for byte");
+            }
+            _ => assert_ne!(before.object_id, after.object_id, "{id}: a new object_id"),
+        }
+        if operation == "rewrap" {
+            assert_eq!(before.format_major, after.format_major, "{id}");
+        }
+        if operation == "transform" {
+            assert_eq!(before.recipients, after.recipients, "{id}: stanzas kept");
+        }
     }
 }

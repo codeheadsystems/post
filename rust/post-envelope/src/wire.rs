@@ -5,8 +5,6 @@
 
 /// The magic bytes every object starts with (ADR 0018).
 pub const MAGIC: [u8; 4] = [0xc0, 0x70, 0x6f, 0x0a];
-/// The format version this library reads and writes.
-pub const FORMAT_MAJOR: u16 = 0;
 
 /// Recipients per object.
 pub const MAX_RECIPIENTS: usize = 64;

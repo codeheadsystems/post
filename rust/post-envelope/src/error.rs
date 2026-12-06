@@ -108,6 +108,11 @@ pub enum ConfigError {
     InvalidKeyId,
     /// An extension is malformed, duplicated or out of the allowed ranges.
     InvalidExtension,
+    /// A format version is not Active, or is test-only: writers produce
+    /// only Active, non-test format versions (ADR 0039).
+    FormatNotWritable,
+    /// A header transform needs a format version other than the source's.
+    SameFormatVersion,
     /// The writer was used after it failed or finished.
     WriterClosed,
     /// A policy setting would widen a limit or names an impossible class.
@@ -147,6 +152,12 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::InvalidKeyId => "post: a key ID is 1 to 255 bytes",
             ConfigError::InvalidExtension => "post: invalid extension",
+            ConfigError::FormatNotWritable => {
+                "post: writers produce only Active, non-test format versions"
+            }
+            ConfigError::SameFormatVersion => {
+                "post: a header transform needs a different format version"
+            }
             ConfigError::WriterClosed => "post: the writer has failed or finished",
             ConfigError::InvalidPolicy => "post: invalid policy setting",
         })

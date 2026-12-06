@@ -95,7 +95,7 @@ fn find_dek<P: KeyProvider>(
         let k_hdr = header_key(
             &dek,
             &header.object_id,
-            header.format_major,
+            header.format.major(),
             cs.header_mac_length(),
         );
         if header_mac_matches(&k_hdr, header.mac_input(), header.mac()) {
@@ -260,7 +260,7 @@ impl<R: Read> ObjectReader<R> {
                 let mut message = Vec::with_capacity(96);
                 message.extend_from_slice(&sha384(&self.header.raw));
                 message.extend_from_slice(&self.body_hash.clone().finalize());
-                let ctx = signature_context(self.header.format_major);
+                let ctx = signature_context(self.header.format.major());
                 if !mldsa_ops::verify(pk.verifying_key(), &message, &ctx, footer) {
                     return Err(Error::Authentication.into());
                 }

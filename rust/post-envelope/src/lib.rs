@@ -3,8 +3,9 @@
 
 //! # post: post-quantum envelope encryption
 //!
-//! The Rust library for the post format, specification v0.1
-//! (`format_major = 0`). **Pre-1.0: do not protect real data with it.**
+//! The Rust library for the post format, specification v0.2 (format versions
+//! 0 and 1; format 1 is a test-only preview of 1.0, ADR 0039). **Pre-1.0: do
+//! not protect real data with it.**
 //!
 //! A fresh data encryption key (DEK) encrypts the content in authenticated
 //! chunks; the DEK is sealed to each recipient with HPKE and a post-quantum
@@ -22,7 +23,7 @@
 //!   them in memory).
 //! - [`Policy`]: which suites, states and security classes a reader accepts.
 //! - [`Inspector`]: reads a header without keys.
-//! - [`Upgrader`]: re-wraps objects to new recipients.
+//! - [`Upgrader`]: re-wrap, header transform and re-encrypt (spec section 12).
 //!
 //! Every read failure is one of four [`Error`] values. Writer
 //! misconfiguration is a [`ConfigError`].
@@ -72,7 +73,9 @@ pub use keys::{
 };
 pub use policy::{Policy, PolicyBuilder, SuiteState};
 pub use provider::{KeyProvider, KeyProviderError, LocalKeyProvider, Lookup};
-pub use registry::{ContentSuite, REGISTRY_VERSION, SPEC_VERSION, SignatureSuite, WrapSuite};
+pub use registry::{
+    ContentSuite, FormatVersion, REGISTRY_VERSION, SPEC_VERSION, SignatureSuite, WrapSuite,
+};
 pub use upgrade::Upgrader;
 
 /// Entry points for the cargo-fuzz targets in `rust/fuzz`. Not part of the

@@ -202,6 +202,127 @@ fn emit_enum(
     out.push_str("}\n\n");
 }
 
+/// One format version of the registry (spec section 5.12, ADR 0039).
+struct Format {
+    major: u16,
+    default: bool,
+    test_only: bool,
+    state: &'static str,
+    notes: String,
+}
+
+/// Emits `FormatVersion`: every `format_major` the registry defines.
+fn emit_format_versions(out: &mut String, versions: &[Value]) -> Result<(), String> {
+    let mut list = Vec::new();
+    let mut majors = BTreeSet::new();
+    for v in versions {
+        let v = obj(v, "format version")?;
+        let major = integer(v, "major", "format version")?;
+        let what = format!("format version {major}");
+        let major = u16::try_from(major).map_err(|_| format!("{what}: major exceeds u16"))?;
+        if !majors.insert(major) {
+            return Err(format!("{what}: duplicate"));
+        }
+        list.push(Format {
+            major,
+            default: boolean(v, "default", &what)?,
+            test_only: boolean(v, "test_only", &what)?,
+            state: state(string(v, "state", &what)?, &what)?,
+            notes: string(v, "notes", &what)?.to_string(),
+        });
+    }
+    let defaults: Vec<&Format> = list.iter().filter(|v| v.default).collect();
+    if defaults.len() != 1 {
+        return Err("format versions: exactly one must be the default".into());
+    }
+    if defaults[0].test_only || defaults[0].state != "SuiteState::Active" {
+        return Err("format versions: the default must be Active and not test-only".into());
+    }
+    let default_major = defaults[0].major;
+    list.sort_by_key(|v| v.major);
+
+    out.push_str("/// A format version: the `format_major` of an object (spec section 5.12,\n");
+    out.push_str("/// ADR 0039).\n");
+    out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]\n");
+    out.push_str("#[non_exhaustive]\n");
+    out.push_str("pub enum FormatVersion {\n");
+    for v in &list {
+        let _ = writeln!(out, "    /// `format_major = {}`.", v.major);
+        out.push_str("    ///\n");
+        doc(out, "    ", &v.notes);
+        let _ = writeln!(out, "    V{},", v.major);
+    }
+    out.push_str("}\n\n");
+    out.push_str("impl FormatVersion {\n");
+    out.push_str("    /// Every format version in the registry snapshot, in order.\n");
+    let all: Vec<String> = list
+        .iter()
+        .map(|v| format!("FormatVersion::V{}", v.major))
+        .collect();
+    let _ = writeln!(
+        out,
+        "    pub const ALL: &'static [FormatVersion] = &[{}];\n",
+        all.join(", ")
+    );
+    out.push_str("    /// The format version writers produce by default.\n");
+    let _ = writeln!(
+        out,
+        "    pub const DEFAULT: FormatVersion = FormatVersion::V{default_major};\n"
+    );
+    out.push_str("    /// The format version with this `format_major`, if the registry has one.\n");
+    out.push_str("    pub const fn from_major(major: u16) -> Option<Self> {\n");
+    out.push_str("        match major {\n");
+    for v in &list {
+        let _ = writeln!(
+            out,
+            "            {} => Some(FormatVersion::V{}),",
+            v.major, v.major
+        );
+    }
+    out.push_str("            _ => None,\n");
+    out.push_str("        }\n");
+    out.push_str("    }\n");
+    let accessors: [(&str, &str, &str, Vec<String>); 4] = [
+        (
+            "major",
+            "u16",
+            "The `format_major` value.",
+            list.iter().map(|v| v.major.to_string()).collect(),
+        ),
+        (
+            "is_default",
+            "bool",
+            "Whether writers produce this version by default.",
+            list.iter().map(|v| v.default.to_string()).collect(),
+        ),
+        (
+            "is_test_only",
+            "bool",
+            "Whether only test builds may write this version (ADR 0039).",
+            list.iter().map(|v| v.test_only.to_string()).collect(),
+        ),
+        (
+            "state",
+            "SuiteState",
+            "The lifecycle state in this registry snapshot.",
+            list.iter().map(|v| v.state.to_string()).collect(),
+        ),
+    ];
+    for (name, ty, doc_text, values) in accessors {
+        out.push('\n');
+        let _ = writeln!(out, "    /// {doc_text}");
+        let _ = writeln!(out, "    pub const fn {name}(self) -> {ty} {{");
+        out.push_str("        match self {\n");
+        for (v, value) in list.iter().zip(values) {
+            let _ = writeln!(out, "            FormatVersion::V{} => {value},", v.major);
+        }
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+    }
+    out.push_str("}\n\n");
+    Ok(())
+}
+
 /// Generates the Rust source for the registry snapshot in `registry_json`.
 pub fn generate(registry_json: &str) -> Result<String, String> {
     let root: Value =
@@ -234,6 +355,8 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
     );
     out.push_str("/// The specification version of the registry snapshot.\n");
     let _ = writeln!(out, "pub const SPEC_VERSION: &str = \"{spec_version}\";\n");
+
+    emit_format_versions(&mut out, array(root, "format_versions", "registry")?)?;
 
     let mut seen_ids: BTreeSet<(char, u16)> = BTreeSet::new();
     let mut check_id = |kind: char, id: u16, what: &str| -> Result<(), String> {
