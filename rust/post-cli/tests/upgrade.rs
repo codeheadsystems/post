@@ -701,3 +701,25 @@ fn format_1_targets_need_the_unstable_feature() {
         .expect("a.post");
     assert_eq!(a["operations"], json!(["rewrap", "transform"]));
 }
+
+#[test]
+fn state_directories_of_sub_stores_are_not_objects() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    // A run over the sub-store `nested` leaves its own state directory there.
+    std::fs::create_dir_all(f.store.join("nested/.post-upgrade")).expect("mkdir");
+    std::fs::write(f.store.join("nested/.post-upgrade/audit.jsonl"), b"{}\n").expect("write");
+    let out = f.post("plan", &["--to", &kid(keys.alice.key_id())]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !lines(&out).iter().any(|l| l["path"]
+            .as_str()
+            .is_some_and(|p| p.contains(".post-upgrade"))),
+        "a sub-store's state directory was reported as a store entry"
+    );
+}

@@ -125,8 +125,9 @@ pub struct Entry {
     pub info: Option<HeaderInfo>,
 }
 
-/// Every regular file of the store, in name order, except the runner's
-/// state directory and temporary files. Symbolic links are skipped.
+/// Every regular file of the store, in name order, except runner state
+/// directories (at any depth, so a run over a sub-store leaves nothing the
+/// outer store would report) and temporary files. Symbolic links are skipped.
 pub fn walk(store: &Path) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     let mut stack = vec![(store.to_path_buf(), String::new())];
@@ -145,7 +146,7 @@ pub fn walk(store: &Path) -> Result<Vec<Entry>, String> {
                 .file_type()
                 .map_err(|err| format!("cannot stat {name}: {err}"))?;
             if ty.is_dir() {
-                if prefix.is_empty() && file_name == STATE_DIR {
+                if file_name == STATE_DIR {
                     continue;
                 }
                 stack.push((e.path(), name));
