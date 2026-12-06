@@ -18,7 +18,10 @@ cargo build --release -p post-cli --features unstable-format-1     # the drill b
 ## Commands
 
 Every command prints JSON lines on standard output. Exit status: 0 on
-success, 1 if an object failed or was blocked, 2 on a usage or setup error.
+success, 1 if an object failed, was blocked or is unreadable, 2 on a usage or
+setup error (including an unknown option, a repeated option, a missing value,
+or a store locked by another run), 3 when a test stop ended the run.
+Options are checked before any object is read or written.
 
 ### `post inspect FILE...`
 
@@ -48,9 +51,15 @@ The **target** says what every object should look like:
 - `--chunk-size-exp`: when given, objects with another chunk size are
   re-encrypted with this one.
 - `--signer`: sign every upgraded object with this key; an object not signed
-  by it is re-signed. Without `--signer`, a signed object that needs an
-  upgrade is **blocked** unless `--drop-signatures` allows dropping its
-  signature.
+  by it is re-signed. A signed object is re-signed only if its existing
+  signature verifies with the keys given (the key file must hold the
+  signer's public key); otherwise the object **fails** ("the object is
+  signed, and its signature cannot be verified with the keys given") and is
+  left unchanged, so the runner never vouches for content it could not check.
+  Without `--signer`, a signed object that needs an upgrade is **blocked**
+  unless `--drop-signatures` allows dropping its signature; the output line
+  and the audit entry of each such object then say whether the dropped
+  signature was `verified` or `not verified` (`"dropped_signature"`).
 - `--reencrypt`: re-encrypt every object (for a suspected DEK exposure).
 
 For each object the runner applies, in this order (spec section 12.6):
@@ -66,27 +75,62 @@ changes nothing. Objects with a Withdrawn or Retired suite or format version
 are flagged as priority and upgraded first.
 
 `plan` is the dry run: it reads only headers and prints, per object, its
-status (`upgrade`, `at-target`, `blocked` or `not-post`), the operations,
-the priority flag and its suites, then a summary with counts by status,
-format version, suite and operation. It writes nothing.
+status (`upgrade`, `at-target`, `blocked`, `unreadable` or `not-post`), the
+operations, the priority flag and its suites, then a summary with counts by
+status, format version, suite and operation. It writes nothing and takes no
+lock.
 
-`run` upgrades each object in turn:
+A file that starts with the post magic but whose header does not parse
+(damaged, or a suite or format version this build does not know) is
+**unreadable**: `plan` and `run` report it, `run` records it in the audit log,
+and both exit with status 1. A file without the magic is `not-post` and is
+skipped. An object with more than one hard link is **blocked** (replacing it
+would split the links); upgrade it by hand, or remove the other links.
+
+`run` takes the store's lock (below), then upgrades each object in turn:
 
 1. the journal records the start and the plan;
-2. the source is read once to hash its plaintext (SHA-384);
-3. each operation writes a new temporary file next to the object;
+2. the object's identity (device, inode, size, modification time) is
+   recorded, and the source is read once to hash its plaintext (SHA-384);
+   a signed source that will be re-signed must verify here;
+3. each operation writes a new temporary file next to the object, created
+   exclusively (an existing file or symbolic link at that name makes the
+   object fail) with mode 0600;
 4. the result's header is checked against the target, and the result is read
    back with a target recipient's key: its plaintext hash must equal the
    source's, and a requested signature must verify;
-5. the result is synced and renamed over the object (atomic on one file
-   system), and the directory is synced;
+5. the result takes the object's owner and group (if the runner cannot set
+   them, the object fails) and its permission bits; the object's identity
+   (with its link count) is compared with step 2, and if anything changed
+   (another writer, or a new hard link) the object fails and is left as it
+   is; then the result is synced
+   and renamed over the object (atomic on one file system), and the
+   directory is synced. A failed directory sync does not undo the replace;
+   it is reported as `"warning"` in the output line and the audit entry;
 6. the audit log and the journal record the outcome.
 
+Extended attributes and ACLs are not copied.
+
 A failure at any step removes the temporary files and leaves the object as it
-was. After an interruption, `run` again: it removes stray temporary files,
-finishes the records of an object renamed just before the interruption, and
-upgrades the rest. At every moment each object is either its original or its
-verified new version.
+was. After an interruption, `run` again: it removes stray temporary files
+(reported as `removed-temporary`), finishes the records of an object renamed
+just before the interruption, and upgrades the rest. At every moment each
+object is either its original or its verified new version.
+
+### The lock
+
+A run holds `.post-upgrade/lock` for its whole duration. The file is created
+exclusively and holds the run's process ID, host name and start time; it is
+removed when the run ends. A second run on the same store is refused (exit
+status 2) while the lock is held. A lock left behind by a run that crashed is
+**stale**: if it names this host and its process no longer runs (checked
+through `/proc`, so on Linux), the next run takes it over and prints a
+`{"note": ...}` line. Any other lock (another host, a live process, or a
+system without `/proc`) must be removed by hand once no run is active. The
+lock assumes every writer of the store goes through `post`; the identity
+check of step 5 catches other writers that change an object while it is
+being upgraded, except in the short window between that check and the
+rename.
 
 ## Key files
 
@@ -116,6 +160,10 @@ base64url:
 { "Gr5x...": "WlpaWlpa..." }
 ```
 
+The PSK file must not name a `kid` twice. Decoded private seeds and PSKs,
+and the text of both files, are erased from memory after use (the JSON
+parser's own copy of the JWK Set's strings is not).
+
 Both are formats for local keys; KMS adapters come later.
 
 ## Store layout
@@ -125,25 +173,37 @@ files that are not post objects are reported and skipped, and symbolic links
 are skipped. The runner keeps its state in `.post-upgrade/` at the store's
 root, which it never treats as objects:
 
+- `.post-upgrade/lock`: the lock of the run in progress.
 - `.post-upgrade/journal.jsonl`: start and end events per object, for resume.
 - `.post-upgrade/audit.jsonl`: the audit log, unless `--audit-log` names
   another file.
 
 Temporary files are named `.<object>.post-upgrade-tmp-<pid>-<step>` and live
-next to their object, so the final rename stays on one file system.
+next to their object, so the final rename stays on one file system. Only
+names of exactly this pattern (a leading `.`, a name, the marker, then digits,
+`-` and digits at the end) are treated as temporaries; any other file, even
+one whose name contains the marker, is a candidate object.
 
 The audit log is append-only JSON lines. Each entry has the time (UTC), the
 operator (`--operator`, else `$USER`), the path, the source's `object_id`,
 format version and suites, the operations, the target, the new header for
 upgrades, and the result (`upgraded`, `upgraded (finished after an
-interruption)`, `failed: ...` or `blocked: ...`). It never contains
+interruption)`, `failed: ...`, `blocked: ...` or `unreadable: ...`), with
+`dropped_signature` and `warning` when they apply. It never contains
 plaintext, plaintext hashes or key material.
 
 ## Test-only switches
 
-`run` accepts two hidden options for the tests and the drill: `--test-stop
-after-start|after-write|after-verify|after-rename` stops the process (exit
-status 3) at that point of the first upgraded object, and `--test-stop
-after-objects:N` after N upgraded objects; `--test-corrupt` flips a bit of
-each result before verification. They only make the runner stop early or
-fail.
+`run` accepts hidden options for the tests and the drill. They are not part
+of the interface and may change; none can make a run write anything a normal
+run would not:
+
+- `--test-stop after-start|after-write|after-verify|after-rename` stops the
+  process (exit status 3) at that point of the first upgraded object, and
+  `--test-stop after-objects:N` after N upgraded objects. Like a crash, it
+  leaves the lock behind, for the next run to take over.
+- `--test-corrupt` flips a bit of each result before verification.
+- `--test-substitute` replaces each result with a valid object of other
+  plaintext before verification.
+- `--test-touch-source` changes each source's modification time after
+  verification, as another writer would.
