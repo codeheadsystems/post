@@ -49,6 +49,13 @@ func TestRegistryGeneratorChecks(t *testing.T) {
 		"bad mode":            {`"mode": "psk"`, `"mode": "auth"`},
 		"bad name":            {`"name": "MLKEM1024-BASE"`, `"name": "mlkem1024-base"`},
 		"exponents unordered": {`"chunk_size_exp_default": 16`, `"chunk_size_exp_default": 21`},
+		// Format versions (ADR 0039).
+		"duplicate format":    {`"major": 1`, `"major": 0`},
+		"negative format":     {`"major": 1`, `"major": -1`},
+		"two default formats": {`"major": 1,` + "\n      \"default\": false", `"major": 1,` + "\n      \"default\": true"},
+		"test-only default":   {`"default": true,` + "\n      \"test_only\": false", `"default": true,` + "\n      \"test_only\": true"},
+		"format history":      {`"test_only": true,` + "\n      \"state\": \"active\"", `"test_only": true,` + "\n      \"state\": \"deprecated\""},
+		"no default format":   {`"major": 0,` + "\n      \"default\": true", `"major": 0,` + "\n      \"default\": false"},
 	} {
 		broken := bytes.Replace(registry, []byte(edit[0]), []byte(edit[1]), 1)
 		if bytes.Equal(broken, registry) {

@@ -17,8 +17,6 @@ import (
 const (
 	magic0, magic1, magic2, magic3 = 0xc0, 0x70, 0x6f, 0x0a
 
-	formatMajor = 0 // the only format_major this library reads and writes
-
 	objectIDLength     = 32
 	maxExtensions      = 32
 	maxExtensionLength = 4096
@@ -38,10 +36,13 @@ const (
 	labelKeyID  = "post/key-id"
 )
 
+// headerLabel returns "post/<major>/header" (spec section 6.1); the version
+// is the only difference between format versions (spec section 5.12).
 func headerLabel(major uint16) string {
 	return "post/" + strconv.Itoa(int(major)) + "/header"
 }
 
+// signatureContext returns "post/<major>/signature", the ML-DSA context.
 func signatureContext(major uint16) string {
 	return "post/" + strconv.Itoa(int(major)) + "/signature"
 }

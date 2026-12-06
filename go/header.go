@@ -29,13 +29,14 @@ type stanza struct {
 // never over a re-encoding.
 type header struct {
 	raw              []byte
-	formatMajor      uint16
+	format           *FormatVersion
 	content          *ContentSuite
 	objectID         []byte
 	chunkSizeExp     uint8
 	extensions       []extension
 	contentHeaderEnd int // offset just after the extensions
 	stanzas          []stanza
+	recipientsEnd    int             // offset of the signature declaration
 	sigSuite         *SignatureSuite // nil: unsigned
 	signerKeyID      KeyID
 	macOffset        int
@@ -117,12 +118,15 @@ func parseHeader(r io.Reader) (*header, error) {
 	if m[0] != magic0 || m[1] != magic1 || m[2] != magic2 || m[3] != magic3 {
 		return nil, ErrFormat
 	}
-	if h.formatMajor, err = hr.u16(); err != nil {
+	major, err := hr.u16()
+	if err != nil {
 		return nil, err
 	}
-	if h.formatMajor != formatMajor {
-		return nil, ErrFormat
+	fv, ok := FormatVersionByMajor(major)
+	if !ok {
+		return nil, ErrFormat // a format version this library does not implement
 	}
+	h.format = fv
 
 	// Content header.
 	csID, err := hr.u16()
@@ -235,6 +239,7 @@ func parseHeader(r io.Reader) (*header, error) {
 	}
 
 	// Signature declaration.
+	h.recipientsEnd = len(hr.raw)
 	sigID, err := hr.u16()
 	if err != nil {
 		return nil, err
@@ -274,7 +279,7 @@ func encodeHeader(h *header) []byte {
 func encodeHead(h *header) []byte {
 	b := make([]byte, 0, 4096)
 	b = append(b, magic0, magic1, magic2, magic3)
-	b = binary.BigEndian.AppendUint16(b, h.formatMajor)
+	b = binary.BigEndian.AppendUint16(b, h.format.major)
 	b = binary.BigEndian.AppendUint16(b, h.content.id)
 	b = append(b, h.objectID...)
 	b = append(b, h.chunkSizeExp, byte(len(h.extensions)))
@@ -303,6 +308,12 @@ func appendRecipientsAndSignature(b []byte, stanzas []stanza, sig *SignatureSuit
 		b = binary.BigEndian.AppendUint16(b, uint16(len(s.sealed)))
 		b = append(b, s.sealed...)
 	}
+	return appendSignatureDeclaration(b, sig, signer)
+}
+
+// appendSignatureDeclaration appends the signature declaration (spec section
+// 5.6): sig_suite_id 0 for an unsigned object.
+func appendSignatureDeclaration(b []byte, sig *SignatureSuite, signer KeyID) []byte {
 	if sig == nil {
 		return binary.BigEndian.AppendUint16(b, 0)
 	}

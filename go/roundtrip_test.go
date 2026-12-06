@@ -285,9 +285,15 @@ func TestWriterRules(t *testing.T) {
 	}
 	e, _ := NewEncryptor(p, []KeyID{erin})
 	if _, err := e.EncryptBytes(nil); err == nil {
-		t.Fatal("wrote the test-only suite without the test hook")
+		t.Fatal("wrote the withdrawn test-only suite without a test hook")
 	}
-	e, _ = NewEncryptor(p, []KeyID{alice, erin}, withHooks(&hooks{allowTestOnly: true}))
+	// W-0x8001 is Withdrawn from 0.2 (ADR 0041): the test-only switch alone
+	// does not make it writable; only the fixture switch does.
+	e, _ = NewEncryptor(p, []KeyID{erin}, withHooks(&hooks{allowTestOnly: true}))
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("wrote a withdrawn suite with the test-only switch")
+	}
+	e, _ = NewEncryptor(p, []KeyID{alice, erin}, withHooks(&hooks{allowAnyState: true}))
 	if _, err := e.EncryptBytes(nil); err == nil {
 		t.Fatal("wrote recipients of different security classes")
 	}
@@ -299,17 +305,101 @@ func TestWriterRules(t *testing.T) {
 	if _, err := e.EncryptBytes(nil); err == nil {
 		t.Fatal("signed with a key the provider does not hold")
 	}
-	// The test-only suite with the hook: readable under allow-experimental only.
-	e, _ = NewEncryptor(p, []KeyID{erin}, withHooks(&hooks{allowTestOnly: true}))
+	// A W-0x8001 fixture, written with the fixture switch: from 0.2 only the
+	// upgrade source policy reads it (spec section 11.3).
+	e, _ = NewEncryptor(p, []KeyID{erin}, withHooks(&hooks{allowAnyState: true}))
 	obj, err := e.EncryptBytes([]byte("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewDecryptor(p).DecryptBytes(obj); !errors.Is(err, ErrPolicy) {
-		t.Fatalf("default policy read W-0x8001: %v", err)
+	for _, name := range []string{"default", "allow-experimental"} {
+		if _, err := NewDecryptor(p).WithPolicy(mustPolicy(t, name)).DecryptBytes(obj); !errors.Is(err, ErrPolicy) {
+			t.Fatalf("%s policy read the withdrawn W-0x8001: %v", name, err)
+		}
 	}
-	if got, err := NewDecryptor(p).WithPolicy(mustPolicy(t, "allow-experimental")).DecryptBytes(obj); err != nil || string(got) != "test" {
+	if got, err := NewDecryptor(p).WithPolicy(mustPolicy(t, "upgrade-source")).DecryptBytes(obj); err != nil || string(got) != "test" {
 		t.Fatal(err)
+	}
+}
+
+// TestFormatVersions: format 1 (ADR 0039) is written only through a test
+// switch, read by every policy, and uses its own labels; the parser rejects
+// unregistered versions.
+func TestFormatVersions(t *testing.T) {
+	keys := loadTestKeys(t)
+	p := keys.provider(t, "alice-w0001", "sam-s0001")
+	alice, sam := keys.keyID(t, "alice-w0001"), keys.keyID(t, "sam-s0001")
+	if Format0.Major() != 0 || !Format0.IsDefault() || Format0.IsTestOnly() || Format0.State() != StateActive {
+		t.Fatal("format 0 is not the default, Active format version")
+	}
+	if Format1.Major() != 1 || Format1.IsDefault() || !Format1.IsTestOnly() || Format1.State() != StateActive {
+		t.Fatal("format 1 is not an Active, test-only preview")
+	}
+	if _, ok := FormatVersionByMajor(2); ok {
+		t.Fatal("format 2 is registered")
+	}
+	// Production writers refuse format 1 and unregistered versions.
+	e, _ := NewEncryptor(p, []KeyID{alice}, WithFormatVersion(Format1))
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("wrote the test-only format 1 without a test switch")
+	}
+	if _, err := NewEncryptor(p, []KeyID{alice}, WithFormatVersion(&FormatVersion{})); err == nil {
+		t.Fatal("accepted a format version made outside the registry")
+	}
+	if _, err := NewEncryptor(p, []KeyID{alice}, WithFormatVersion(nil)); err == nil {
+		t.Fatal("accepted a nil format version")
+	}
+	// The narrow switch writes format 1 but not test-only suites.
+	pe := keys.provider(t, "erin-w8001")
+	e, _ = NewEncryptor(pe, []KeyID{keys.keyID(t, "erin-w8001")}, withHooks(&hooks{allowTestOnlyFormats: true}))
+	if _, err := e.EncryptBytes(nil); err == nil {
+		t.Fatal("the format switch allowed a test-only suite")
+	}
+	for _, signed := range []bool{false, true} {
+		opts := []EncryptOption{WithFormatVersion(Format1), withHooks(&hooks{allowTestOnlyFormats: true}), WithChunkSizeExp(12)}
+		if signed {
+			opts = append(opts, WithSigner(sam))
+		}
+		e, err := NewEncryptor(p, []KeyID{alice}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pt := pattern(5000)
+		obj, err := e.EncryptBytes(pt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := InspectBytes(obj)
+		if err != nil || info.FormatMajor != 1 || info.Format != Format1 {
+			t.Fatalf("inspect: %v", err)
+		}
+		for name, pol := range map[string]Policy{"default": DefaultPolicy(), "strict": StrictPolicy(), "upgrade-source": UpgradeSourcePolicy()} {
+			got, err := NewDecryptor(p).WithPolicy(pol).DecryptBytes(obj)
+			if err != nil || !bytes.Equal(got, pt) {
+				t.Fatalf("signed=%v %s policy: %v", signed, name, err)
+			}
+		}
+		// The header MAC uses "post/1/header": the same object relabelled as
+		// format 0 fails authentication, and format 2 is a format error.
+		as0 := bytes.Clone(obj)
+		as0[5] = 0
+		if _, err := NewDecryptor(p).DecryptBytes(as0); !errors.Is(err, ErrAuthentication) {
+			t.Fatalf("format 1 object read as format 0: %v", err)
+		}
+		as2 := bytes.Clone(obj)
+		as2[5] = 2
+		if _, err := NewDecryptor(p).DecryptBytes(as2); !errors.Is(err, ErrFormat) {
+			t.Fatalf("format 2: %v", err)
+		}
+		if _, err := InspectBytes(as2); !errors.Is(err, ErrFormat) {
+			t.Fatalf("inspect format 2: %v", err)
+		}
+	}
+	// A policy that refuses Active refuses both format versions.
+	e, _ = NewEncryptor(p, []KeyID{alice})
+	obj, _ := e.EncryptBytes([]byte("x"))
+	if _, err := NewDecryptor(p).WithPolicy(DefaultPolicy().WithAllowedStates(StateDeprecated)).DecryptBytes(obj); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("a Deprecated-only policy read an Active format: %v", err)
 	}
 }
 

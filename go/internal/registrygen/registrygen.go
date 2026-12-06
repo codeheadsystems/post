@@ -6,8 +6,9 @@
 // committed, because `go get` cannot run generators; a test in package post
 // fails if the committed file differs from a fresh generation.
 //
-// Besides decoding, it checks what the JSON Schema cannot: unique IDs and
-// names per kind, exactly one default per kind, a history that ends in the
+// Besides decoding, it checks what the JSON Schema cannot: unique IDs,
+// majors and names per kind, exactly one default per kind (and a default
+// format version that writers may produce), a history that ends in the
 // current state, and ordered chunk size exponents.
 package registrygen
 
@@ -74,6 +75,15 @@ type signatureSuite struct {
 	SignatureLength  int    `json:"signature_length"`
 }
 
+type formatVersion struct {
+	Major    int            `json:"major"`
+	Default  bool           `json:"default"`
+	TestOnly bool           `json:"test_only"`
+	State    string         `json:"state"`
+	History  []historyEntry `json:"history"`
+	Notes    string         `json:"notes"`
+}
+
 type extension struct {
 	Number   string         `json:"number"`
 	Name     string         `json:"name"`
@@ -86,6 +96,7 @@ type registry struct {
 	Registry        string           `json:"registry"`
 	RegistryVersion string           `json:"registry_version"`
 	SpecVersion     string           `json:"spec_version"`
+	FormatVersions  []formatVersion  `json:"format_versions"`
 	WrapSuites      []wrapSuite      `json:"wrap_suites"`
 	ContentSuites   []contentSuite   `json:"content_suites"`
 	SignatureSuites []signatureSuite `json:"signature_suites"`
@@ -210,10 +221,47 @@ func Generate(registryJSON []byte) ([]byte, error) {
 	fmt.Fprintf(&b, "\tSpecVersion = %q\n", r.SpecVersion)
 	b.WriteString(")\n\n")
 
-	// Wrap suites.
-	ids, names := map[uint16]bool{}, map[string]bool{}
+	// Format versions (ADR 0039).
+	majors := map[int]bool{}
 	defaults := 0
 	var vars, list []string
+	for _, f := range r.FormatVersions {
+		if f.Major < 0 || f.Major > 0xffff || majors[f.Major] {
+			return nil, fmt.Errorf("bad or duplicate format version %d", f.Major)
+		}
+		majors[f.Major] = true
+		state, ok := states[f.State]
+		if !ok {
+			return nil, fmt.Errorf("bad state %q for format version %d", f.State, f.Major)
+		}
+		if len(f.History) == 0 || f.History[len(f.History)-1].State != f.State {
+			return nil, fmt.Errorf("the last history entry must match the current state for format version %d", f.Major)
+		}
+		if f.Default {
+			defaults++
+			if f.State != "active" || f.TestOnly {
+				return nil, fmt.Errorf("the default format version %d must be active and not test-only", f.Major)
+			}
+		}
+		v := fmt.Sprintf("Format%d", f.Major)
+		vars = append(vars, fmt.Sprintf("\t// %s is format_major %d. %s\n"+
+			"\t%s = &FormatVersion{major: %d, isDefault: %t, testOnly: %t, state: %s}\n",
+			v, f.Major, comment(f.Notes), v, f.Major, f.Default, f.TestOnly, state))
+		list = append(list, v)
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("the registry has no format versions")
+	}
+	if defaults != 1 {
+		return nil, fmt.Errorf("exactly one default format version is required, found %d", defaults)
+	}
+	b.WriteString("// The registered format versions (spec section 5.12).\nvar (\n" + strings.Join(vars, "") + ")\n\n")
+	b.WriteString("var formatVersions = []*FormatVersion{" + strings.Join(list, ", ") + "}\n\n")
+
+	// Wrap suites.
+	ids, names := map[uint16]bool{}, map[string]bool{}
+	defaults = 0
+	vars, list = nil, nil
 	for i := range r.WrapSuites {
 		w := &r.WrapSuites[i]
 		id, state, err := w.check("wrap", ids, names)

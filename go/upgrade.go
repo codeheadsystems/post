@@ -85,7 +85,7 @@ func (u *Upgrader) Rewrap(dst io.Writer, src io.Reader, recipients []KeyID, sign
 		sigSuite, signerID = signKey.Suite(), signKey.KeyID()
 	}
 	head = appendRecipientsAndSignature(head, stanzas, sigSuite, signerID)
-	kHdr := headerKey(r.dek, old.objectID, old.formatMajor, cs.headerMACLength)
+	kHdr := headerKey(r.dek, old.objectID, old.format.major, cs.headerMACLength)
 	header := append(head, headerMAC(kHdr, head)...)
 	clear0(kHdr)
 	if len(header) > maxHeaderLength {
@@ -113,7 +113,7 @@ func (u *Upgrader) Rewrap(dst io.Writer, src io.Reader, recipients []KeyID, sign
 	if signKey != nil {
 		hh := sha512.Sum384(header)
 		msg := append(hh[:], bodyHash.Sum(nil)...)
-		sig, err := signKey.key.Sign(nil, msg, &mldsa.Options{Context: signatureContext(old.formatMajor)})
+		sig, err := signKey.key.Sign(nil, msg, &mldsa.Options{Context: signatureContext(old.format.major)})
 		if err != nil || len(sig) != sigSuite.signatureLength {
 			return errors.New("post: signing failed")
 		}

@@ -12,6 +12,7 @@ import (
 // it is authenticated.
 type HeaderInfo struct {
 	FormatMajor    uint16
+	Format         *FormatVersion // the registered format version of FormatMajor
 	ContentSuite   *ContentSuite
 	ObjectID       []byte
 	ChunkSizeExp   int
@@ -37,7 +38,8 @@ type RecipientInfo struct {
 
 func newHeaderInfo(h *header) *HeaderInfo {
 	info := &HeaderInfo{
-		FormatMajor:    h.formatMajor,
+		FormatMajor:    h.format.major,
+		Format:         h.format,
 		ContentSuite:   h.content,
 		ObjectID:       bytes.Clone(h.objectID),
 		ChunkSizeExp:   int(h.chunkSizeExp),

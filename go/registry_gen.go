@@ -8,10 +8,20 @@ package post
 // The registry snapshot and specification version this library implements.
 const (
 	// RegistryVersion is the version of registry/post-registry.json this library was generated from.
-	RegistryVersion = "0.1.0"
+	RegistryVersion = "0.2.0"
 	// SpecVersion is the specification version this library implements.
-	SpecVersion = "0.1"
+	SpecVersion = "0.2"
 )
+
+// The registered format versions (spec section 5.12).
+var (
+	// Format0 is format_major 0. The pre-1.0 format (spec sections 5.2 to 5.11). Labels post/0/header and post/0/signature.
+	Format0 = &FormatVersion{major: 0, isDefault: true, testOnly: false, state: StateActive}
+	// Format1 is format_major 1. Test-only preview of 1.0: format 0's layout with labels post/1/header and post/1/signature (spec 5.12). Written only by test builds until 1.0 makes it the default.
+	Format1 = &FormatVersion{major: 1, isDefault: false, testOnly: true, state: StateActive}
+)
+
+var formatVersions = []*FormatVersion{Format0, Format1}
 
 // The registered wrap suites.
 var (
@@ -21,8 +31,8 @@ var (
 	WrapMLKEM1024P384PSK = &WrapSuite{id: 0x0002, name: "MLKEM1024-P384-PSK", kem: 0x0051, kdf: 0x0002, aead: 0x0002, psk: true, encLength: 1665, publicKeyLength: 1665, privateKeyLength: 32, sealedDEKLength: 48, securityClass: 5, isDefault: false, testOnly: false, state: StateActive}
 	// WrapMLKEM1024Base is W-0x0003 MLKEM1024-BASE. CNSA 2.0 profile: pure ML-KEM-1024. No classical hedge.
 	WrapMLKEM1024Base = &WrapSuite{id: 0x0003, name: "MLKEM1024-BASE", kem: 0x0042, kdf: 0x0002, aead: 0x0002, psk: false, encLength: 1568, publicKeyLength: 1568, privateKeyLength: 64, sealedDEKLength: 48, securityClass: 5, isDefault: false, testOnly: false, state: StateActive}
-	// WrapTestMLKEM768P256Base is W-0x8001 TEST-MLKEM768-P256-BASE. Test only and deliberately weaker (ADR 0027). Experimental range: refused by default policy. To be withdrawn in v0.2 through the emergency path.
-	WrapTestMLKEM768P256Base = &WrapSuite{id: 0x8001, name: "TEST-MLKEM768-P256-BASE", kem: 0x0050, kdf: 0x0001, aead: 0x0001, psk: false, encLength: 1153, publicKeyLength: 1249, privateKeyLength: 32, sealedDEKLength: 48, securityClass: 3, isDefault: false, testOnly: true, state: StateActive}
+	// WrapTestMLKEM768P256Base is W-0x8001 TEST-MLKEM768-P256-BASE. Test only and deliberately weaker (ADR 0027). Experimental range. Withdrawn in 0.2 through the emergency path (ADR 0041): only the upgrade source policy reads it; upgrade runners re-wrap it first.
+	WrapTestMLKEM768P256Base = &WrapSuite{id: 0x8001, name: "TEST-MLKEM768-P256-BASE", kem: 0x0050, kdf: 0x0001, aead: 0x0001, psk: false, encLength: 1153, publicKeyLength: 1249, privateKeyLength: 32, sealedDEKLength: 48, securityClass: 3, isDefault: false, testOnly: true, state: StateWithdrawn}
 )
 
 var wrapSuites = []*WrapSuite{WrapMLKEM1024P384Base, WrapMLKEM1024P384PSK, WrapMLKEM1024Base, WrapTestMLKEM768P256Base}

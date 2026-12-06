@@ -20,9 +20,11 @@ import (
 type Encryptor struct {
 	keys         KeyProvider
 	recipients   []KeyID // sorted
+	format       *FormatVersion
 	content      *ContentSuite
 	chunkSizeExp int
 	signer       KeyID
+	extensions   []extension // raw extensions to write (re-encrypt copies the source's)
 	hooks        *hooks
 }
 
@@ -42,6 +44,16 @@ func WithChunkSizeExp(exp int) EncryptOption {
 func WithContentSuite(s *ContentSuite) EncryptOption {
 	return func(e *Encryptor) error {
 		e.content = s
+		return nil
+	}
+}
+
+// WithFormatVersion sets the format version to write (default: the registry's
+// default, format 0). The writer rules apply (spec section 7.1): format 1 is
+// test-only until 1.0 (ADR 0039), so production writers refuse it.
+func WithFormatVersion(f *FormatVersion) EncryptOption {
+	return func(e *Encryptor) error {
+		e.format = f
 		return nil
 	}
 }
@@ -73,7 +85,7 @@ func NewEncryptor(keys KeyProvider, recipients []KeyID, opts ...EncryptOption) (
 	if err != nil {
 		return nil, err
 	}
-	e := &Encryptor{keys: keys, recipients: ids, content: defaultContentSuite()}
+	e := &Encryptor{keys: keys, recipients: ids, format: defaultFormatVersion(), content: defaultContentSuite()}
 	e.chunkSizeExp = e.content.chunkSizeExpDefault
 	for _, o := range opts {
 		if err := o(e); err != nil {
@@ -82,6 +94,9 @@ func NewEncryptor(keys KeyProvider, recipients []KeyID, opts ...EncryptOption) (
 	}
 	if !slicesContainsContent(e.content) {
 		return nil, errors.New("post: not a registered content suite")
+	}
+	if !isRegisteredFormat(e.format) {
+		return nil, errors.New("post: not a registered format version")
 	}
 	if e.chunkSizeExp < e.content.chunkSizeExpMin || e.chunkSizeExp > e.content.chunkSizeExpMax {
 		return nil, fmt.Errorf("post: %v allows chunk size exponents %d to %d", e.content,
@@ -111,6 +126,9 @@ type written struct {
 // and builds the header.
 func (e *Encryptor) prepare() (*written, error) {
 	cs := e.content
+	if err := checkFormatWritable(e.format, e.hooks); err != nil {
+		return nil, err
+	}
 	if err := checkWritable(cs.id, cs.state, cs.testOnly, e.hooks, cs); err != nil {
 		return nil, err
 	}
@@ -136,8 +154,9 @@ func (e *Encryptor) prepare() (*written, error) {
 		return nil, errors.New("post: the random source failed")
 	}
 
-	h := &header{formatMajor: formatMajor, content: cs, objectID: objectID, chunkSizeExp: uint8(e.chunkSizeExp)}
-	if e.hooks != nil {
+	h := &header{format: e.format, content: cs, objectID: objectID, chunkSizeExp: uint8(e.chunkSizeExp)}
+	h.extensions = e.extensions
+	if h.extensions == nil && e.hooks != nil {
 		h.extensions = e.hooks.extensions
 	}
 	hOC := objectContextHash(objectContext(cs.id, objectID, h.chunkSizeExp))
@@ -148,7 +167,7 @@ func (e *Encryptor) prepare() (*written, error) {
 		h.sigSuite, h.signerKeyID = signer.Suite(), signer.KeyID()
 	}
 	head := encodeHead(h)
-	kHdr := headerKey(dek, objectID, formatMajor, cs.headerMACLength)
+	kHdr := headerKey(dek, objectID, e.format.major, cs.headerMACLength)
 	header := append(head, headerMAC(kHdr, head)...)
 	clear0(kHdr)
 	if len(header) > maxHeaderLength {
@@ -173,7 +192,7 @@ func (e *Encryptor) Encrypt(dst io.Writer) (io.WriteCloser, error) {
 		return nil, err
 	}
 	bw := &bodyWriter{dst: dst, aead: w.aead, hOC: w.hOC, chunkSize: 1 << e.chunkSizeExp,
-		maxChunks: e.content.maxChunks, header: w.header, signer: w.signer}
+		maxChunks: e.content.maxChunks, header: w.header, signer: w.signer, major: e.format.major}
 	if w.signer != nil {
 		bw.bodyHash = sha512.New384()
 	}
@@ -210,6 +229,7 @@ type bodyWriter struct {
 	out       []byte
 	header    []byte
 	signer    *SignerPrivateKey
+	major     uint16 // format_major, for the signature context
 	bodyHash  hash.Hash
 	closed    bool
 	err       error
@@ -256,6 +276,16 @@ func (w *bodyWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// abort erases the buffered plaintext and fails the writer for good, so that
+// no final chunk is ever written (re-encrypt after a source failure).
+func (w *bodyWriter) abort(err error) {
+	clear(w.buf)
+	w.buf = w.buf[:0]
+	if w.err == nil {
+		w.err = err
+	}
+}
+
 // Close writes the final chunk and, for a signed object, the signature.
 func (w *bodyWriter) Close() error {
 	if w.err != nil {
@@ -272,7 +302,7 @@ func (w *bodyWriter) Close() error {
 	if w.signer != nil {
 		hh := sha512.Sum384(w.header)
 		msg := append(hh[:], w.bodyHash.Sum(nil)...)
-		sig, err := w.signer.key.Sign(nil, msg, &mldsa.Options{Context: signatureContext(formatMajor)})
+		sig, err := w.signer.key.Sign(nil, msg, &mldsa.Options{Context: signatureContext(w.major)})
 		if err != nil {
 			w.err = errors.New("post: signing failed")
 			return w.err

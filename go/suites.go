@@ -7,7 +7,8 @@ import "fmt"
 
 //go:generate go run ./internal/cmd/genregistry -registry ../registry/post-registry.json -out registry_gen.go
 
-// SuiteState is the lifecycle state of a registered suite (spec section 11.3).
+// SuiteState is the lifecycle state of a registered suite or format version
+// (spec section 11.3).
 type SuiteState uint8
 
 // The lifecycle states.
@@ -39,6 +40,65 @@ func (s SuiteState) String() string {
 // 0x8000 to 0xfeff (spec section 11.1).
 func isExperimentalID(id uint16) bool {
 	return id >= 0x8000 && id <= 0xfeff
+}
+
+// FormatVersion is a registered format_major value (spec section 5.12, ADR
+// 0039). Format versions have a lifecycle like suites. The values are
+// generated from the registry.
+type FormatVersion struct {
+	major     uint16
+	isDefault bool
+	testOnly  bool
+	state     SuiteState
+}
+
+// Major returns the format_major value.
+func (f *FormatVersion) Major() uint16 { return f.major }
+
+// IsDefault reports whether writers produce this format version by default.
+func (f *FormatVersion) IsDefault() bool { return f.isDefault }
+
+// IsTestOnly reports whether the format version may only be written by test
+// builds (format 1 until 1.0, ADR 0039).
+func (f *FormatVersion) IsTestOnly() bool { return f.testOnly }
+
+// State returns the format version's lifecycle state.
+func (f *FormatVersion) State() SuiteState { return f.state }
+
+func (f *FormatVersion) String() string { return fmt.Sprintf("format %d", f.major) }
+
+// FormatVersionByMajor returns the registered format version with this
+// format_major.
+func FormatVersionByMajor(major uint16) (*FormatVersion, bool) {
+	for _, f := range formatVersions {
+		if f.major == major {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
+// isRegisteredFormat reports whether f is one of the registry's format
+// versions (not nil, and not a zero FormatVersion made outside the registry).
+func isRegisteredFormat(f *FormatVersion) bool {
+	if f == nil {
+		return false
+	}
+	r, ok := FormatVersionByMajor(f.major)
+	return ok && r == f
+}
+
+// FormatVersions returns every registered format version, in registry order.
+func FormatVersions() []*FormatVersion { return append([]*FormatVersion(nil), formatVersions...) }
+
+// defaultFormatVersion returns the format version writers produce by default.
+func defaultFormatVersion() *FormatVersion {
+	for _, f := range formatVersions {
+		if f.isDefault {
+			return f
+		}
+	}
+	panic("post: the registry has no default format version")
 }
 
 // WrapSuite is a registered wrap suite: how the DEK is sealed to one

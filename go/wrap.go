@@ -25,8 +25,17 @@ type hooks struct {
 	// Both nil means randomized encapsulation.
 	ikmE        func() ([]byte, error)
 	mlkemDerand hpkepsk.MLKEMEncapsulateDerand
-	// allowTestOnly lets writers use test-only and experimental suites.
+	// allowTestOnly lets writers use test-only and experimental suites and
+	// test-only format versions.
 	allowTestOnly bool
+	// allowTestOnlyFormats lets writers use test-only format versions only
+	// (format 1 until 1.0, ADR 0039). It is the one switch that tools inside
+	// this module can reach, through internal/preview.
+	allowTestOnlyFormats bool
+	// allowAnyState lets writers use any registered suite or format version
+	// whatever its state (and test-only ones), to produce fixtures such as
+	// W-0x8001 objects after its withdrawal (ADR 0041).
+	allowAnyState bool
 	// extensions are raw content-header extensions to write.
 	extensions []extension
 }
@@ -38,16 +47,38 @@ func (h *hooks) randomReader() io.Reader {
 	return rand.Reader
 }
 
-func (h *hooks) testOnlyAllowed() bool { return h != nil && h.allowTestOnly }
+func (h *hooks) testOnlyAllowed() bool { return h != nil && (h.allowTestOnly || h.allowAnyState) }
 
-// checkWritable applies the writer rule of spec section 7.1: writers produce
-// only Active suites, and test-only or experimental suites only in tests.
+func (h *hooks) testOnlyFormatsAllowed() bool {
+	return h.testOnlyAllowed() || (h != nil && h.allowTestOnlyFormats)
+}
+
+func (h *hooks) anyStateAllowed() bool { return h != nil && h.allowAnyState }
+
+// checkWritable applies the writer rule of spec section 7.1 to a suite:
+// writers produce only Active suites, and test-only or experimental suites
+// only in tests (ADR 0036).
 func checkWritable(id uint16, state SuiteState, testOnly bool, h *hooks, what fmt.Stringer) error {
-	if state != StateActive {
+	if state != StateActive && !h.anyStateAllowed() {
 		return fmt.Errorf("post: %v is %v; writers produce only Active suites", what, state)
 	}
 	if (testOnly || isExperimentalID(id)) && !h.testOnlyAllowed() {
 		return fmt.Errorf("post: %v is test only", what)
+	}
+	return nil
+}
+
+// checkFormatWritable applies the writer rule to a format version (spec
+// section 7.1, ADR 0039): Active, and test-only versions only in tests.
+func checkFormatWritable(f *FormatVersion, h *hooks) error {
+	if !isRegisteredFormat(f) {
+		return errors.New("post: not a registered format version")
+	}
+	if f.state != StateActive && !h.anyStateAllowed() {
+		return fmt.Errorf("post: %v is %v; writers produce only Active format versions", f, f.state)
+	}
+	if f.testOnly && !h.testOnlyFormatsAllowed() {
+		return fmt.Errorf("post: %v is test only", f)
 	}
 	return nil
 }

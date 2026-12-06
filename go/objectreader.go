@@ -98,7 +98,7 @@ func openObject(src io.Reader, keys KeyProvider, policy Policy) (*objectReader, 
 			clear0(d)
 			continue
 		}
-		kHdr := headerKey(d, h.objectID, h.formatMajor, cs.headerMACLength)
+		kHdr := headerKey(d, h.objectID, h.format.major, cs.headerMACLength)
 		ok := hmac.Equal(headerMAC(kHdr, head), h.mac)
 		clear0(kHdr)
 		if ok {
@@ -202,7 +202,7 @@ func (r *objectReader) next() (pt, wire []byte, final bool, err error) {
 		if r.verifyKey != nil {
 			hh := sha512.Sum384(r.h.raw)
 			msg := append(hh[:], r.bodyHash.Sum(nil)...)
-			opts := &mldsa.Options{Context: signatureContext(r.h.formatMajor)}
+			opts := &mldsa.Options{Context: signatureContext(r.h.format.major)}
 			if mldsa.Verify(r.verifyKey.key, msg, footer, opts) != nil {
 				clear(r.pt)
 				return nil, nil, false, r.fail(ErrAuthentication)

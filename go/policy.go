@@ -10,9 +10,10 @@ import "slices"
 // from DefaultPolicy or another preset: the zero Policy accepts nothing.
 //
 // Every policy enforces that all stanzas have the same security class, that
-// the content suite, every wrap suite and any signature suite pass the state,
-// experimental-range, minimum-class and allowed-set checks, and that a
-// required signature is present. Policies can narrow the limits of spec
+// the format version passes the state check, that the content suite, every
+// wrap suite and any signature suite pass the state, experimental-range,
+// minimum-class and allowed-set checks, and that a required signature is
+// present. Policies can narrow the limits of spec
 // section 5.10 but not widen them.
 type Policy struct {
 	states            uint8 // bit (1 << state)
@@ -34,8 +35,9 @@ func stateBits(states ...SuiteState) uint8 {
 	return b
 }
 
-// DefaultPolicy accepts Active and Deprecated suites of security class 5, no
-// experimental IDs, and does not require a signature (ADR 0032).
+// DefaultPolicy accepts Active and Deprecated suites of security class 5 and
+// Active and Deprecated format versions, no experimental IDs, and does not
+// require a signature (ADR 0032).
 func DefaultPolicy() Policy {
 	return Policy{
 		states:          stateBits(StateActive, StateDeprecated),
@@ -60,8 +62,8 @@ func CNSAPolicy() Policy {
 }
 
 // UpgradeSourcePolicy is the upgrade tool's source policy: every known suite
-// in a released state (Active, Deprecated, Retired, Withdrawn; not
-// Proposed), experimental IDs included, any security class.
+// and format version in a released state (Active, Deprecated, Retired,
+// Withdrawn; not Proposed), experimental IDs included, any security class.
 func UpgradeSourcePolicy() Policy {
 	return DefaultPolicy().
 		WithAllowedStates(StateActive, StateDeprecated, StateRetired, StateWithdrawn).
@@ -85,7 +87,8 @@ func PolicyByName(name string) (Policy, bool) {
 	return Policy{}, false
 }
 
-// WithAllowedStates returns p accepting suites in exactly these states.
+// WithAllowedStates returns p accepting suites and format versions in exactly
+// these states.
 func (p Policy) WithAllowedStates(states ...SuiteState) Policy {
 	p.states = stateBits(states...)
 	return p
@@ -169,6 +172,9 @@ func (p Policy) suiteOK(id uint16, state SuiteState, class int, allowed []uint16
 
 // check returns ErrPolicy if p refuses the (well-formed) header.
 func (p Policy) check(h *header) error {
+	if p.states&(1<<h.format.state) == 0 {
+		return ErrPolicy // the format version's state (spec section 11.3)
+	}
 	cs := h.content
 	if !p.suiteOK(cs.id, cs.state, cs.securityClass, p.content) {
 		return ErrPolicy
