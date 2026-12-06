@@ -20,3 +20,5 @@ Phase reports and the evidence behind them.
   for Phase 3.
 - [`phase3-plan.md`](phase3-plan.md): the scope and gate of Phase 3 (upgrades,
   the emergency path, the upgrade runner and the drill).
+- [`phase3-report.md`](phase3-report.md): what Phase 3 built, the gate, the
+  reviews and the maintainer's decisions, and open issues for Phase 4.
