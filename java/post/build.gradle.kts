@@ -125,7 +125,11 @@ val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
     description = "Fuzzes with Jazzer (-PfuzzTarget, default HeaderParserFuzzTarget; -PfuzzSeconds, default 60)."
     classpath = fuzz.runtimeClasspath
     mainClass = "com.code_intelligence.jazzer.Jazzer"
-    // Keep the JVM heap well under libFuzzer's RSS limit, or garbage alone trips it.
+    // The heap limit bounds the target's memory: running out of it is an
+    // OutOfMemoryError, which Jazzer reports as a finding. libFuzzer's own RSS
+    // check is off (-rss_limit_mb=0): on Linux a forked process starts with its
+    // parent's peak RSS, so under a long-running Gradle daemon (2.4 GB, say) it
+    // killed the fuzzer at start-up although the target used about 1 GB.
     maxHeapSize = "1g"
     val seconds = providers.gradleProperty("fuzzSeconds").orElse("60")
     val target = providers.gradleProperty("fuzzTarget").orElse("HeaderParserFuzzTarget")
@@ -140,7 +144,7 @@ val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
             "--reproducer_path=" + fuzzDir.get().asFile.absolutePath,
             "-artifact_prefix=" + fuzzDir.get().asFile.absolutePath + "/",
             "-max_total_time=" + seconds.get(),
-            "-rss_limit_mb=2048",
+            "-rss_limit_mb=0",
             fuzzDir.get().dir("corpus-" + target.get()).asFile.absolutePath,
         )
         if (target.get() == "HeaderParserFuzzTarget") {
