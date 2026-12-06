@@ -3,31 +3,41 @@
 
 //! The Rust side of the cross-language interop matrix (`tools/interop`,
 //! ADR 0035). It uses only the public API of `post-envelope`, with
-//! production randomness, and the test keys of `vectors/keys.json`.
+//! production randomness, and the test keys of `vectors/keys.json`. It
+//! writes format 1 through the `unstable-format-1` feature (ADR 0042).
 //!
 //! ```text
-//! post-interop encrypt --keys K --cases C --out DIR
-//! post-interop rewrap  --keys K --cases C --in DIR --out DIR
-//! post-interop decrypt --keys K --cases C --set encrypt|rewrap --in DIR
+//! post-interop encrypt   --keys K --cases C --out DIR
+//! post-interop rewrap    --keys K --cases C --in DIR --out DIR
+//! post-interop transform --keys K --cases C --in DIR --out DIR
+//! post-interop reencrypt --keys K --cases C --in DIR --out DIR
+//! post-interop decrypt   --keys K --cases C --set encrypt|rewrap|transform|reencrypt --in DIR
+//! post-interop digest    --keys K --decrypt-with NAME,... --policy POLICY --in DIR
 //! ```
 //!
-//! Every command prints one JSON line per case,
-//! `{"name":...,"result":...}`, in case order, and exits with status 0 if
-//! every result is `ok`, 1 otherwise, 2 on a usage error. See
+//! Every command prints one JSON line per case (or file, for `digest`),
+//! `{"name":...,"result":...}`, in order, and exits with status 0 if every
+//! result is `ok`, 1 otherwise, 2 on a usage error. See
 //! `tools/interop/README.md` for the contract.
 
 use post_envelope::{
-    ConfigError, Decryptor, Encryptor, Error, KeyId, LocalKeyProvider, Policy, PreSharedKey,
-    RecipientPrivateKey, SignatureSuite, SignerPrivateKey, Upgrader, WrapSuite,
+    ConfigError, Decryptor, Encryptor, Error, FormatVersion, KeyId, LocalKeyProvider, Policy,
+    PreSharedKey, RecipientPrivateKey, SignatureSuite, SignerPrivateKey, Upgrader, WrapSuite,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: post-interop encrypt|rewrap|decrypt --keys FILE --cases FILE \
-                     [--in DIR] [--out DIR] [--set encrypt|rewrap]";
+const USAGE: &str = "usage: post-interop encrypt|rewrap|transform|reencrypt|decrypt \
+                     --keys FILE --cases FILE [--in DIR] [--out DIR] \
+                     [--set encrypt|rewrap|transform|reencrypt]\n       \
+                     post-interop digest --keys FILE --decrypt-with NAME,... --policy NAME \
+                     --in DIR";
+
+const UPGRADES: [&str; 3] = ["rewrap", "transform", "reencrypt"];
 
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
@@ -70,6 +80,21 @@ fn names(v: &Value, key: &str) -> Result<Vec<String>, Setup> {
                 .ok_or_else(|| Setup(format!("`{key}`: not a name")))
         })
         .collect()
+}
+
+fn small(v: &Value, key: &str) -> Result<u8, Setup> {
+    v[key]
+        .as_u64()
+        .and_then(|e| u8::try_from(e).ok())
+        .ok_or_else(|| Setup(format!("`{key}` is not a small integer")))
+}
+
+fn format_version(v: &Value, key: &str) -> Result<FormatVersion, Setup> {
+    v[key]
+        .as_u64()
+        .and_then(|m| u16::try_from(m).ok())
+        .and_then(FormatVersion::from_major)
+        .ok_or_else(|| Setup(format!("`{key}` is not a registry format version")))
 }
 
 fn suite_id(v: &Value, key: &str) -> Result<u16, Setup> {
@@ -141,6 +166,10 @@ impl Keys {
         })
     }
 
+    fn key_ids(&self, names: &[String]) -> Result<Vec<KeyId>, Setup> {
+        names.iter().map(|n| self.key_id(n)).collect()
+    }
+
     /// A key provider holding the named keys (and each PSK recipient's PSK).
     fn provider(&self, names: &[String]) -> Result<LocalKeyProvider, Setup> {
         let mut p = LocalKeyProvider::new();
@@ -190,6 +219,16 @@ fn emit(results: &mut Vec<bool>, name: &str, result: &str) {
     results.push(result == "ok");
 }
 
+fn write_result(path: &Path, object: std::io::Result<Vec<u8>>) -> &'static str {
+    match object {
+        Err(e) => result_of_io(&e),
+        Ok(object) => match std::fs::write(path, object) {
+            Ok(()) => "ok",
+            Err(_) => "error",
+        },
+    }
+}
+
 fn encrypt(keys: &Keys, all: &Value, out: &Path, results: &mut Vec<bool>) -> Result<(), Setup> {
     std::fs::create_dir_all(out)
         .map_err(|e| Setup(format!("cannot create {}: {e}", out.display())))?;
@@ -200,71 +239,88 @@ fn encrypt(keys: &Keys, all: &Value, out: &Path, results: &mut Vec<bool>) -> Res
         let mut held = recipients.clone();
         held.extend(signer.clone());
         let provider = keys.provider(&held)?;
-        let exp = c["chunk_size_exp"]
-            .as_u64()
-            .and_then(|e| u8::try_from(e).ok());
         let len = c["plaintext_length"]
             .as_u64()
             .ok_or_else(|| Setup("plaintext_length".into()))?;
         let mut builder = Encryptor::builder()
-            .recipients(
-                recipients
-                    .iter()
-                    .map(|n| keys.key_id(n))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .chunk_size_exp(exp.ok_or_else(|| Setup("chunk_size_exp".into()))?);
+            .recipients(keys.key_ids(&recipients)?)
+            .chunk_size_exp(small(c, "chunk_size_exp")?);
         if let Some(s) = &signer {
             builder = builder.signer(keys.key_id(s)?);
         }
         let result = match builder.build(&provider) {
             Err(_) => "error",
-            Ok(enc) => match enc.encrypt(&plaintext(len)) {
-                Err(e) => result_of_io(&e),
-                Ok(object) => match std::fs::write(out.join(format!("{name}.post")), object) {
-                    Ok(()) => "ok",
-                    Err(_) => "error",
-                },
-            },
+            Ok(enc) => write_result(
+                &out.join(format!("{name}.post")),
+                enc.encrypt(&plaintext(len)),
+            ),
         };
         emit(results, name, result);
     }
     Ok(())
 }
 
-fn rewrap(
+/// Re-wrap, header transform or re-encrypt every case of the set.
+fn upgrade(
     keys: &Keys,
     all: &Value,
+    operation: &str,
     input: &Path,
     out: &Path,
     results: &mut Vec<bool>,
 ) -> Result<(), Setup> {
     std::fs::create_dir_all(out)
         .map_err(|e| Setup(format!("cannot create {}: {e}", out.display())))?;
-    for c in cases(all, "rewrap")? {
+    for c in cases(all, operation)? {
         let name = string(c, "name")?;
         let Ok(source) = std::fs::read(input.join(format!("{}.post", string(c, "source")?))) else {
             emit(results, name, "missing");
             continue;
         };
-        let new_recipients = names(c, "new_recipients")?;
+        let new_recipients = if c["new_recipients"].is_null() {
+            Vec::new()
+        } else {
+            names(c, "new_recipients")?
+        };
         let signer = optional_signer(c);
         let mut held = names(c, "source_decrypt_with")?;
         held.extend(new_recipients.clone());
         held.extend(signer.clone());
-        let upgrader = Upgrader::new(keys.provider(&held)?)
-            .with_source_policy(policy(string(c, "source_policy")?)?);
-        let ids = new_recipients
-            .iter()
-            .map(|n| keys.key_id(n))
-            .collect::<Result<Vec<_>, _>>()?;
+        let provider = keys.provider(&held)?;
+        let upgrader =
+            Upgrader::new(&provider).with_source_policy(policy(string(c, "source_policy")?)?);
         let signer_id = signer.as_deref().map(|s| keys.key_id(s)).transpose()?;
-        let result = match upgrader.rewrap_to_vec(&source, &ids, signer_id.as_ref()) {
-            Err(e) => result_of_io(&e),
-            Ok(object) => match std::fs::write(out.join(format!("{name}.post")), object) {
-                Ok(()) => "ok",
-                Err(_) => "error",
-            },
+        let path = out.join(format!("{name}.post"));
+        let result = match operation {
+            "rewrap" => write_result(
+                &path,
+                upgrader.rewrap_to_vec(
+                    &source,
+                    &keys.key_ids(&new_recipients)?,
+                    signer_id.as_ref(),
+                ),
+            ),
+            "transform" => write_result(
+                &path,
+                upgrader.transform_to_vec(
+                    &source,
+                    format_version(c, "target_format_major")?,
+                    signer_id.as_ref(),
+                ),
+            ),
+            _ => {
+                let mut builder = Encryptor::builder()
+                    .recipients(keys.key_ids(&new_recipients)?)
+                    .chunk_size_exp(small(c, "chunk_size_exp")?)
+                    .format_version(format_version(c, "target_format_major")?);
+                if let Some(s) = signer_id {
+                    builder = builder.signer(s);
+                }
+                match builder.build(&provider) {
+                    Err(_) => "error",
+                    Ok(target) => write_result(&path, upgrader.reencrypt_to_vec(&source, &target)),
+                }
+            }
         };
         emit(results, name, result);
     }
@@ -322,13 +378,56 @@ fn decrypt(
     Ok(())
 }
 
+/// Decrypts every regular file in `input`, in name order, and prints the
+/// SHA-256 of each plaintext (used by the upgrade drill).
+fn digest(
+    keys: &Keys,
+    held: &[String],
+    policy_name: &str,
+    input: &Path,
+    results: &mut Vec<bool>,
+) -> Result<(), Setup> {
+    let decryptor = Decryptor::with_policy(keys.provider(held)?, policy(policy_name)?);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(input)
+        .map_err(|e| Setup(format!("cannot read {}: {e}", input.display())))?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    for path in files {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let line = match std::fs::read(&path) {
+            Err(_) => serde_json::json!({ "name": name, "result": "error" }),
+            Ok(object) => match decryptor.decrypt(&object) {
+                Err(e) => serde_json::json!({ "name": name, "result": e.vector_name() }),
+                Ok(pt) => {
+                    let sum: String = Sha256::digest(&pt)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    serde_json::json!({ "name": name, "result": "ok", "sha256": sum })
+                }
+            },
+        };
+        results.push(line["result"] == "ok");
+        println!("{line}");
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(command) = args.first() else {
         return usage();
     };
-    if !matches!(command.as_str(), "encrypt" | "rewrap" | "decrypt")
-        || !(args.len() - 1).is_multiple_of(2)
+    if !matches!(
+        command.as_str(),
+        "encrypt" | "rewrap" | "transform" | "reencrypt" | "decrypt" | "digest"
+    ) || !(args.len() - 1).is_multiple_of(2)
     {
         return usage();
     }
@@ -340,32 +439,49 @@ fn main() -> ExitCode {
         opts.insert(key, &pair[1]);
     }
     let path = |k: &str| opts.get(k).map(PathBuf::from);
-    let (Some(keys_path), Some(cases_path)) = (path("keys"), path("cases")) else {
+    let Some(keys_path) = path("keys") else {
         return usage();
     };
+    let cases_path = path("cases");
+    if command != "digest" && cases_path.is_none() {
+        return usage();
+    }
     let mut results = Vec::new();
     let mut run = || -> Result<(), Setup> {
         let keys = Keys::load(&keys_path)?;
-        let all = read_json(&cases_path)?;
+        let input = path("in");
+        if command == "digest" {
+            let (Some(input), Some(held), Some(policy_name)) =
+                (input, opts.get("decrypt-with"), opts.get("policy"))
+            else {
+                return Err(Setup(USAGE.into()));
+            };
+            let held: Vec<String> = held
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            return digest(&keys, &held, policy_name, &input, &mut results);
+        }
+        let all = read_json(cases_path.as_ref().ok_or_else(|| Setup(USAGE.into()))?)?;
         match command.as_str() {
             "encrypt" => {
                 let out = path("out").ok_or_else(|| Setup(USAGE.into()))?;
                 encrypt(&keys, &all, &out, &mut results)
             }
-            "rewrap" => {
-                let (input, out) = (path("in"), path("out"));
-                let (Some(input), Some(out)) = (input, out) else {
-                    return Err(Setup(USAGE.into()));
-                };
-                rewrap(&keys, &all, &input, &out, &mut results)
-            }
-            _ => {
+            "decrypt" => {
                 let set = opts.get("set").copied().unwrap_or("");
-                let input = path("in").ok_or_else(|| Setup(USAGE.into()))?;
-                if set != "encrypt" && set != "rewrap" {
+                let input = input.ok_or_else(|| Setup(USAGE.into()))?;
+                if set != "encrypt" && !UPGRADES.contains(&set) {
                     return Err(Setup(USAGE.into()));
                 }
                 decrypt(&keys, &all, set, &input, &mut results)
+            }
+            operation => {
+                let (Some(input), Some(out)) = (input, path("out")) else {
+                    return Err(Setup(USAGE.into()));
+                };
+                upgrade(&keys, &all, operation, &input, &out, &mut results)
             }
         }
     };
