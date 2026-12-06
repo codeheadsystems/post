@@ -102,8 +102,12 @@ public final class Encryptor {
             }
             bodyKey = KeySchedule.bodyKey(dek, objectId, contentSuite.id(), contentSuite.bodyKeyLength());
             ChunkCipher cipher = new ChunkCipher(bodyKey, objectContextHash, contentSuite.tagLength());
-
-            sink.write(header);
+            try {
+                sink.write(header);
+            } catch (IOException | RuntimeException e) {
+                cipher.destroy();
+                throw e;
+            }
             return new EncryptingOutputStream(sink, cipher, 1 << chunkSizeExp, contentSuite.maxChunks(),
                     signerKey,
                     signerKey == null ? null : Wire.signatureContext(format.major()),

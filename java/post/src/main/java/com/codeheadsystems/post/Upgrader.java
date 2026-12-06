@@ -170,8 +170,11 @@ public final class Upgrader {
             try {
                 ObjectReader.Chunk chunk;
                 while ((chunk = reader.next()) != null) {
-                    out.write(chunk.plaintext());
-                    Bytes.zero(chunk.plaintext());
+                    try {
+                        out.write(chunk.plaintext());
+                    } finally {
+                        Bytes.zero(chunk.plaintext());
+                    }
                 }
                 out.close(); // the final chunk and signature, now that the source has authenticated
                 complete = true;
