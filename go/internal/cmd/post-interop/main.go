@@ -4,20 +4,26 @@
 // Command post-interop is the Go side of the cross-language interop matrix
 // (ADR 0035, tools/interop/README.md). It uses the public API of package post
 // with production randomness and the test keys of vectors/keys.json; it is
-// internal to the module and never part of the published library.
+// internal to the module and never part of the published library. It writes
+// the test-only format 1 (ADR 0039) through internal/preview, the switch only
+// code inside this module can reach.
 //
-//	post-interop encrypt --keys K --cases C --out DIR
-//	post-interop rewrap  --keys K --cases C --in DIR --out DIR
-//	post-interop decrypt --keys K --cases C --set encrypt|rewrap --in DIR
+//	post-interop encrypt   --keys K --cases C --out DIR
+//	post-interop rewrap    --keys K --cases C --in DIR --out DIR
+//	post-interop transform --keys K --cases C --in DIR --out DIR
+//	post-interop reencrypt --keys K --cases C --in DIR --out DIR
+//	post-interop decrypt   --keys K --cases C --set encrypt|rewrap|transform|reencrypt --in DIR
+//	post-interop digest    --keys K --decrypt-with NAME,... --policy P --in DIR
 //
-// Every command prints one JSON line per case, {"name":...,"result":...}, and
-// exits with status 0 if every result is "ok", 1 otherwise, 2 on a usage
+// Every command prints one JSON line per case (or file), with a "result",
+// and exits with status 0 if every result is "ok", 1 otherwise, 2 on a usage
 // error.
 package main
 
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,9 +32,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 
 	post "github.com/wolpert/post/go"
+	"github.com/wolpert/post/go/internal/preview"
 )
 
 type keyEntry struct {
@@ -51,28 +60,48 @@ type encryptCase struct {
 	Policy          string   `json:"policy"`
 }
 
-type rewrapCase struct {
+// upgradeCase is a rewrap, transform or reencrypt case; each operation uses
+// the fields it needs.
+type upgradeCase struct {
 	Name              string   `json:"name"`
 	Source            string   `json:"source"`
 	SourceDecryptWith []string `json:"source_decrypt_with"`
 	SourcePolicy      string   `json:"source_policy"`
 	NewRecipients     []string `json:"new_recipients"`
+	TargetFormatMajor *int     `json:"target_format_major"`
+	ChunkSizeExp      *int     `json:"chunk_size_exp"`
 	Signer            *string  `json:"signer"`
 	DecryptWith       []string `json:"decrypt_with"`
 	Policy            string   `json:"policy"`
 }
 
 type casesFile struct {
-	Format  string        `json:"format"`
-	Version int           `json:"version"`
-	Encrypt []encryptCase `json:"encrypt"`
-	Rewrap  []rewrapCase  `json:"rewrap"`
+	Format    string        `json:"format"`
+	Version   int           `json:"version"`
+	Encrypt   []encryptCase `json:"encrypt"`
+	Rewrap    []upgradeCase `json:"rewrap"`
+	Transform []upgradeCase `json:"transform"`
+	Reencrypt []upgradeCase `json:"reencrypt"`
+}
+
+func (c casesFile) upgrades(set string) []upgradeCase {
+	switch set {
+	case "rewrap":
+		return c.Rewrap
+	case "transform":
+		return c.Transform
+	case "reencrypt":
+		return c.Reencrypt
+	}
+	return nil
 }
 
 type keyring map[string]*keyEntry
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: post-interop encrypt|rewrap|decrypt --keys FILE --cases FILE [--in DIR] [--out DIR] [--set encrypt|rewrap]")
+	fmt.Fprintln(os.Stderr, "usage: post-interop encrypt|rewrap|transform|reencrypt|decrypt|digest --keys FILE "+
+		"[--cases FILE] [--in DIR] [--out DIR] [--set encrypt|rewrap|transform|reencrypt] "+
+		"[--decrypt-with NAME,...] [--policy NAME]")
 	os.Exit(2)
 }
 
@@ -81,7 +110,9 @@ func main() {
 		usage()
 	}
 	cmd := os.Args[1]
-	if cmd != "encrypt" && cmd != "rewrap" && cmd != "decrypt" {
+	switch cmd {
+	case "encrypt", "rewrap", "transform", "reencrypt", "decrypt", "digest":
+	default:
 		usage()
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -91,7 +122,12 @@ func main() {
 	in := fs.String("in", "", "")
 	out := fs.String("out", "", "")
 	set := fs.String("set", "", "")
-	if err := fs.Parse(os.Args[2:]); err != nil || fs.NArg() != 0 || *keysPath == "" || *casesPath == "" {
+	decryptWith := fs.String("decrypt-with", "", "")
+	policyName := fs.String("policy", "", "")
+	if err := fs.Parse(os.Args[2:]); err != nil || fs.NArg() != 0 || *keysPath == "" {
+		usage()
+	}
+	if cmd != "digest" && *casesPath == "" {
 		usage()
 	}
 	keys, err := loadKeys(*keysPath)
@@ -100,9 +136,11 @@ func main() {
 		os.Exit(2)
 	}
 	var cases casesFile
-	if err := readJSON(*casesPath, &cases); err != nil || cases.Format != "post-interop-cases" {
-		fmt.Fprintln(os.Stderr, "post-interop: bad cases file:", err)
-		os.Exit(2)
+	if cmd != "digest" {
+		if err := readJSON(*casesPath, &cases); err != nil || cases.Format != "post-interop-cases" {
+			fmt.Fprintln(os.Stderr, "post-interop: bad cases file:", err)
+			os.Exit(2)
+		}
 	}
 	w := bufio.NewWriter(os.Stdout)
 	var ok bool
@@ -112,16 +150,30 @@ func main() {
 			usage()
 		}
 		ok = encryptAll(w, keys, cases, *out)
-	case "rewrap":
+	case "rewrap", "transform", "reencrypt":
 		if *in == "" || *out == "" {
 			usage()
 		}
-		ok = rewrapAll(w, keys, cases, *in, *out)
+		ok = upgradeAll(w, keys, cases, cmd, *in, *out)
 	case "decrypt":
-		if *in == "" || (*set != "encrypt" && *set != "rewrap") {
+		if *in == "" || (*set != "encrypt" && *set != "rewrap" && *set != "transform" && *set != "reencrypt") {
 			usage()
 		}
 		ok = decryptAll(w, keys, cases, *set, *in)
+	case "digest":
+		if *in == "" || *decryptWith == "" || *policyName == "" {
+			usage()
+		}
+		if _, known := post.PolicyByName(*policyName); !known {
+			usage()
+		}
+		held := strings.Split(*decryptWith, ",")
+		for _, n := range held {
+			if _, known := keys[n]; !known {
+				usage()
+			}
+		}
+		ok = digestAll(w, keys, held, *policyName, *in)
 	}
 	w.Flush()
 	if !ok {
@@ -262,6 +314,18 @@ func names(ids map[string]post.KeyID, list []string) []post.KeyID {
 	return out
 }
 
+// formatVersion returns the registered format version, or nil.
+func formatVersion(major *int) *post.FormatVersion {
+	if major == nil || *major < 0 || *major > 0xffff {
+		return nil
+	}
+	f, ok := post.FormatVersionByMajor(uint16(*major))
+	if !ok {
+		return nil
+	}
+	return f
+}
+
 func encryptAll(w io.Writer, keys keyring, cases casesFile, outDir string) bool {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, "post-interop:", err)
@@ -315,21 +379,21 @@ func encryptOne(keys keyring, c encryptCase, outDir string) string {
 	return "ok"
 }
 
-func rewrapAll(w io.Writer, keys keyring, cases casesFile, inDir, outDir string) bool {
+func upgradeAll(w io.Writer, keys keyring, cases casesFile, op, inDir, outDir string) bool {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, "post-interop:", err)
 		return false
 	}
 	allOK := true
-	for _, c := range cases.Rewrap {
-		r := rewrapOne(keys, c, inDir, outDir)
+	for _, c := range cases.upgrades(op) {
+		r := upgradeOne(keys, op, c, inDir, outDir)
 		allOK = allOK && r == "ok"
 		result(w, c.Name, r)
 	}
 	return allOK
 }
 
-func rewrapOne(keys keyring, c rewrapCase, inDir, outDir string) string {
+func upgradeOne(keys keyring, op string, c upgradeCase, inDir, outDir string) string {
 	src, err := os.Open(filepath.Join(inDir, c.Source+".post"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "missing"
@@ -353,8 +417,32 @@ func rewrapOne(keys keyring, c rewrapCase, inDir, outDir string) string {
 	if c.Signer != nil {
 		signer = ids[*c.Signer]
 	}
+	// The preview switch lets transform and re-encrypt write format 1.
+	u := preview.Upgrader(post.NewUpgrader(p).WithSourcePolicy(policy)).(*post.Upgrader)
+	in := bufio.NewReader(src)
 	var out bytes.Buffer
-	if err := post.NewUpgrader(p).WithSourcePolicy(policy).Rewrap(&out, bufio.NewReader(src), names(ids, c.NewRecipients), signer); err != nil {
+	switch op {
+	case "rewrap":
+		err = u.Rewrap(&out, in, names(ids, c.NewRecipients), signer)
+	case "transform":
+		target := formatVersion(c.TargetFormatMajor)
+		if target == nil {
+			return "error"
+		}
+		err = u.Transform(&out, in, target, signer)
+	case "reencrypt":
+		target := formatVersion(c.TargetFormatMajor)
+		if target == nil || c.ChunkSizeExp == nil {
+			return "error"
+		}
+		opts := []post.EncryptOption{post.WithChunkSizeExp(*c.ChunkSizeExp), post.WithFormatVersion(target),
+			preview.EncryptOption.(post.EncryptOption)}
+		if c.Signer != nil {
+			opts = append(opts, post.WithSigner(signer))
+		}
+		err = u.Reencrypt(&out, in, names(ids, c.NewRecipients), opts...)
+	}
+	if err != nil {
 		return errorResult(err)
 	}
 	if err := os.WriteFile(filepath.Join(outDir, c.Name+".post"), out.Bytes(), 0o644); err != nil {
@@ -380,7 +468,7 @@ func decryptAll(w io.Writer, keys keyring, cases casesFile, set, inDir string) b
 			items = append(items, item{c.Name, c.Policy, c.DecryptWith, c.Signer, c.PlaintextLength})
 		}
 	} else {
-		for _, c := range cases.Rewrap {
+		for _, c := range cases.upgrades(set) {
 			items = append(items, item{c.Name, c.Policy, c.DecryptWith, c.Signer, lengths[c.Source]})
 		}
 	}
@@ -431,4 +519,65 @@ func decryptOne(keys keyring, name, policyName string, decryptWith []string, sig
 		}
 	}
 	return "ok"
+}
+
+// digestAll decrypts every regular file in inDir, in name order, and prints
+// the SHA-256 of each plaintext (the upgrade drill compares them).
+func digestAll(w io.Writer, keys keyring, decryptWith []string, policyName, inDir string) bool {
+	entries, err := os.ReadDir(inDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "post-interop:", err)
+		return false
+	}
+	p, _, err := keys.provider(decryptWith...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "post-interop:", err)
+		return false
+	}
+	policy, _ := post.PolicyByName(policyName)
+	d := post.NewDecryptor(p).WithPolicy(policy)
+	var files []string
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+	allOK := true
+	for _, name := range files {
+		sum, r := digestOne(d, filepath.Join(inDir, name))
+		if r != "ok" {
+			allOK = false
+			result(w, name, r)
+			continue
+		}
+		line, _ := json.Marshal(struct {
+			Name   string `json:"name"`
+			Result string `json:"result"`
+			SHA256 string `json:"sha256"`
+		}{name, "ok", sum})
+		fmt.Fprintf(w, "%s\n", line)
+	}
+	return allOK
+}
+
+func digestOne(d *post.Decryptor, path string) (string, string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "error"
+	}
+	defer f.Close()
+	r, err := d.Decrypt(bufio.NewReader(f))
+	if err != nil {
+		return "", errorResult(err)
+	}
+	defer r.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", errorResult(err)
+	}
+	if !r.Complete() {
+		return "", "mismatch"
+	}
+	return hex.EncodeToString(h.Sum(nil)), "ok"
 }
