@@ -113,8 +113,12 @@ jobs:
       - run: cargo +1.96.0 clippy --all-targets --locked -- -D warnings
       - name: Test (vectors rebuilt byte for byte, providers, registry drift)
         run: cargo +1.96.0 test --locked
+      - name: The post runner's format 1 paths (unstable-format-1, ADR 0042)
+        run: |
+          cargo +1.96.0 clippy --all-targets --locked -p post-envelope -p post-cli --features post-cli/unstable-format-1 -- -D warnings
+          cargo +1.96.0 test --locked -p post-cli --features unstable-format-1
       - name: Minimum supported Rust version
-        run: cargo +1.88.0 test --locked -p post-envelope
+        run: cargo +1.88.0 test --locked -p post-envelope -p post-cli
       - name: Dependency licenses (ADR 0037)
         run: python3 ../tools/check-licenses.py
 
@@ -170,3 +174,30 @@ jobs:
           name: interop-results
           path: build/interop/results.json
           if-no-files-found: ignore
+
+  drill:
+    name: Upgrade drill (Phase 3)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: go/go.mod
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Run the drill
+        run: python3 tools/drill/run.py
+

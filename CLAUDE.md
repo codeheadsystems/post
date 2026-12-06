@@ -183,6 +183,8 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked             # vectors (rebuilt byte for byte), provider conformance, registry drift, API tests
 cargo run -p post-registry-gen  # after a registry change: rewrites post-envelope/src/registry.rs (commit it)
+cargo test --locked -p post-cli --features unstable-format-1   # the post runner's format 1 paths
+cargo build --release --locked -p post-cli --features unstable-format-1   # post, as the drill uses it
 mkdir -p fuzz/corpus/header_parser
 cargo +nightly fuzz run -O header_parser fuzz/corpus/header_parser ../java/post/src/fuzz/seeds -- -max_total_time=600
 cargo +nightly fuzz run -O -s none body_reader -- -max_total_time=180
@@ -191,11 +193,23 @@ cargo +nightly fuzz run -O -s none body_reader -- -max_total_time=180
 Every dependency is pinned with `=` and `Cargo.lock` is committed. After a
 dependency change, run `tools/check-licenses.py` (ADR 0037; CI runs it too).
 
-### Interop matrix
+The `post` command (`rust/post-cli`, ADR 0042) is the upgrade runner:
+`post inspect`, `post upgrade plan` and `post upgrade run`; see
+`rust/post-cli/README.md`. The `unstable-format-1` feature lets it write the
+test-only format 1 for the drill; it goes away at 1.0.
+
+### Interop matrix and upgrade drill
 
 `tools/interop/run.py` builds each library's interop tool and checks that
-every library reads every other library's objects (ADR 0035); see
-`tools/interop/README.md`. `--impls java,go` runs a subset.
+every library reads every other library's objects, and every library's
+re-wrap, header transform and re-encrypt output (ADR 0035); see
+`tools/interop/README.md`. `--impls java,go` and `--operations rewrap` run
+subsets.
+
+`tools/drill/run.py` is the upgrade drill (Phase 3): it builds a store of
+v0.1 objects from all three libraries and the vectors, upgrades it with
+`post` through interruptions and a resume, and checks that every library
+reads every object back unchanged. CI runs both.
 
 ## Repository map
 
