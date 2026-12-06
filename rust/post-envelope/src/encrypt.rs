@@ -414,7 +414,7 @@ impl Encryptor {
             chunk_size: 1usize << self.chunk_size_exp,
             max_chunks: cs.max_chunks(),
             index: 0,
-            pending: Vec::new(),
+            pending: Zeroizing::new(Vec::with_capacity(1usize << self.chunk_size_exp)),
             signing,
             randomness,
             failed: false,
@@ -557,7 +557,9 @@ pub struct EncryptingWriter<W: Write> {
     chunk_size: usize,
     max_chunks: u64,
     index: u64,
-    pending: Vec<u8>,
+    /// The plaintext of the chunk being filled: allocated once at the chunk
+    /// size and erased after each chunk is sealed and when dropped.
+    pending: Zeroizing<Vec<u8>>,
     signing: Option<Signing>,
     randomness: Randomness,
     failed: bool,
@@ -581,7 +583,7 @@ impl<W: Write> EncryptingWriter<W> {
         if let Some(s) = &mut self.signing {
             s.body_hash.update(&wire);
         }
-        self.pending.clear();
+        zeroize::Zeroize::zeroize(&mut *self.pending);
         self.index += 1;
         Ok(())
     }

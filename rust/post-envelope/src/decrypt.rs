@@ -24,7 +24,7 @@ pub(crate) struct Chunk {
     /// The chunk as on the wire: ciphertext and tag.
     pub(crate) wire: Vec<u8>,
     /// The verified plaintext.
-    pub(crate) plaintext: Vec<u8>,
+    pub(crate) plaintext: Zeroizing<Vec<u8>>,
     pub(crate) is_final: bool,
 }
 
@@ -312,7 +312,7 @@ impl<P: KeyProvider> Decryptor<P> {
         let inner = ObjectReader::open(input, &self.provider, &self.policy, false)?;
         Ok(DecryptingReader {
             inner,
-            out: Vec::new(),
+            out: Zeroizing::new(Vec::new()),
             pos: 0,
             complete: false,
         })
@@ -327,11 +327,12 @@ impl<P: KeyProvider> Decryptor<P> {
         let mut reader = self
             .reader(object)
             .map_err(|e| Error::from_io(&e).unwrap_or(Error::Format))?;
-        let mut out = Vec::new();
+        // Plaintext read before a failure is erased with the buffer.
+        let mut out = Zeroizing::new(Vec::new());
         reader
             .read_to_end(&mut out)
             .map_err(|e| Error::from_io(&e).unwrap_or(Error::Format))?;
-        Ok(out)
+        Ok(std::mem::take(&mut *out))
     }
 }
 
@@ -347,7 +348,7 @@ impl<P: KeyProvider> Decryptor<P> {
 /// fails; the input must be a blocking reader.
 pub struct DecryptingReader<R: Read> {
     inner: ObjectReader<R>,
-    out: Vec<u8>,
+    out: Zeroizing<Vec<u8>>,
     pos: usize,
     complete: bool,
 }

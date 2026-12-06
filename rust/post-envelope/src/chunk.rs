@@ -38,8 +38,14 @@ impl ChunkCipher {
     }
 
     /// The plaintext of chunk `index`, or `None` if the tag does not verify
-    /// (compared in constant time by `aes-gcm`).
-    pub(crate) fn open(&self, index: u64, is_final: bool, chunk: &[u8]) -> Option<Vec<u8>> {
+    /// (compared in constant time by `aes-gcm`). The plaintext is erased when
+    /// dropped.
+    pub(crate) fn open(
+        &self,
+        index: u64,
+        is_final: bool,
+        chunk: &[u8],
+    ) -> Option<zeroize::Zeroizing<Vec<u8>>> {
         let nonce = chunk_nonce(index, is_final);
         self.aead
             .decrypt(
@@ -50,5 +56,6 @@ impl ChunkCipher {
                 },
             )
             .ok()
+            .map(zeroize::Zeroizing::new)
     }
 }
