@@ -482,6 +482,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "post-cli"
+version = "0.0.0"
+dependencies = [
+ "post-envelope",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "post-envelope"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 The post authors
+// SPDX-License-Identifier: MIT
+
+//! `post`: the command-line tool and upgrade runner (ADR 0042, spec section
+//! 12.6). See `README.md` for the commands, the key files and the store
+//! layout. Pre-1.0: do not protect real data with it.
+
+#![forbid(unsafe_code)]
+
+mod b64;
+mod keys;
+mod plan;
+mod runner;
+
+use keys::KeyRing;
+use plan::{Target, assess, describe};
+use post_envelope::{ContentSuite, Encryptor, FormatVersion, Inspector, KeyId};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+usage: post inspect FILE...
+       post upgrade plan --store DIR --keys JWKS [--psks FILE] --to KID[,KID...]
+                         [--format N] [--content-suite 0xNNNN] [--chunk-size-exp N]
+                         [--signer KID] [--drop-signatures] [--reencrypt]
+       post upgrade run  (the same options) [--audit-log FILE] [--operator NAME]";
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+/// `--name value` options and `--flag` switches.
+struct Args {
+    values: BTreeMap<String, String>,
+    flags: BTreeSet<String>,
+}
+
+const FLAGS: [&str; 3] = ["drop-signatures", "reencrypt", "test-corrupt"];
+
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let mut values = BTreeMap::new();
+    let mut flags = BTreeSet::new();
+    let mut i = 0;
+    while i < args.len() {
+        let name = args[i]
+            .strip_prefix("--")
+            .ok_or_else(|| format!("unexpected argument {}", args[i]))?;
+        if FLAGS.contains(&name) {
+            flags.insert(name.to_string());
+            i += 1;
+        } else {
+            let value = args
+                .get(i + 1)
+                .ok_or_else(|| format!("--{name} needs a value"))?;
+            if values.insert(name.to_string(), value.clone()).is_some() {
+                return Err(format!("--{name} given twice"));
+            }
+            i += 2;
+        }
+    }
+    Ok(Args { values, flags })
+}
+
+impl Args {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    fn require(&self, name: &str) -> Result<&str, String> {
+        self.get(name)
+            .ok_or_else(|| format!("--{name} is required"))
+    }
+}
+
+fn inspect(files: &[String]) -> ExitCode {
+    if files.is_empty() {
+        return usage();
+    }
+    let mut ok = true;
+    for f in files {
+        let line = match File::open(f).map_err(|_| "cannot open").and_then(|file| {
+            Inspector::inspect_reader(BufReader::new(file)).map_err(|_| "not a post object")
+        }) {
+            Ok(info) => {
+                let mut v = describe(&info);
+                v["file"] = Value::from(f.as_str());
+                v["header_length"] = Value::from(info.header_length);
+                v["extensions"] = json!(
+                    info.extensions
+                        .iter()
+                        .map(|e| json!({ "number": e.number, "critical": e.critical, "length": e.value.len() }))
+                        .collect::<Vec<_>>()
+                );
+                v["signer"] = json!(info.signature.as_ref().map(|s| plan::kid(&s.key_id)));
+                v
+            }
+            Err(why) => {
+                ok = false;
+                json!({ "file": f, "error": why })
+            }
+        };
+        println!("{line}");
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// The keys and the target of `post upgrade`, checked before any object is
+/// touched.
+fn setup(args: &Args) -> Result<(KeyRing, Target), String> {
+    let ring = KeyRing::load(
+        Path::new(args.require("keys")?),
+        args.get("psks").map(Path::new),
+    )?;
+    let recipients: BTreeSet<KeyId> = args
+        .require("to")?
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(KeyRing::parse_key_id)
+        .collect::<Result<_, _>>()?;
+    let format = match args.get("format") {
+        None => FormatVersion::DEFAULT,
+        Some(s) => s
+            .parse::<u16>()
+            .ok()
+            .and_then(FormatVersion::from_major)
+            .ok_or_else(|| format!("--format {s}: not a registry format version"))?,
+    };
+    let content_suite = match args.get("content-suite") {
+        None => ContentSuite::Aes256GcmStream,
+        Some(s) => u16::from_str_radix(s.trim_start_matches("0x"), 16)
+            .ok()
+            .and_then(ContentSuite::from_id)
+            .ok_or_else(|| format!("--content-suite {s}: not a registry content suite"))?,
+    };
+    let chunk_size_exp = args
+        .get("chunk-size-exp")
+        .map(|s| {
+            s.parse::<u8>()
+                .map_err(|_| format!("--chunk-size-exp {s}: not a number"))
+        })
+        .transpose()?;
+    let signer = args.get("signer").map(KeyRing::parse_key_id).transpose()?;
+    let target = Target {
+        recipients,
+        format,
+        content_suite,
+        chunk_size_exp,
+        signer,
+        drop_signatures: args.flags.contains("drop-signatures"),
+        force_reencrypt: args.flags.contains("reencrypt"),
+    };
+
+    // The writer rules for the target, up front: build an encryptor for it.
+    let provider = ring.provider();
+    let mut b = Encryptor::builder()
+        .recipients(target.recipients.iter().cloned())
+        .content_suite(content_suite)
+        .format_version(format);
+    if let Some(e) = chunk_size_exp {
+        b = b.chunk_size_exp(e);
+    }
+    if let Some(s) = &target.signer {
+        b = b.signer(s.clone());
+    }
+    b.build(&provider)
+        .map_err(|e| format!("the target cannot be written: {e}"))?;
+    // Verify-before-replace reads results back with a target recipient's key.
+    if !target.recipients.iter().any(|id| {
+        ring.recipients.get(id).is_some_and(|r| {
+            r.private.is_some() && (!r.public.suite().uses_psk() || r.psk.is_some())
+        })
+    }) {
+        return Err(
+            "the keys hold no private key of a target recipient, needed to verify results".into(),
+        );
+    }
+    Ok((ring, target))
+}
+
+fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
+    let entries = plan::walk(store)?;
+    let mut counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut bump = |group: &str, key: String| {
+        *counts
+            .entry(group.to_string())
+            .or_default()
+            .entry(key)
+            .or_default() += 1;
+    };
+    for e in &entries {
+        let Some(info) = &e.info else {
+            bump("status", "not-post".into());
+            println!("{}", json!({ "path": e.name, "status": "not-post" }));
+            continue;
+        };
+        let a = assess(info, target);
+        let status = if a.blocked.is_some() {
+            "blocked"
+        } else if a.ops.is_empty() {
+            "at-target"
+        } else {
+            "upgrade"
+        };
+        bump("status", status.into());
+        bump("format_major", info.format_major.to_string());
+        bump(
+            "content_suite",
+            format!("0x{:04x}", info.content_suite.id()),
+        );
+        for r in &info.recipients {
+            bump("wrap_suite", format!("0x{:04x}", r.wrap_suite.id()));
+        }
+        if let Some(s) = &info.signature {
+            bump("signature_suite", format!("0x{:04x}", s.suite.id()));
+        }
+        for op in &a.ops {
+            bump("operation", op.name().into());
+        }
+        if a.priority {
+            bump("priority", "withdrawn or retired".into());
+        }
+        let mut line = describe(info);
+        line["path"] = Value::from(e.name.as_str());
+        line["status"] = Value::from(status);
+        line["operations"] = json!(a.ops.iter().map(|o| o.name()).collect::<Vec<_>>());
+        line["priority"] = Value::from(a.priority);
+        if let Some(why) = a.blocked {
+            line["reason"] = Value::from(why);
+        }
+        println!("{line}");
+    }
+    println!("{}", json!({ "summary": counts }));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn upgrade(args: &[String]) -> Result<ExitCode, String> {
+    let (Some(sub), Ok(parsed)) = (args.first(), parse_args(&args[1..])) else {
+        return Ok(usage());
+    };
+    let (ring, target) = setup(&parsed)?;
+    let store = PathBuf::from(parsed.require("store")?);
+    if !store.is_dir() {
+        return Err(format!("--store {}: not a directory", store.display()));
+    }
+    match sub.as_str() {
+        "plan" => upgrade_plan(&store, &target),
+        "run" => {
+            let stop = parsed
+                .get("test-stop")
+                .map(|s| runner::Stop::parse(s).ok_or_else(|| format!("--test-stop {s}")))
+                .transpose()?;
+            let opts = runner::Options {
+                store: &store,
+                audit_log: parsed.get("audit-log").map_or_else(
+                    || store.join(plan::STATE_DIR).join("audit.jsonl"),
+                    PathBuf::from,
+                ),
+                operator: parsed
+                    .get("operator")
+                    .map(str::to_string)
+                    .or_else(|| std::env::var("USER").ok())
+                    .unwrap_or_else(|| "unknown".into()),
+                stop,
+                corrupt: parsed.flags.contains("test-corrupt"),
+            };
+            Ok(ExitCode::from(runner::run(&ring, &target, &opts)?))
+        }
+        _ => Ok(usage()),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("inspect") => inspect(&args[1..]),
+        Some("upgrade") => match upgrade(&args[1..]) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("post: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Some("--version") => {
+            println!(
+                "post {} (spec {}, registry {})",
+                env!("CARGO_PKG_VERSION"),
+                post_envelope::SPEC_VERSION,
+                post_envelope::REGISTRY_VERSION
+            );
+            ExitCode::SUCCESS
+        }
+        _ => usage(),
+    }
+}

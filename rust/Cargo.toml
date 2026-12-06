@@ -3,7 +3,7 @@
 
 [workspace]
 resolver = "3"
-members = ["post-envelope", "post-interop", "post-registry-gen"]
+members = ["post-cli", "post-envelope", "post-interop", "post-registry-gen"]
 exclude = ["fuzz"]
 
 [workspace.package]

@@ -1,0 +1,703 @@
+// SPDX-FileCopyrightText: 2026 The post authors
+// SPDX-License-Identifier: MIT
+
+//! `post upgrade` end to end, through the binary (spec section 12.6,
+//! ADR 0042): the dry run, idempotency, resume after an interruption at every
+//! stage, verify-before-replace, the audit log, signatures and priority.
+
+use post_envelope::{
+    Decryptor, Encryptor, Inspector, KeyId, LocalKeyProvider, Policy, PreSharedKey,
+    RecipientPrivateKey, SignatureSuite, SignerPrivateKey, WrapSuite,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn b64(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..=chunk.len() {
+            out.push(char::from(B64[((n >> (18 - 6 * i)) & 63) as usize]));
+        }
+    }
+    out
+}
+
+fn kid(id: &KeyId) -> String {
+    b64(id.as_bytes())
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn plaintext(seed: u8, n: usize) -> Vec<u8> {
+    (0..n)
+        .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+        .collect()
+}
+
+/// Test keys and their JWK Set.
+struct Keys {
+    alice: RecipientPrivateKey,
+    bob: RecipientPrivateKey,
+    carol: RecipientPrivateKey,
+    carol_psk: PreSharedKey,
+    dave: RecipientPrivateKey,
+    sam: SignerPrivateKey,
+}
+
+impl Keys {
+    fn new() -> Keys {
+        Keys {
+            alice: RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).expect("alice"),
+            bob: RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).expect("bob"),
+            carol: RecipientPrivateKey::generate_with_psk_identifier(
+                WrapSuite::Mlkem1024P384Psk,
+                b"kms/carol",
+            )
+            .expect("carol"),
+            carol_psk: PreSharedKey::new(&[0x5a; 48]).expect("psk"),
+            dave: RecipientPrivateKey::generate(WrapSuite::Mlkem1024Base).expect("dave"),
+            sam: SignerPrivateKey::generate(SignatureSuite::MlDsa87).expect("sam"),
+        }
+    }
+
+    fn provider(&self) -> LocalKeyProvider {
+        let mut p = LocalKeyProvider::new();
+        for k in [&self.alice, &self.bob, &self.carol, &self.dave] {
+            p.add_recipient_private_key(k.clone());
+        }
+        p.add_pre_shared_key(self.carol.key_id().clone(), self.carol_psk.clone());
+        p.add_signer_private_key(self.sam.clone());
+        p
+    }
+
+    /// Writes `keys.jwks` (private JWKs, spec section 8.4) and `psks.json`.
+    fn write(&self, dir: &Path) -> (PathBuf, PathBuf) {
+        let mut keys = Vec::new();
+        for k in [&self.alice, &self.bob, &self.carol, &self.dave] {
+            let mut jwk = json!({
+                "kty": "AKP",
+                "alg": format!("post-W-0x{:04x}", k.suite().id()),
+                "use": "enc",
+                "pub": b64(k.public_key().encoded()),
+                "priv": b64(k.seed()),
+                "kid": kid(k.key_id()),
+            });
+            if let Some(id) = k.public_key().psk_identifier() {
+                jwk["post_psk_id"] = Value::from(b64(id));
+            }
+            keys.push(jwk);
+        }
+        keys.push(json!({
+            "kty": "AKP",
+            "alg": "ML-DSA-87",
+            "use": "sig",
+            "pub": b64(self.sam.public_key().encoded()),
+            "priv": b64(self.sam.seed()),
+            "kid": kid(self.sam.key_id()),
+        }));
+        let jwks = dir.join("keys.jwks");
+        std::fs::write(&jwks, json!({ "keys": keys }).to_string()).expect("jwks");
+        let psks = dir.join("psks.json");
+        std::fs::write(
+            &psks,
+            json!({ kid(self.carol.key_id()): b64(&[0x5a; 48]) }).to_string(),
+        )
+        .expect("psks");
+        (jwks, psks)
+    }
+}
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// A fresh directory with `store/` and the key files.
+struct Fixture {
+    root: PathBuf,
+    store: PathBuf,
+    jwks: PathBuf,
+    psks: PathBuf,
+}
+
+impl Fixture {
+    fn new(keys: &Keys) -> Fixture {
+        let root = std::env::temp_dir().join(format!(
+            "post-cli-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store");
+        std::fs::create_dir_all(store.join("nested")).expect("store");
+        let (jwks, psks) = keys.write(&root);
+        Fixture {
+            root,
+            store,
+            jwks,
+            psks,
+        }
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) {
+        std::fs::write(self.store.join(name), bytes).expect("put");
+    }
+
+    fn get(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.store.join(name)).expect("get")
+    }
+
+    fn post(&self, sub: &str, extra: &[&str]) -> Output {
+        let mut args = vec![
+            "upgrade",
+            sub,
+            "--store",
+            self.store.to_str().expect("utf-8"),
+            "--keys",
+            self.jwks.to_str().expect("utf-8"),
+            "--psks",
+            self.psks.to_str().expect("utf-8"),
+        ];
+        args.extend_from_slice(extra);
+        Command::new(env!("CARGO_BIN_EXE_post"))
+            .args(&args)
+            .env("USER", "tester")
+            .output()
+            .expect("runs post")
+    }
+
+    fn audit(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.store.join(".post-upgrade/audit.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("audit line is JSON"))
+            .collect()
+    }
+
+    fn temporaries(&self) -> usize {
+        fn count(dir: &Path) -> usize {
+            std::fs::read_dir(dir)
+                .map(|it| {
+                    it.filter_map(Result::ok)
+                        .map(|e| {
+                            if e.path().is_dir() {
+                                count(&e.path())
+                            } else {
+                                usize::from(
+                                    e.file_name()
+                                        .to_string_lossy()
+                                        .contains(".post-upgrade-tmp-"),
+                                )
+                            }
+                        })
+                        .sum()
+                })
+                .unwrap_or(0)
+        }
+        count(&self.store)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn lines(out: &Output) -> Vec<Value> {
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("output line is JSON"))
+        .collect()
+}
+
+fn encrypt(keys: &Keys, to: &[&RecipientPrivateKey], signed: bool, pt: &[u8]) -> Vec<u8> {
+    let mut b = Encryptor::builder()
+        .recipients(to.iter().map(|k| k.key_id().clone()))
+        .chunk_size_exp(12);
+    if signed {
+        b = b.signer(keys.sam.key_id().clone());
+    }
+    b.build(&keys.provider())
+        .expect("encryptor")
+        .encrypt(pt)
+        .expect("encrypts")
+}
+
+/// A store of three objects for dave or carol, one already for alice, and a
+/// file that is not an object.
+fn populate(keys: &Keys, f: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let objects = vec![
+        (
+            "a.post".to_string(),
+            encrypt(keys, &[&keys.dave], false, &plaintext(1, 10_000)),
+        ),
+        (
+            "nested/b.post".to_string(),
+            encrypt(keys, &[&keys.carol], false, &plaintext(2, 0)),
+        ),
+        (
+            "c.post".to_string(),
+            encrypt(keys, &[&keys.dave, &keys.carol], false, &plaintext(3, 5000)),
+        ),
+        (
+            "d.post".to_string(),
+            encrypt(keys, &[&keys.alice], false, &plaintext(4, 100)),
+        ),
+    ];
+    for (name, bytes) in &objects {
+        f.put(name, bytes);
+    }
+    f.put("notes.txt", b"not an object");
+    objects
+}
+
+fn plaintext_of(keys: &Keys, object: &[u8]) -> Vec<u8> {
+    Decryptor::with_policy(keys.provider(), Policy::upgrade_source())
+        .decrypt(object)
+        .expect("decrypts")
+}
+
+fn recipients_of(object: &[u8]) -> Vec<KeyId> {
+    Inspector::inspect(object)
+        .expect("inspects")
+        .recipients
+        .into_iter()
+        .map(|r| r.key_id)
+        .collect()
+}
+
+#[test]
+fn dry_run_reports_and_changes_nothing() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.alice.key_id());
+    let out = f.post("plan", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = lines(&out);
+    let status = |path: &str| {
+        lines
+            .iter()
+            .find(|l| l["path"] == path)
+            .map(|l| l["status"].as_str().expect("status").to_string())
+    };
+    assert_eq!(status("a.post").as_deref(), Some("upgrade"));
+    assert_eq!(status("nested/b.post").as_deref(), Some("upgrade"));
+    assert_eq!(status("d.post").as_deref(), Some("at-target"));
+    assert_eq!(status("notes.txt").as_deref(), Some("not-post"));
+    let summary = &lines.last().expect("summary")["summary"];
+    assert_eq!(summary["status"]["upgrade"], 3);
+    assert_eq!(summary["wrap_suite"]["0x0003"], 2);
+    assert_eq!(summary["operation"]["rewrap"], 3);
+    for (name, bytes) in &objects {
+        assert_eq!(&f.get(name), bytes, "{name} changed by a dry run");
+    }
+    assert!(
+        !f.store.join(".post-upgrade").exists(),
+        "a dry run writes no state"
+    );
+}
+
+#[test]
+fn run_upgrades_and_a_second_run_changes_nothing() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = format!("{},{}", kid(keys.alice.key_id()), kid(keys.bob.key_id()));
+    let out = f.post("run", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut want = vec![keys.alice.key_id().clone(), keys.bob.key_id().clone()];
+    want.sort();
+    for (name, bytes) in &objects {
+        let now = f.get(name);
+        assert_eq!(recipients_of(&now), want, "{name}");
+        assert_eq!(
+            plaintext_of(&keys, &now),
+            plaintext_of(&keys, bytes),
+            "{name}"
+        );
+    }
+    let after_first: Vec<Vec<u8>> = objects.iter().map(|(n, _)| f.get(n)).collect();
+    let audit_lines = f.audit().len();
+    assert_eq!(audit_lines, 4, "one audit entry per object");
+
+    let out = f.post("run", &["--to", &to]);
+    assert!(out.status.success());
+    for l in lines(&out).iter().filter(|l| l["path"].is_string()) {
+        assert!(
+            l["result"] == "unchanged" || l["result"] == "not-post",
+            "second run: {l}"
+        );
+    }
+    let after_second: Vec<Vec<u8>> = objects.iter().map(|(n, _)| f.get(n)).collect();
+    assert_eq!(after_first, after_second, "a second run changed objects");
+    assert_eq!(f.temporaries(), 0);
+}
+
+#[test]
+fn resume_after_an_interruption_at_every_stage() {
+    let keys = Keys::new();
+    for stage in [
+        "after-start",
+        "after-write",
+        "after-verify",
+        "after-rename",
+        "after-objects:1",
+        "after-objects:2",
+    ] {
+        let f = Fixture::new(&keys);
+        let objects = populate(&keys, &f);
+        let to = kid(keys.bob.key_id());
+        let out = f.post("run", &["--to", &to, "--test-stop", stage]);
+        assert_eq!(out.status.code(), Some(3), "{stage}: stopped");
+        // Every object is the original or a complete upgrade.
+        for (name, bytes) in &objects {
+            let now = f.get(name);
+            assert_eq!(
+                plaintext_of(&keys, &now),
+                plaintext_of(&keys, bytes),
+                "{stage}: {name}"
+            );
+        }
+        let out = f.post("run", &["--to", &to]);
+        assert!(
+            out.status.success(),
+            "{stage}: resume: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for (name, bytes) in &objects {
+            let now = f.get(name);
+            assert_eq!(
+                recipients_of(&now),
+                vec![keys.bob.key_id().clone()],
+                "{stage}: {name}"
+            );
+            assert_eq!(
+                plaintext_of(&keys, &now),
+                plaintext_of(&keys, bytes),
+                "{stage}: {name}"
+            );
+        }
+        assert_eq!(f.temporaries(), 0, "{stage}: temporary files left");
+        // Every upgraded object has exactly one successful audit entry.
+        let audit = f.audit();
+        for (name, _) in &objects {
+            let done = audit
+                .iter()
+                .filter(|l| {
+                    l["path"] == name.as_str()
+                        && l["result"]
+                            .as_str()
+                            .is_some_and(|r| r.starts_with("upgraded"))
+                })
+                .count();
+            assert_eq!(done, 1, "{stage}: {name}: audit entries");
+        }
+        if stage == "after-rename" {
+            assert!(
+                audit
+                    .iter()
+                    .any(|l| l["result"] == "upgraded (finished after an interruption)"),
+                "{stage}: the interrupted object's record is finished"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failed_verification_leaves_the_original() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.bob.key_id());
+    let out = f.post("run", &["--to", &to, "--test-corrupt"]);
+    assert_eq!(out.status.code(), Some(1));
+    for (name, bytes) in &objects {
+        assert_eq!(
+            &f.get(name),
+            bytes,
+            "{name} replaced despite a failed verification"
+        );
+    }
+    assert_eq!(f.temporaries(), 0);
+    let failures: Vec<_> = f
+        .audit()
+        .into_iter()
+        .filter(|l| {
+            l["result"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("failed: verification"))
+        })
+        .collect();
+    assert_eq!(failures.len(), 4);
+}
+
+#[test]
+fn the_audit_log_records_without_secrets() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.bob.key_id());
+    let out = f.post("run", &["--to", &to, "--operator", "drill-operator"]);
+    assert!(out.status.success());
+    let audit = f.audit();
+    let entry = audit
+        .iter()
+        .find(|l| l["path"] == "a.post")
+        .expect("an entry for a.post");
+    assert!(
+        entry["time"]
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z') && t.len() == 20)
+    );
+    assert_eq!(entry["operator"], "drill-operator");
+    assert_eq!(entry["operations"], json!(["rewrap"]));
+    assert_eq!(entry["result"], "upgraded");
+    assert_eq!(entry["source"]["format_major"], 0);
+    assert_eq!(entry["source"]["wrap_suites"], json!(["0x0003"]));
+    assert_eq!(entry["new"]["wrap_suites"], json!(["0x0001"]));
+    assert_eq!(entry["target"]["recipients"], json!([to]));
+    let source_id = hex(&Inspector::inspect(&objects[0].1).expect("source").object_id);
+    assert_eq!(entry["source"]["object_id"], source_id.as_str());
+    // No plaintext, digest or key material.
+    let text = std::fs::read_to_string(f.store.join(".post-upgrade/audit.jsonl")).expect("log");
+    for secret in [
+        hex(keys.bob.seed()),
+        b64(keys.bob.seed()),
+        hex(keys.dave.seed()),
+        b64(keys.dave.seed()),
+        hex(keys.sam.seed()),
+    ] {
+        assert!(!text.contains(&secret), "key material in the audit log");
+    }
+    assert!(!text.contains("sha") && !text.contains("digest"));
+    assert!(!text.contains(&hex(&plaintext(1, 32))));
+}
+
+#[test]
+fn signed_objects_need_a_signer_or_permission_to_drop() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let signed = encrypt(&keys, &[&keys.dave], true, &plaintext(9, 3000));
+    f.put("s.post", &signed);
+    let to = kid(keys.alice.key_id());
+
+    let out = f.post("run", &["--to", &to]);
+    assert_eq!(out.status.code(), Some(1), "blocked");
+    assert_eq!(f.get("s.post"), signed);
+
+    let sam = kid(keys.sam.key_id());
+    let out = f.post("run", &["--to", &to, "--signer", &sam]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let now = f.get("s.post");
+    let info = Inspector::inspect(&now).expect("inspects");
+    assert_eq!(info.signature.expect("signed").key_id, *keys.sam.key_id());
+    let mut r = Decryptor::with_policy(
+        keys.provider(),
+        Policy::named("require-signature").expect("p"),
+    )
+    .reader(&now[..])
+    .expect("reader");
+    std::io::copy(&mut r, &mut std::io::sink()).expect("reads");
+    assert_eq!(r.verified_signer(), Some(keys.sam.key_id()));
+
+    let f2 = Fixture::new(&keys);
+    f2.put("s.post", &signed);
+    let out = f2.post("run", &["--to", &to, "--drop-signatures"]);
+    assert!(out.status.success());
+    assert!(
+        Inspector::inspect(&f2.get("s.post"))
+            .expect("inspects")
+            .signature
+            .is_none()
+    );
+}
+
+#[test]
+fn forced_reencrypt_gives_a_new_object_id() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let src = encrypt(&keys, &[&keys.alice], false, &plaintext(5, 9000));
+    f.put("x.post", &src);
+    let to = kid(keys.alice.key_id());
+    let out = f.post(
+        "run",
+        &["--to", &to, "--reencrypt", "--chunk-size-exp", "14"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let now = f.get("x.post");
+    let (a, b) = (
+        Inspector::inspect(&src).expect("a"),
+        Inspector::inspect(&now).expect("b"),
+    );
+    assert_ne!(a.object_id, b.object_id);
+    assert_eq!(b.chunk_size_exp, 14);
+    assert_eq!(plaintext_of(&keys, &now), plaintext(5, 9000));
+    assert_eq!(f.audit()[0]["operations"], json!(["reencrypt"]));
+}
+
+#[test]
+fn withdrawn_suites_are_planned_and_upgraded_first() {
+    // A W-0x8001 object (withdrawn in 0.2) from the shared vectors, and the
+    // test key that reads it.
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let kat: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo.join("vectors/kat.json")).expect("kat.json"),
+    )
+    .expect("json");
+    let vectors: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo.join("vectors/keys.json")).expect("keys.json"),
+    )
+    .expect("json");
+    let v = kat["vectors"]
+        .as_array()
+        .expect("vectors")
+        .iter()
+        .find(|v| v["recipients"] == json!(["erin-w8001"]) && v["signer"].is_null())
+        .expect("a W-0x8001 vector");
+    let erin_seed = vectors["recipients"]
+        .as_array()
+        .expect("recipients")
+        .iter()
+        .find(|r| r["name"] == "erin-w8001")
+        .map(|r| unhex(r["private_seed"].as_str().expect("seed")))
+        .expect("erin");
+    let erin = RecipientPrivateKey::from_seed(WrapSuite::TestMlkem768P256Base, &erin_seed)
+        .expect("erin key");
+
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    f.put(
+        "zz-withdrawn.post",
+        &unhex(v["object"].as_str().expect("object")),
+    );
+    // Add erin's JWK to the key file.
+    let mut set: Value =
+        serde_json::from_str(&std::fs::read_to_string(&f.jwks).expect("jwks")).expect("json");
+    set["keys"].as_array_mut().expect("keys").push(json!({
+        "kty": "AKP",
+        "alg": "post-W-0x8001",
+        "pub": b64(erin.public_key().encoded()),
+        "priv": b64(erin.seed()),
+        "kid": kid(erin.key_id()),
+    }));
+    std::fs::write(&f.jwks, set.to_string()).expect("jwks");
+
+    let to = kid(keys.alice.key_id());
+    let plan = lines(&f.post("plan", &["--to", &to]));
+    let w = plan
+        .iter()
+        .find(|l| l["path"] == "zz-withdrawn.post")
+        .expect("planned");
+    assert_eq!(w["priority"], true);
+    assert_eq!(
+        plan.last().expect("summary")["summary"]["priority"]["withdrawn or retired"],
+        1
+    );
+
+    let out = f.post("run", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let first = lines(&out)
+        .into_iter()
+        .find(|l| l["result"] == "upgraded")
+        .expect("an upgrade");
+    assert_eq!(
+        first["path"], "zz-withdrawn.post",
+        "the withdrawn object goes first"
+    );
+    assert_eq!(first["priority"], true);
+    let now = f.get("zz-withdrawn.post");
+    assert_eq!(recipients_of(&now), vec![keys.alice.key_id().clone()]);
+    assert_eq!(
+        Decryptor::new(keys.provider())
+            .decrypt(&now)
+            .expect("default policy reads it now"),
+        unhex(v["plaintext"].as_str().expect("plaintext"))
+    );
+}
+
+#[test]
+fn format_1_targets_need_the_unstable_feature() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    let to = kid(keys.alice.key_id());
+    let out = f.post("run", &["--to", &to, "--format", "1"]);
+    if !cfg!(feature = "unstable-format-1") {
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("format"));
+        for (name, bytes) in &objects {
+            assert_eq!(&f.get(name), bytes);
+        }
+        return;
+    }
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (name, bytes) in &objects {
+        let now = f.get(name);
+        let info = Inspector::inspect(&now).expect("inspects");
+        assert_eq!(info.format_major, 1, "{name}");
+        assert_eq!(
+            plaintext_of(&keys, &now),
+            plaintext_of(&keys, bytes),
+            "{name}"
+        );
+    }
+    let d = f
+        .audit()
+        .into_iter()
+        .find(|l| l["path"] == "d.post")
+        .expect("d.post");
+    assert_eq!(
+        d["operations"],
+        json!(["transform"]),
+        "alice's object only changes format"
+    );
+    let a = f
+        .audit()
+        .into_iter()
+        .find(|l| l["path"] == "a.post")
+        .expect("a.post");
+    assert_eq!(a["operations"], json!(["rewrap", "transform"]));
+}
