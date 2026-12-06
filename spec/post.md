@@ -777,8 +777,8 @@ rewrap(source, new_recipients, signer = none):
         default the upgrade source policy), obtaining
         header and DEK; authenticate every chunk and any verifiable signature
     require the new recipients and any signer to meet the writer rules
-        (section 7.1); the source's content suite and chunk size are kept
-        whatever their state (ADR 0036)
+        (section 7.1); the source's content suite, chunk size and format
+        version are kept whatever their state (ADR 0036)
     stanzas' = seal DEK to each new recipient with info = "post/stanza" || H_OC
                (H_OC from the unchanged content header)
     head' = preamble || content_header || recipients(stanzas') || sig_decl'
@@ -864,12 +864,19 @@ A tool that upgrades stored objects in bulk (an upgrade runner) MUST:
 - **Plan before acting:** offer a dry run that reads only headers and reports
   the operations each object needs, with counts by format version and suite,
   and flags objects with a Withdrawn or Retired suite for priority.
-- **Order the operations:** re-encrypt when the content suite must change or
-  re-encrypt is requested (it also sets recipients and format version);
-  otherwise re-wrap when the recipients or a wrap suite must change; then the
-  header transform when the format version must change.
+- **Order the operations:** re-encrypt when the content suite or the chunk size
+  must change (a chunk size change is new body framing) or re-encrypt is
+  requested; it also sets recipients and format version. Otherwise re-wrap
+  when the recipients must change (a recipient's key ID covers its wrap suite,
+  section 8.2); then the header transform when the format version must change.
 - **Be idempotent:** skip an object that already matches the target, so that a
-  second run changes nothing.
+  second run changes nothing. An object matches the target when its format
+  version, content suite, chunk size (if the target names one) and set of
+  recipient key IDs equal the target's and, if the target names a signer, its
+  signature declaration names that signer.
+- **Keep signatures deliberate:** never drop a signature silently. Re-sign with
+  a configured signer, or drop signatures only when told to; otherwise leave
+  the object as it is and report it.
 - **Verify before replacing:** read the new object back with a target
   recipient's key and compare a digest of its plaintext with the source's
   before the original is replaced; a failed check leaves the original in
@@ -979,7 +986,7 @@ numbers, and an absent value is `null`. Every file has the top-level members
   operation to `source` with the recorded `inputs`.
   - `"rewrap"` (section 12.2): `new_recipients`; `inputs` has `stanza_ikme`
     and `signature_rnd`.
-  - `"transform"` (section 12.3): `target_format_major`; `inputs` has
+  - `"transform"` (section 12.3): `target_format_major`; `inputs` has only
     `signature_rnd`.
   - `"reencrypt"` (section 12.4): `new_recipients`, `content_suite`,
     `chunk_size_exp` and `target_format_major`; `inputs` has `object_id`,
@@ -1080,3 +1087,10 @@ regeneration.
   ADR 0041); requirements for upgrade runners (12.6; ADR 0042); vector formats
   for the new operations and format 1 (15.1). Registry 0.2.0. Format 0 objects
   are unchanged.
+- **0.2, clarifications (2026-12-05):** from building Go and Rust: the
+  source policy is the caller's (12.2 to 12.4); a transform to the same version
+  is a usage error (12.3); re-wrap keeps the format version (12.2); format
+  versions take the state check only (11.3); a runner's notion of "matches the
+  target", chunk size changes, and signatures (12.6); the labels used by
+  format-1 vectors and the inputs of transform vectors (15.1). No wire-format,
+  key-schedule or vector change.
