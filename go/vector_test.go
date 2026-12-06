@@ -494,9 +494,9 @@ func TestUpgradeVectors(t *testing.T) {
 			}
 		})
 	}
-	want := map[string]int{"rewrap": 3, "transform": 4, "reencrypt": 3}
-	if len(vectors) != 10 {
-		t.Errorf("expected 10 upgrade vectors, found %d", len(vectors))
+	want := map[string]int{"rewrap": 5, "transform": 6, "reencrypt": 3}
+	if len(vectors) != 14 {
+		t.Errorf("expected 14 upgrade vectors, found %d", len(vectors))
 	}
 	for op, n := range want {
 		if ops[op] != n {
@@ -505,8 +505,8 @@ func TestUpgradeVectors(t *testing.T) {
 	}
 	// Byte for byte where ADR 0033 allows: the unsigned transforms, and the
 	// unsigned re-encrypt whose stanzas are all W-0x0002.
-	if rebuilt["transform"] != 3 || rebuilt["reencrypt"] != 1 {
-		t.Errorf("rebuilt %v byte for byte, expected 3 transforms and 1 re-encrypt", rebuilt)
+	if rebuilt["transform"] != 4 || rebuilt["reencrypt"] != 1 {
+		t.Errorf("rebuilt %v byte for byte, expected 4 transforms and 1 re-encrypt", rebuilt)
 	}
 }
 

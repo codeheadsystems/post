@@ -702,6 +702,13 @@ public final class VectorGenerator {
         out.add(rewrap("upgrade-rewrap-resign",
                 "Re-wrap a signed object from alice to bob, re-signing with sam's key over the new header and the body.",
                 List.of("alice-w0001"), "sam-s0001", List.of(), List.of("bob-w0001"), "sam-s0001"));
+        out.add(rewrap("upgrade-rewrap-format-1", FormatVersion.V1,
+                "Re-wrap of a format 1 object from alice to bob: the format version is kept, and the header MAC"
+                        + " uses K_hdr for format 1.",
+                List.of("alice-w0001"), null, List.of(), List.of("bob-w0001"), null));
+        out.add(rewrap("upgrade-rewrap-format-1-resign", FormatVersion.V1,
+                "Re-wrap of a signed format 1 object from alice to bob, re-signed by sam with the format 1 context.",
+                List.of("alice-w0001"), "sam-s0001", List.of(), List.of("bob-w0001"), "sam-s0001"));
 
         out.add(transform("upgrade-transform-0-to-1",
                 "Header transform from format 0 to format 1: new preamble, content header and stanza copied byte for"
@@ -719,6 +726,13 @@ public final class VectorGenerator {
                         + " non-critical extension 0x7f01, all copied byte for byte.",
                 List.of("alice-w0001", "carol-w0002"), null,
                 List.of(new Extension(0x7f01, false, "keep".getBytes(StandardCharsets.US_ASCII))), null));
+        out.add(transform("upgrade-transform-1-to-0", FormatVersion.V1, FormatVersion.V0,
+                "Header transform from format 1 back to format 0: the source is read with the format 1 labels and"
+                        + " the result is MACed with K_hdr for format 0.",
+                List.of("alice-w0001"), null, List.of(), null));
+        out.add(transform("upgrade-transform-1-to-0-signed-resigned", FormatVersion.V1, FormatVersion.V0,
+                "Header transform of a signed format 1 object to format 0, re-signed by sam with post/0/signature.",
+                List.of("alice-w0001"), "sam-s0001", List.of(), "sam-s0001"));
 
         out.add(reencrypt("upgrade-reencrypt-w0003-to-w0001",
                 "Re-encrypt from W-0x0003 with 4 KiB chunks to W-0x0001 with 16 KiB chunks: a new DEK and object_id."
@@ -779,8 +793,15 @@ public final class VectorGenerator {
 
     private Map<String, Object> rewrap(String id, String description, List<String> sourceRecipients, String sourceSigner,
             List<Extension> extensions, List<String> newRecipients, String newSigner) {
+        return rewrap(id, FormatVersion.V0, description, sourceRecipients, sourceSigner, extensions, newRecipients,
+                newSigner);
+    }
+
+    private Map<String, Object> rewrap(String id, FormatVersion sourceFormat, String description,
+            List<String> sourceRecipients, String sourceSigner, List<Extension> extensions, List<String> newRecipients,
+            String newSigner) {
         byte[] pt = plaintext(id, MULTI);
-        Made source = make(id + "/source", sourceRecipients, sourceSigner, EXP, extensions, pt);
+        Made source = make(id + "/source", sourceFormat, sourceRecipients, sourceSigner, EXP, extensions, pt);
         List<String> all = withSigner(withSigner(sourceRecipients, sourceSigner), newSigner);
         for (String r : newRecipients) {
             if (!all.contains(r)) {
@@ -806,20 +827,27 @@ public final class VectorGenerator {
 
     private Map<String, Object> transform(String id, String description, List<String> sourceRecipients,
             String sourceSigner, List<Extension> extensions, String newSigner) {
+        return transform(id, FormatVersion.V0, FormatVersion.V1, description, sourceRecipients, sourceSigner,
+                extensions, newSigner);
+    }
+
+    private Map<String, Object> transform(String id, FormatVersion sourceFormat, FormatVersion targetFormat,
+            String description, List<String> sourceRecipients, String sourceSigner, List<Extension> extensions,
+            String newSigner) {
         byte[] pt = plaintext(id, MULTI);
-        Made source = make(id + "/source", sourceRecipients, sourceSigner, EXP, extensions, pt);
+        Made source = make(id + "/source", sourceFormat, sourceRecipients, sourceSigner, EXP, extensions, pt);
         List<String> decryptWith = withSigner(sourceRecipients, sourceSigner);
         ScriptedRandomSource rs = ScriptedRandomSource.generating(id);
         byte[] expected;
         try {
             expected = Upgrader.builder(keys.provider(withSigner(decryptWith, newSigner))).randomSource(rs)
                     .allowTestOnlySuites(true).build()
-                    .transform(source.object(), FormatVersion.V1, newSigner == null ? null : keys.keyId(newSigner));
+                    .transform(source.object(), targetFormat, newSigner == null ? null : keys.keyId(newSigner));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         Map<String, Object> v = upgradeHead(id, description, "transform", decryptWith);
-        v.put("target_format_major", FormatVersion.V1.major());
+        v.put("target_format_major", targetFormat.major());
         Map<String, Object> inputs = new LinkedHashMap<>();
         inputs.put("signature_rnd", newSigner == null ? null : Bytes.hex(rs.drawnBytes().get(0)));
         return upgradeTail(v, id, newSigner, withSigner(decryptWith, newSigner), inputs, pt, source, expected);
