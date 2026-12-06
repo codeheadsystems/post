@@ -735,7 +735,8 @@ Every policy, including custom ones, enforces:
 
 - every stanza's wrap suite has the same security class (one weak recipient
   would undo the rest);
-- the format version passes the state check, and the content suite, every
+- the format version passes the state check (format versions have no
+  allowed-set; narrow them by state), and the content suite, every
   wrap suite and any signature suite pass the state, experimental-range,
   minimum-class and allowed-set checks;
 - a required signature is present.
@@ -772,7 +773,8 @@ recipients.
 
 ```text
 rewrap(source, new_recipients, signer = none):
-    read source as in section 7.2 (under the upgrade source policy), obtaining
+    read source as in section 7.2 (under the caller's source policy, by
+        default the upgrade source policy), obtaining
         header and DEK; authenticate every chunk and any verifiable signature
     require the new recipients and any signer to meet the writer rules
         (section 7.1); the source's content suite and chunk size are kept
@@ -800,9 +802,11 @@ example 0 to 1 at 1.0). ADR 0040.
 
 ```text
 transform(source, target_major, signer = none):
-    read source as in section 7.2 (under the upgrade source policy), obtaining
+    read source as in section 7.2 (under the caller's source policy, by
+        default the upgrade source policy), obtaining
         header and DEK; authenticate every chunk and any verifiable signature
-    require target_major != the source's format_major
+    require target_major != the source's format_major (otherwise a usage
+        error, section 7.4, raised before anything is written)
     require target_major and any signer to meet the writer rules (section 7.1);
         wrap suites and the content suite are kept whatever their state
     preamble' = magic || u16(target_major)
@@ -831,7 +835,8 @@ ADR 0040.
 ```text
 reencrypt(source, new_recipients, signer = none, content_suite, chunk_size_exp,
           format_major):
-    read source as in section 7.2 (under the upgrade source policy)
+    read source as in section 7.2 (under the caller's source policy, by
+        default the upgrade source policy)
     write a new object exactly as section 7.1 does, under every writer rule,
         with a fresh DEK and object_id, the given recipients, content suite,
         chunk size, format version and signer, and the source's extensions
@@ -948,7 +953,8 @@ numbers, and an absent value is `null`. Every file has the top-level members
     randomness (`null` if unsigned).
   - `intermediates` (section 6): `object_context`, `object_context_hash`,
     `stanza_info`, `k_hdr`, `k_body`, `header_length`, `header_mac`,
-    `signature_message` (`null` if unsigned).
+    `signature_message` (`null` if unsigned). `k_hdr`, `header_mac` and the
+    signature use the labels of the vector's `format_major` (section 6.1).
   - A conforming library MUST decrypt `object` to `plaintext` holding the keys
     in `decrypt_with` under `policy`, and, if `signer` is not `null`, report
     that key as the verified signer.
