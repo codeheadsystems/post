@@ -83,9 +83,12 @@ fix so it stays a regression test.
 Go 1.26 and later ignore caller randomness in `crypto/hpke` and
 `crypto/mldsa`, so Go rebuilds objects byte for byte only where every input
 is under its control: unsigned objects whose stanzas are all W-0x0002 (the
-three `kat-w0002-*` vectors). For every other vector it checks the decrypt
-side, the section 6 intermediate values, the header MAC and the body
-re-encrypted from the recorded DEK and `object_id` (ADR 0033).
+three `kat-w0002-*` vectors), the three unsigned header transforms (which use
+no randomness), and the unsigned re-encrypt to W-0x0002. For every other
+vector it checks the decrypt side, the section 6 intermediate values, the
+header MAC and the body re-encrypted from the recorded DEK and `object_id`
+(ADR 0033); a signed transform must match the expected object up to its
+footer, and a re-encrypt its content header and body.
 
 ## FIPS 140-3 mode
 

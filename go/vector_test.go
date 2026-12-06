@@ -169,8 +169,8 @@ func ikmEScript(t *testing.T, values []string) func() ([]byte, error) {
 func TestKnownAnswerVectors(t *testing.T) {
 	keys := loadTestKeys(t)
 	vectors := loadVectors[katVector](t, "kat.json", "post-kat")
-	if len(vectors) != 15 {
-		t.Fatalf("expected 15 known-answer vectors, found %d", len(vectors))
+	if len(vectors) != 17 {
+		t.Fatalf("expected 17 known-answer vectors, found %d", len(vectors))
 	}
 	rebuilt := 0
 	for _, v := range vectors {
@@ -298,16 +298,16 @@ func TestKnownAnswerVectors(t *testing.T) {
 			rebuilt++
 		})
 	}
-	if rebuilt < 3 {
-		t.Errorf("rebuilt %d objects byte for byte, expected at least the 3 format 0 W-0x0002 vectors", rebuilt)
+	if rebuilt != 3 {
+		t.Errorf("rebuilt %d objects byte for byte, expected the 3 unsigned W-0x0002 vectors", rebuilt)
 	}
 }
 
 func TestNegativeVectors(t *testing.T) {
 	keys := loadTestKeys(t)
 	vectors := loadVectors[negativeVector](t, "negative.json", "post-negative")
-	if len(vectors) != 44 {
-		t.Fatalf("expected 44 negative vectors, found %d", len(vectors))
+	if len(vectors) != 47 {
+		t.Fatalf("expected 47 negative vectors, found %d", len(vectors))
 	}
 	counts := map[string]int{}
 	for _, v := range vectors {
@@ -337,7 +337,7 @@ func TestNegativeVectors(t *testing.T) {
 			check("trickle", err)
 		})
 	}
-	want := map[string]int{"format": 24, "authentication": 15, "policy": 3, "key-unavailable": 2}
+	want := map[string]int{"format": 24, "authentication": 17, "policy": 4, "key-unavailable": 2}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s vectors: %d, want %d", k, counts[k], n)
@@ -349,6 +349,7 @@ func TestUpgradeVectors(t *testing.T) {
 	keys := loadTestKeys(t)
 	vectors := loadVectors[upgradeVector](t, "upgrade.json", "post-upgrade")
 	ops := map[string]int{}
+	rebuilt := map[string]int{} // upgraded objects rebuilt byte for byte, by operation
 	for _, v := range vectors {
 		ops[v.Operation]++
 		t.Run(v.ID, func(t *testing.T) {
@@ -427,8 +428,11 @@ func TestUpgradeVectors(t *testing.T) {
 				if len(out) != len(expected) || !bytes.Equal(out[:len(out)-f], expected[:len(expected)-f]) {
 					t.Fatal("transform differs from the expected object before the footer")
 				}
-				if f == 0 && !bytes.Equal(out, expected) {
-					t.Fatal("unsigned transform differs from the expected object")
+				if f == 0 {
+					if !bytes.Equal(out, expected) {
+						t.Fatal("unsigned transform differs from the expected object")
+					}
+					rebuilt["transform"]++
 				}
 			case "reencrypt":
 				if v.TargetFormatMajor == nil || v.ChunkSizeExp == nil || v.ContentSuite == nil {
@@ -464,8 +468,11 @@ func TestUpgradeVectors(t *testing.T) {
 				for _, s := range oh.stanzas {
 					allPSK = allPSK && s.suite == WrapMLKEM1024P384PSK
 				}
-				if allPSK && v.Signer == nil && !bytes.Equal(out, expected) {
-					t.Fatal("re-encrypt from the recorded inputs differs")
+				if allPSK && v.Signer == nil {
+					if !bytes.Equal(out, expected) {
+						t.Fatal("re-encrypt from the recorded inputs differs")
+					}
+					rebuilt["reencrypt"]++
 				}
 			default:
 				t.Fatalf("unknown operation %s", v.Operation)
@@ -487,10 +494,19 @@ func TestUpgradeVectors(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"rewrap", "transform", "reencrypt"} {
-		if ops[op] == 0 {
-			t.Errorf("no %s vectors", op)
+	want := map[string]int{"rewrap": 3, "transform": 4, "reencrypt": 3}
+	if len(vectors) != 10 {
+		t.Errorf("expected 10 upgrade vectors, found %d", len(vectors))
+	}
+	for op, n := range want {
+		if ops[op] != n {
+			t.Errorf("%s vectors: %d, want %d", op, ops[op], n)
 		}
+	}
+	// Byte for byte where ADR 0033 allows: the unsigned transforms, and the
+	// unsigned re-encrypt whose stanzas are all W-0x0002.
+	if rebuilt["transform"] != 3 || rebuilt["reencrypt"] != 1 {
+		t.Errorf("rebuilt %v byte for byte, expected 3 transforms and 1 re-encrypt", rebuilt)
 	}
 }
 
