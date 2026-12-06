@@ -404,7 +404,8 @@ fn plaintext_digest(
         .reader(BufReader::new(file))
         .map_err(|e| fail(&e))?;
     let mut hash = Sha384::new();
-    let mut buf = vec![0u8; 1 << 16];
+    // Plaintext passes through this buffer; it is erased when dropped.
+    let mut buf = zeroize::Zeroizing::new(vec![0u8; 1 << 16]);
     loop {
         let n = reader.read(&mut buf).map_err(|e| fail(&e))?;
         if n == 0 {
