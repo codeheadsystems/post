@@ -134,6 +134,15 @@ fn setup(args: &Args) -> Result<(KeyRing, Target), String> {
             .and_then(FormatVersion::from_major)
             .ok_or_else(|| format!("--format {s}: not a registry format version"))?,
     };
+    // `post` decides by its own feature, whatever features Cargo unifies into
+    // post-envelope for other crates of the build (ADR 0042).
+    if format.is_test_only() && !cfg!(feature = "unstable-format-1") {
+        return Err(format!(
+            "format {} is test-only until 1.0 (ADR 0039); this build of post cannot write it \
+             (build with --features unstable-format-1 for the drill)",
+            format.major()
+        ));
+    }
     let content_suite = match args.get("content-suite") {
         None => ContentSuite::Aes256GcmStream,
         Some(s) => u16::from_str_radix(s.trim_start_matches("0x"), 16)

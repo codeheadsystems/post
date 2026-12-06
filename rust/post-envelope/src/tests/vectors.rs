@@ -205,7 +205,7 @@ fn check_kat(keys: &Keys, v: &Value) {
 fn known_answer_vectors() {
     let keys = Keys::load();
     let all = vectors("kat.json");
-    assert_eq!(all.len(), 15);
+    assert_eq!(all.len(), 17);
     for v in &all {
         check_kat(&keys, v);
     }
@@ -215,7 +215,7 @@ fn known_answer_vectors() {
 fn negative_vectors() {
     let keys = Keys::load();
     let all = vectors("negative.json");
-    assert_eq!(all.len(), 44);
+    assert_eq!(all.len(), 47);
     let mut by_type = std::collections::BTreeMap::new();
     for v in &all {
         let id = str_field(v, "id");
@@ -249,10 +249,10 @@ fn negative_vectors() {
     assert_eq!(
         counts,
         vec![
-            ("authentication".to_string(), 15),
+            ("authentication".to_string(), 17),
             ("format".to_string(), 24),
             ("key-unavailable".to_string(), 2),
-            ("policy".to_string(), 3)
+            ("policy".to_string(), 4)
         ]
     );
 }
@@ -267,7 +267,20 @@ fn format_field(v: &Value, key: &str) -> FormatVersion {
 fn upgrade_vectors() {
     let keys = Keys::load();
     let all = vectors("upgrade.json");
-    assert!(!all.is_empty());
+    let mut by_operation = std::collections::BTreeMap::new();
+    for v in &all {
+        *by_operation
+            .entry(str_field(v, "operation").to_string())
+            .or_insert(0) += 1;
+    }
+    assert_eq!(
+        by_operation.into_iter().collect::<Vec<_>>(),
+        vec![
+            ("reencrypt".to_string(), 3),
+            ("rewrap".to_string(), 3),
+            ("transform".to_string(), 4)
+        ]
+    );
     for v in &all {
         let id = str_field(v, "id");
         let operation = str_field(v, "operation");
