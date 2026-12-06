@@ -113,6 +113,9 @@ pub enum ConfigError {
     FormatNotWritable,
     /// A header transform needs a format version other than the source's.
     SameFormatVersion,
+    /// An upgrade would put a new signature on a source whose declared
+    /// signature cannot be verified with the key provider's keys (ADR 0043).
+    UnverifiableSignature,
     /// The writer was used after it failed or finished.
     WriterClosed,
     /// A policy setting would widen a limit or names an impossible class.
@@ -157,6 +160,9 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::SameFormatVersion => {
                 "post: a header transform needs a different format version"
+            }
+            ConfigError::UnverifiableSignature => {
+                "post: the source is signed and its signature cannot be verified with the key provider's keys; re-signing it needs allow_resigning_unverified"
             }
             ConfigError::WriterClosed => "post: the writer has failed or finished",
             ConfigError::InvalidPolicy => "post: invalid policy setting",

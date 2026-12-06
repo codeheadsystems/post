@@ -169,6 +169,11 @@ final class ObjectReader implements AutoCloseable {
         return done && verificationKey != null ? Optional.of(header.signerKeyId()) : Optional.empty();
     }
 
+    /** True if the source declares a signature that this reader cannot verify (its key is not held). */
+    boolean hasUnverifiableSignature() {
+        return header.signerKeyId() != null && verificationKey == null;
+    }
+
     boolean isDone() {
         return done;
     }

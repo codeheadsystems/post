@@ -790,10 +790,16 @@ rewrap(source, new_recipients, signer = none):
 
 Re-wrap keeps the source's format version. It needs one existing recipient
 key (or its key provider) and the new recipients' public keys. The body is not
-re-encrypted. Unknown non-critical extensions are preserved. An existing signature is either replaced (with the
-signer's key) or dropped. A new signature attests to the body as read; an
-upgrader that must not re-sign content whose original signature it could not
-check MUST use a source policy that requires a signature.
+re-encrypted. Unknown non-critical extensions are preserved. An existing
+signature is either replaced (with the signer's key) or dropped.
+
+**Re-signing (all three operations, ADR 0043):** a new signature attests to
+the content. If the source declares a signature that the upgrader cannot
+verify (it does not hold the verification key), an operation with a new
+signer MUST fail before writing anything, unless the caller has explicitly
+allowed re-signing unverified content. Dropping such a signature (no new
+signer) is allowed. A signature the upgrader can verify is verified as the
+source is read.
 
 ### 12.3 Header transform
 
@@ -823,7 +829,8 @@ It needs only the DEK, which one recipient key provides. This works because
 the body and the stanzas are bound to the object context, not to
 `format_major` (ADR 0024): the stanzas' `info` and the chunks' associated data
 are unchanged. An existing signature cannot be kept, because the header
-changes; it is replaced by the signer's or dropped. If the source fails to
+changes; it is replaced by the signer's (under the re-signing rule of section
+12.2) or dropped. If the source fails to
 authenticate, the output is incomplete (it has no final chunk) and MUST be
 discarded.
 
@@ -846,8 +853,9 @@ reencrypt(source, new_recipients, signer = none, content_suite, chunk_size_exp,
         have verified
 ```
 
-If the source fails, the new object has no final chunk, no reader accepts it,
-and it MUST be discarded. Re-encrypt is the only operation that removes the
+A new signer is subject to the re-signing rule of section 12.2. If the source
+fails, the new object has no final chunk, no reader accepts it, and it MUST be
+discarded. Re-encrypt is the only operation that removes the
 old DEK's exposure, and only for copies that can still be deleted
 (section 12.5).
 
@@ -1055,6 +1063,7 @@ registry snapshot it implements.
 | Header transform and re-encrypt | 0040 |
 | W-0x8001 withdrawn (emergency path) | 0041 |
 | Upgrade runner | 0042 |
+| Re-signing unverified sources | 0043 |
 
 ## Appendix B. Worked example
 
@@ -1094,3 +1103,6 @@ regeneration.
   target", chunk size changes, and signatures (12.6); the labels used by
   format-1 vectors and the inputs of transform vectors (15.1). No wire-format,
   key-schedule or vector change.
+- **0.2, re-signing (2026-12-06):** an upgrade with a new signer refuses a
+  source whose declared signature it cannot verify, unless the caller opts in
+  (12.2 to 12.4; ADR 0043). No wire-format or vector change.

@@ -30,14 +30,20 @@ use std::io::{self, Read, Write};
 /// operation fails, its output is incomplete, no reader accepts it, and it
 /// must be discarded.
 ///
-/// Re-signing attests to the body as read. If the source is signed but the
-/// key provider does not hold its verification key, the old signature is not
-/// checked; to require it, use a source policy that requires a signature.
+/// A new signature attests to the content. If the source declares a
+/// signature that the key provider cannot verify (its verification key is
+/// not held), an operation with a new signer fails with
+/// [`ConfigError::UnverifiableSignature`] before writing anything, unless
+/// [`Upgrader::allow_resigning_unverified`] is set (spec section 12.2,
+/// ADR 0043). Dropping such a signature (no new signer) is allowed. To
+/// require every source's signature to verify, use a source policy that
+/// requires a signature.
 #[derive(Debug, Clone)]
 pub struct Upgrader<P> {
     provider: P,
     source_policy: Policy,
     switches: WriterSwitches,
+    allow_resigning_unverified: bool,
 }
 
 impl<P: KeyProvider> Upgrader<P> {
@@ -47,7 +53,34 @@ impl<P: KeyProvider> Upgrader<P> {
             provider,
             source_policy: Policy::upgrade_source(),
             switches: WriterSwitches::default(),
+            allow_resigning_unverified: false,
         }
+    }
+
+    /// Allows a new signature over a source whose declared signature cannot
+    /// be verified with the key provider's keys (spec section 12.2,
+    /// ADR 0043). Off by default: the new signature would vouch for content
+    /// nobody checked.
+    pub fn allow_resigning_unverified(mut self, allow: bool) -> Upgrader<P> {
+        self.allow_resigning_unverified = allow;
+        self
+    }
+
+    /// Refuses a new signature over an unverifiable source signature, before
+    /// anything is written.
+    fn check_resigning<R: Read>(
+        &self,
+        reader: &ObjectReader<R>,
+        resigning: bool,
+    ) -> io::Result<()> {
+        if resigning
+            && reader.header().signature.is_some()
+            && reader.verifying().is_none()
+            && !self.allow_resigning_unverified
+        {
+            return Err(ConfigError::UnverifiableSignature.into());
+        }
+        Ok(())
     }
 
     /// Reads sources under `policy` instead.
@@ -120,6 +153,7 @@ impl<P: KeyProvider> Upgrader<P> {
         };
 
         let mut reader = ObjectReader::open(source, &self.provider, &self.source_policy, true)?;
+        self.check_resigning(&reader, signer_key.is_some())?;
         let dek = reader
             .take_dek()
             .ok_or_else(|| io::Error::other("post: the source DEK is unavailable"))?;
@@ -201,6 +235,7 @@ impl<P: KeyProvider> Upgrader<P> {
         if old.format == target {
             return Err(ConfigError::SameFormatVersion.into());
         }
+        self.check_resigning(&reader, signer_key.is_some())?;
         let dek = reader
             .take_dek()
             .ok_or_else(|| io::Error::other("post: the source DEK is unavailable"))?;
@@ -267,6 +302,7 @@ impl<P: KeyProvider> Upgrader<P> {
         randomness: Randomness,
     ) -> io::Result<()> {
         let mut reader = ObjectReader::open(source, &self.provider, &self.source_policy, false)?;
+        self.check_resigning(&reader, target.signer_key_id().is_some())?;
         let encryptor = target.with_extensions(reader.header().extensions.clone())?;
         let mut writer = encryptor.writer_with(sink, randomness)?;
         while let Some(chunk) = reader.next_chunk()? {

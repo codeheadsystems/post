@@ -6,6 +6,7 @@ package post
 import (
 	"bytes"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/wolpert/post/go/internal/preview"
@@ -330,5 +331,76 @@ func TestPreviewHook(t *testing.T) {
 	u := previewUpgrader(NewUpgrader(p))
 	if u.hooks == nil || !u.hooks.allowTestOnlyFormats || u.hooks.allowTestOnly || u.hooks.allowAnyState || u.hooks.random != nil {
 		t.Fatal("the preview upgrader switch is wider than test-only formats")
+	}
+}
+
+// TestUpgradesRefuseToReSignAnUnverifiableSignature checks spec 12.2 and
+// ADR 0043: a new signature over a source whose signature cannot be verified
+// needs WithResigningUnverified; dropping the signature does not.
+func TestUpgradesRefuseToReSignAnUnverifiableSignature(t *testing.T) {
+	keys := loadTestKeys(t)
+	full := keys.provider(t, "alice-w0001", "sam-s0001")
+	e, err := NewEncryptor(full, []KeyID{keys.keyID(t, "alice-w0001")}, WithSigner(keys.keyID(t, "sam-s0001")), WithChunkSizeExp(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt := pattern(5000)
+	object, err := e.EncryptBytes(pt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewSignerPrivateKey(SignatureMLDSA87, bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Holds the recipient keys and another signer, but not sam.
+	p := keys.provider(t, "alice-w0001", "bob-w0001").AddSignerPrivateKey(other)
+	bob := []KeyID{keys.keyID(t, "bob-w0001")}
+	strict := NewUpgrader(p)
+	strict.hooks = &hooks{allowTestOnlyFormats: true}
+
+	var sink bytes.Buffer
+	if err := strict.Rewrap(&sink, bytes.NewReader(object), bob, other.KeyID()); !errors.Is(err, ErrResignUnverified) {
+		t.Fatalf("rewrap: %v, want ErrResignUnverified", err)
+	}
+	if err := strict.Transform(&sink, bytes.NewReader(object), Format1, other.KeyID()); !errors.Is(err, ErrResignUnverified) {
+		t.Fatalf("transform: %v, want ErrResignUnverified", err)
+	}
+	if err := strict.Reencrypt(&sink, bytes.NewReader(object), bob, WithSigner(other.KeyID())); !errors.Is(err, ErrResignUnverified) {
+		t.Fatalf("reencrypt: %v, want ErrResignUnverified", err)
+	}
+	if sink.Len() != 0 {
+		t.Fatalf("%d bytes written although re-signing was refused", sink.Len())
+	}
+
+	// Dropping the unverifiable signature is allowed.
+	dropped, err := strict.RewrapBytes(object, bob, KeyID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewDecryptor(p).DecryptBytes(dropped); err != nil || !bytes.Equal(got, pt) {
+		t.Fatalf("dropped: %v", err)
+	}
+
+	// The explicit opt-in allows re-signing.
+	optedIn, err := NewUpgrader(p).WithResigningUnverified().RewrapBytes(object, bob, other.KeyID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewDecryptor(p).WithPolicy(DefaultPolicy().WithRequireSignature(true)).Decrypt(bytes.NewReader(optedIn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, pt) {
+		t.Fatalf("opted in: %v", err)
+	}
+	if signer, ok := r.VerifiedSigner(); !ok || signer != other.KeyID() {
+		t.Fatal("the opted-in re-signature does not verify")
+	}
+
+	// A provider that can verify sam's signature may re-sign without the opt-in.
+	withSam := keys.provider(t, "alice-w0001", "bob-w0001", "sam-s0001").AddSignerPrivateKey(other)
+	if _, err := NewUpgrader(withSam).RewrapBytes(object, bob, other.KeyID()); err != nil {
+		t.Fatalf("verifiable source: %v", err)
 	}
 }

@@ -25,9 +25,12 @@ import org.bouncycastle.crypto.digests.SHA384Digest;
  * source's final chunk has verified, so if an operation fails, its output is
  * incomplete, no reader accepts it, and it must be discarded.
  *
- * <p>Re-signing attests to the body as read. If the source is signed but the
- * key provider does not hold its verification key, the old signature is not
- * checked; to require it, use a source policy with
+ * <p>Re-signing attests to the content. If the source declares a signature
+ * that the key provider cannot verify (its verification key is not held), an
+ * operation with a new signer fails before writing anything, unless
+ * {@link Builder#allowResigningUnverified(boolean)} is set (spec section 12.2,
+ * ADR 0043). Dropping such a signature (no new signer) is allowed. To require
+ * every source's signature to verify, use a source policy with
  * {@link Policy.Builder#requireSignature(boolean)}.
  */
 public final class Upgrader {
@@ -36,12 +39,14 @@ public final class Upgrader {
     private final Policy sourcePolicy;
     private final RandomSource random;
     private final Writing.Gate gate;
+    private final boolean allowResigningUnverified;
 
     private Upgrader(Builder b) {
         this.keyProvider = b.keyProvider;
         this.sourcePolicy = b.sourcePolicy;
         this.random = b.random;
         this.gate = b.gate;
+        this.allowResigningUnverified = b.allowResigningUnverified;
     }
 
     public static Builder builder(KeyProvider keyProvider) {
@@ -73,6 +78,7 @@ public final class Upgrader {
         byte[] dek = reader.dek();
         byte[] headerKey = null;
         try (reader) {
+            checkResigning(reader, signerKey != null);
             Header old = reader.header();
             ContentSuite cs = old.contentSuite();
             byte[] info = KeySchedule.stanzaInfo(KeySchedule.objectContextHash(
@@ -125,6 +131,7 @@ public final class Upgrader {
                 throw new IllegalArgumentException("the object is already in format " + target.major()
                         + "; a header transform needs another version");
             }
+            checkResigning(reader, signerKey != null);
             byte[] macInput = Bytes.concat(
                     HeaderCodec.preamble(target.major()),
                     old.contentHeaderAndRecipients(),
@@ -165,6 +172,7 @@ public final class Upgrader {
         Objects.requireNonNull(target, "target");
         ObjectReader reader = open(source);
         try (reader) {
+            checkResigning(reader, target.signs());
             EncryptingOutputStream out = target.open(new KeepOpen(sink), reader.header().extensions());
             boolean complete = false;
             try {
@@ -197,6 +205,17 @@ public final class Upgrader {
     }
 
     // ------------------------------------------------------------------ shared
+
+    /**
+     * Refuses to re-sign a source whose declared signature cannot be verified
+     * (spec section 12.2, ADR 0043), before anything is written.
+     */
+    private void checkResigning(ObjectReader reader, boolean resigning) {
+        if (resigning && reader.hasUnverifiableSignature() && !allowResigningUnverified) {
+            throw new IllegalStateException("the source is signed and its signature cannot be verified with the"
+                    + " key provider's keys; re-signing it needs allowResigningUnverified");
+        }
+    }
 
     private ObjectReader open(InputStream source) throws IOException {
         try {
@@ -267,6 +286,7 @@ public final class Upgrader {
         private Policy sourcePolicy = Policy.upgradeSource();
         private RandomSource random = SystemRandomSource.INSTANCE;
         private Writing.Gate gate = Writing.Gate.PRODUCTION;
+        private boolean allowResigningUnverified;
 
         private Builder(KeyProvider keyProvider) {
             this.keyProvider = Objects.requireNonNull(keyProvider, "keyProvider");
@@ -275,6 +295,17 @@ public final class Upgrader {
         /** The policy for reading sources (default: every known suite and format version, in any released state). */
         public Builder sourcePolicy(Policy policy) {
             this.sourcePolicy = Objects.requireNonNull(policy, "policy");
+            return this;
+        }
+
+        /**
+         * Allows a new signature over a source whose declared signature cannot
+         * be verified with the key provider's keys (spec section 12.2,
+         * ADR 0043). Off by default: the new signature would vouch for content
+         * nobody checked.
+         */
+        public Builder allowResigningUnverified(boolean allow) {
+            this.allowResigningUnverified = allow;
             return this;
         }
 

@@ -252,3 +252,62 @@ fn unknown_format_versions_are_format_errors() {
     assert_eq!(d.decrypt(&src), Err(Error::Format));
     assert_eq!(Inspector::inspect(&src), Err(Error::Format));
 }
+
+/// Spec 12.2 and ADR 0043: a new signature over a source whose signature
+/// cannot be verified needs `allow_resigning_unverified`; dropping it does not.
+#[test]
+fn upgrades_refuse_to_re_sign_an_unverifiable_signature() {
+    let keys = Keys::load();
+    let src = source(&keys, true, 5000);
+    let other = crate::SignerPrivateKey::from_seed(crate::SignatureSuite::MlDsa87, &[7u8; 32])
+        .expect("signer");
+    // Holds the recipient keys and another signer, but not sam.
+    let mut provider = keys.provider(&["alice-w0001", "bob-w0001"]);
+    provider.add_signer_private_key(other.clone());
+    let bob = [keys.key_id("bob-w0001")];
+    let strict = Upgrader::new(&provider).allow_test_only_suites(true);
+    let refused = |r: std::io::Result<()>| {
+        assert_eq!(
+            ConfigError::from_io(&r.expect_err("re-signing an unverifiable signature")),
+            Some(ConfigError::UnverifiableSignature)
+        );
+    };
+    let mut sink = Vec::new();
+    refused(strict.rewrap(&src[..], &mut sink, &bob, Some(other.key_id())));
+    refused(strict.transform(&src[..], &mut sink, FormatVersion::V1, Some(other.key_id())));
+    let resigned = Encryptor::builder()
+        .recipient(keys.key_id("bob-w0001"))
+        .signer(other.key_id().clone())
+        .build(&provider)
+        .expect("target");
+    refused(strict.reencrypt(&src[..], &mut sink, &resigned));
+    assert!(
+        sink.is_empty(),
+        "nothing may be written when re-signing is refused"
+    );
+
+    // Dropping the unverifiable signature is allowed.
+    let dropped = strict.rewrap_to_vec(&src, &bob, None).expect("drop");
+    assert_eq!(
+        Decryptor::new(&provider).decrypt(&dropped),
+        Ok(plaintext(5000))
+    );
+
+    // The explicit opt-in allows re-signing.
+    let opted_in = Upgrader::new(&provider)
+        .allow_resigning_unverified(true)
+        .rewrap_to_vec(&src, &bob, Some(other.key_id()))
+        .expect("opted in");
+    let policy = Policy::named("require-signature").expect("policy");
+    assert_eq!(
+        Decryptor::with_policy(&provider, policy).decrypt(&opted_in),
+        Ok(plaintext(5000))
+    );
+
+    // A provider that can verify sam's signature may re-sign without it.
+    let mut with_sam = keys.provider(&["alice-w0001", "bob-w0001", "sam-s0001"]);
+    with_sam.add_signer_private_key(other.clone());
+    Upgrader::new(&with_sam)
+        .rewrap_to_vec(&src, &bob, Some(other.key_id()))
+        .expect("verifiable source");
+}

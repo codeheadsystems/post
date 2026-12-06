@@ -28,8 +28,12 @@ import (
 // The source is read with the source policy (by default UpgradeSourcePolicy)
 // and fully authenticated as it is copied, including its signature when the
 // key provider holds the verification key. A new signature attests to the
-// body as read: to require that a signed source's signature verifies first,
-// use a source policy that requires signatures.
+// content, so if the source declares a signature that the key provider cannot
+// verify (its verification key is not held), an operation with a new signer
+// fails with ErrResignUnverified before writing anything, unless the Upgrader
+// was made with WithResigningUnverified (spec section 12.2, ADR 0043).
+// Dropping such a signature (no new signer) is allowed. To require every
+// source's signature to verify, use a source policy that requires signatures.
 //
 // If an operation fails after it has started writing, the output is
 // incomplete (it never contains a final chunk that verifies) and must be
@@ -38,15 +42,41 @@ import (
 // the target (recipients, format version, signer, writer rules) are
 // configuration errors.
 type Upgrader struct {
-	keys         KeyProvider
-	sourcePolicy Policy
-	hooks        *hooks
+	keys                     KeyProvider
+	sourcePolicy             Policy
+	hooks                    *hooks
+	allowResigningUnverified bool
 }
+
+// ErrResignUnverified is returned when an upgrade would put a new signature
+// on a source whose declared signature cannot be verified with the key
+// provider's keys. It is a usage error, not one of the four error types.
+var ErrResignUnverified = errors.New("post: the source is signed and its signature cannot be verified with " +
+	"the key provider's keys; re-signing it needs WithResigningUnverified")
 
 // NewUpgrader returns an Upgrader that takes keys from keys and reads sources
 // under UpgradeSourcePolicy.
 func NewUpgrader(keys KeyProvider) *Upgrader {
 	return &Upgrader{keys: keys, sourcePolicy: UpgradeSourcePolicy()}
+}
+
+// WithResigningUnverified returns a copy of u that may put a new signature on
+// a source whose declared signature it cannot verify (spec section 12.2,
+// ADR 0043). Without it, such an upgrade fails with ErrResignUnverified: the
+// new signature would vouch for content nobody checked.
+func (u *Upgrader) WithResigningUnverified() *Upgrader {
+	c := *u
+	c.allowResigningUnverified = true
+	return &c
+}
+
+// checkResigning refuses a new signature over an unverifiable source
+// signature, before anything is written.
+func (u *Upgrader) checkResigning(r *objectReader, resigning bool) error {
+	if resigning && r.h.sigSuite != nil && r.verifyKey == nil && !u.allowResigningUnverified {
+		return ErrResignUnverified
+	}
+	return nil
 }
 
 // WithSourcePolicy returns a copy of u that reads sources under p.
@@ -134,6 +164,9 @@ func (u *Upgrader) Rewrap(dst io.Writer, src io.Reader, recipients []KeyID, sign
 		return err
 	}
 	defer r.close()
+	if err := u.checkResigning(r, signKey != nil); err != nil {
+		return err
+	}
 	old := r.h
 	stanzas, err := sealStanzas(resolved, r.dek, stanzaInfo(r.hOC), u.hooks)
 	if err != nil {
@@ -203,6 +236,9 @@ func (u *Upgrader) Transform(dst io.Writer, src io.Reader, target *FormatVersion
 	if old.format == target {
 		return fmt.Errorf("post: the object is already in %v", target)
 	}
+	if err := u.checkResigning(r, signKey != nil); err != nil {
+		return err
+	}
 	// preamble' || content header || stanzas (copied byte for byte) || sig_decl'.
 	head := make([]byte, 0, old.macOffset+64)
 	head = append(head, magic0, magic1, magic2, magic3)
@@ -264,6 +300,9 @@ func (u *Upgrader) Reencrypt(dst io.Writer, src io.Reader, recipients []KeyID, o
 		return err
 	}
 	defer r.close()
+	if err := u.checkResigning(r, !e.signer.IsZero()); err != nil {
+		return err
+	}
 	e.extensions = make([]extension, 0, len(r.h.extensions))
 	for _, x := range r.h.extensions {
 		e.extensions = append(e.extensions, extension{number: x.number, critical: x.critical, value: bytes.Clone(x.value)})

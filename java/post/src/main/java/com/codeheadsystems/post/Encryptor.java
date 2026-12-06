@@ -53,6 +53,11 @@ public final class Encryptor {
         }
     }
 
+    /** Whether objects from this encryptor are signed. */
+    boolean signs() {
+        return signer != null;
+    }
+
     public static Builder builder(KeyProvider keyProvider) {
         return new Builder(keyProvider);
     }

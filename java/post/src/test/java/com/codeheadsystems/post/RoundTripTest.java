@@ -347,4 +347,46 @@ class RoundTripTest {
             assertFalse(in.isComplete());
         }
     }
+
+    @Test
+    void upgradesRefuseToReSignAnUnverifiableSignature() throws Exception {
+        byte[] pt = random(5000);
+        byte[] object = Encryptor.builder(keys).recipients(List.of(hybrid.keyId())).signer(signer.keyId())
+                .chunkSizeExp(12).build().encrypt(pt);
+        // A provider that holds the recipient key and another signer, but not the source's signer.
+        SignerPrivateKey other = SignerPrivateKey.generate(SignatureSuite.ML_DSA_87);
+        LocalKeyProvider noSourceSigner = LocalKeyProvider.builder().recipientPrivateKey(hybrid)
+                .recipientPrivateKey(hybrid2).signerPrivateKey(other).build();
+        Upgrader strict = Upgrader.builder(noSourceSigner).allowTestOnlySuites(true).build();
+
+        ByteArrayOutputStream sink = new ByteArrayOutputStream();
+        assertThrows(IllegalStateException.class, () -> strict.rewrap(new ByteArrayInputStream(object), sink,
+                List.of(hybrid2.keyId()), other.keyId()));
+        assertThrows(IllegalStateException.class, () -> strict.transform(new ByteArrayInputStream(object), sink,
+                FormatVersion.V1, other.keyId()));
+        Encryptor resigned = Encryptor.builder(noSourceSigner).recipients(List.of(hybrid2.keyId()))
+                .signer(other.keyId()).build();
+        assertThrows(IllegalStateException.class, () -> strict.reencrypt(new ByteArrayInputStream(object), sink,
+                resigned));
+        assertEquals(0, sink.size(), "nothing may be written when re-signing is refused");
+
+        // Dropping the unverifiable signature is allowed.
+        byte[] dropped = strict.rewrap(object, List.of(hybrid2.keyId()), null);
+        assertArrayEquals(pt, Decryptor.builder(noSourceSigner).build().decrypt(dropped));
+
+        // An explicit opt-in allows re-signing.
+        byte[] optedIn = Upgrader.builder(noSourceSigner).allowResigningUnverified(true).build()
+                .rewrap(object, List.of(hybrid2.keyId()), other.keyId());
+        try (DecryptingInputStream in = Decryptor.builder(noSourceSigner)
+                .policy(Policy.builder().requireSignature(true).build()).build()
+                .decrypt(new ByteArrayInputStream(optedIn))) {
+            assertArrayEquals(pt, in.readAllBytes());
+            assertEquals(other.keyId(), in.verifiedSigner().orElseThrow());
+        }
+
+        // A provider that can verify the source's signature may re-sign without the opt-in.
+        LocalKeyProvider withSourceSigner = LocalKeyProvider.builder().recipientPrivateKey(hybrid)
+                .recipientPrivateKey(hybrid2).signerPrivateKey(signer).signerPrivateKey(other).build();
+        Upgrader.builder(withSourceSigner).build().rewrap(object, List.of(hybrid2.keyId()), other.keyId());
+    }
 }
