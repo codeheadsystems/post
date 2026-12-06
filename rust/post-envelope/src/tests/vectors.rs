@@ -277,8 +277,8 @@ fn upgrade_vectors() {
         by_operation.into_iter().collect::<Vec<_>>(),
         vec![
             ("reencrypt".to_string(), 3),
-            ("rewrap".to_string(), 3),
-            ("transform".to_string(), 4)
+            ("rewrap".to_string(), 5),
+            ("transform".to_string(), 6)
         ]
     );
     for v in &all {
