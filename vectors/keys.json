@@ -1,7 +1,7 @@
 {
   "format": "post-test-keys",
   "version": 1,
-  "spec_version": "0.1",
+  "spec_version": "0.2",
   "license": "MIT",
   "notes": "Test keys only. Every key is derived from its name; never use them for real data.",
   "recipients": [

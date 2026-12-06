@@ -5,7 +5,7 @@
   "description": "Schema for registry/post-registry.json (ADR 0019). MIT licensed; see REUSE.toml.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["registry", "registry_version", "spec_version", "license", "security_classes", "wrap_suites", "content_suites", "signature_suites", "extensions"],
+  "required": ["registry", "registry_version", "spec_version", "license", "security_classes", "format_versions", "wrap_suites", "content_suites", "signature_suites", "extensions"],
   "properties": {
     "registry": { "const": "post" },
     "registry_version": { "$ref": "#/$defs/semver" },
@@ -24,12 +24,27 @@
         }
       }
     },
+    "format_versions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/format_version" } },
     "wrap_suites": { "type": "array", "items": { "$ref": "#/$defs/wrap_suite" } },
     "content_suites": { "type": "array", "items": { "$ref": "#/$defs/content_suite" } },
     "signature_suites": { "type": "array", "items": { "$ref": "#/$defs/signature_suite" } },
     "extensions": { "type": "array", "items": { "$ref": "#/$defs/extension" } }
   },
   "$defs": {
+    "format_version": {
+      "description": "A format_major value with its lifecycle (ADR 0039).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major", "default", "test_only", "state", "history", "notes"],
+      "properties": {
+        "major": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "default": { "type": "boolean" },
+        "test_only": { "type": "boolean" },
+        "state": { "$ref": "#/$defs/state" },
+        "history": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/history_entry" } },
+        "notes": { "type": "string" }
+      }
+    },
     "semver": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
     "id16": {
       "description": "A 16-bit identifier as exactly four lower-case hex digits; 0x0000 is reserved.",

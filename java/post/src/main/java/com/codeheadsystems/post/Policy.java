@@ -37,7 +37,7 @@ public final class Policy {
         this.maxRecipients = b.maxRecipients;
     }
 
-    /** Active and Deprecated suites, class 5, no experimental suites, signatures optional. */
+    /** Active and Deprecated suites and format versions, class 5, no experimental suites, signatures optional. */
     public static Policy defaults() {
         return builder().build();
     }
@@ -57,9 +57,9 @@ public final class Policy {
     }
 
     /**
-     * The upgrade tool's source policy: every known suite in any released state
-     * (Active, Deprecated, Retired, Withdrawn; not Proposed), experimental
-     * suites included, any security class.
+     * The upgrade tool's source policy: every known suite and format version in
+     * any released state (Active, Deprecated, Retired, Withdrawn; not Proposed),
+     * experimental suites included, any security class.
      */
     public static Policy upgradeSource() {
         return builder()
@@ -81,6 +81,9 @@ public final class Policy {
 
     /** Throws {@link Fail#policy()} if this policy refuses the object described by {@code header}. */
     void check(Header header) {
+        if (!allowedStates.contains(header.format().state())) {
+            throw Fail.policy(); // the format version passes the same state check as a suite (spec 11.3)
+        }
         checkSuite(header.contentSuite().id(), header.contentSuite().state(), header.contentSuite().securityClass(),
                 contentSuites.contains(header.contentSuite()));
         if (header.chunkSizeExp() > maxChunkSizeExp || header.stanzas().size() > maxRecipients) {
@@ -126,7 +129,10 @@ public final class Policy {
         private Builder() {
         }
 
-        /** Lifecycle states to accept. Retired is the legacy setting; Withdrawn is for the upgrade tool. */
+        /**
+         * Lifecycle states to accept, for suites and format versions alike.
+         * Retired is the legacy setting; Withdrawn is for the upgrade tool.
+         */
         public Builder allowedStates(Set<SuiteState> states) {
             this.allowedStates = copy(states, SuiteState.class);
             return this;

@@ -1,7 +1,7 @@
 {
   "registry": "post",
-  "registry_version": "0.1.0",
-  "spec_version": "0.1",
+  "registry_version": "0.2.0",
+  "spec_version": "0.2",
   "license": "MIT",
   "security_classes": [
     {
@@ -11,6 +11,38 @@
     {
       "class": 5,
       "description": "NIST post-quantum security category 5 (comparable to AES-256 key search)"
+    }
+  ],
+  "format_versions": [
+    {
+      "major": 0,
+      "default": true,
+      "test_only": false,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.1",
+          "adr": "0001"
+        }
+      ],
+      "notes": "The pre-1.0 format (spec sections 5.2 to 5.11). Labels post/0/header and post/0/signature."
+    },
+    {
+      "major": 1,
+      "default": false,
+      "test_only": true,
+      "state": "active",
+      "history": [
+        {
+          "state": "active",
+          "date": "2026-12-05",
+          "spec_version": "0.2",
+          "adr": "0039"
+        }
+      ],
+      "notes": "Test-only preview of 1.0: format 0's layout with labels post/1/header and post/1/signature (spec 5.12). Written only by test builds until 1.0 makes it the default."
     }
   ],
   "wrap_suites": [
@@ -146,13 +178,21 @@
       "security_class": 3,
       "default": false,
       "test_only": true,
-      "state": "active",
+      "state": "withdrawn",
       "history": [
         {
           "state": "active",
           "date": "2026-12-05",
           "spec_version": "0.1",
           "adr": "0027"
+        },
+        {
+          "state": "withdrawn",
+          "date": "2026-12-05",
+          "spec_version": "0.2",
+          "adr": "0041",
+          "reason": "Emergency-path rehearsal: a deliberately weaker test-only suite (ADR 0027).",
+          "advisory": "adr/0041-withdraw-w8001-emergency-path.md"
         }
       ],
       "follows": [
@@ -168,7 +208,7 @@
         "vectors/negative.json",
         "vectors/upgrade.json"
       ],
-      "notes": "Test only and deliberately weaker (ADR 0027). Experimental range: refused by default policy. To be withdrawn in v0.2 through the emergency path."
+      "notes": "Test only and deliberately weaker (ADR 0027). Experimental range. Withdrawn in 0.2 through the emergency path (ADR 0041): only the upgrade source policy reads it; upgrade runners re-wrap it first."
     }
   ],
   "content_suites": [

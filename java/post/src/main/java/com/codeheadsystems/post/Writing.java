@@ -20,14 +20,44 @@ final class Writing {
     record Recipient(RecipientPublicKey key, PreSharedKey psk) {
     }
 
-    /** Writers produce only Active suites; test-only and experimental suites need the test hook (ADR 0027). */
-    static void checkWritable(int id, SuiteState state, boolean testOnly, boolean allowTestOnly, String name) {
+    /**
+     * How far a writer may go beyond the production rules. Only test code in
+     * this package can select anything but {@link #PRODUCTION} (ADR 0023).
+     */
+    enum Gate {
+        /** Production: Active entries that are neither test-only nor experimental (ADR 0036). */
+        PRODUCTION,
+        /** Test builds: Active entries, test-only and experimental ones included (ADR 0036, ADR 0039). */
+        TEST_ONLY,
+        /** Vector fixtures: any registered entry, whatever its state (ADR 0041). */
+        FIXTURES
+    }
+
+    /** The writer rules for a suite (spec section 7.1, ADR 0036). */
+    static void checkWritable(int id, SuiteState state, boolean testOnly, Gate gate, String name) {
+        if (gate == Gate.FIXTURES) {
+            return;
+        }
         boolean experimental = id >= 0x8000 && id <= 0xFEFF;
         if (state != SuiteState.ACTIVE) {
             throw new IllegalArgumentException(name + " is " + state + "; writers produce only Active suites");
         }
-        if ((testOnly || experimental) && !allowTestOnly) {
+        if ((testOnly || experimental) && gate != Gate.TEST_ONLY) {
             throw new IllegalArgumentException(name + " is test only");
+        }
+    }
+
+    /** The writer rules for a format version (spec section 7.1, ADR 0039). */
+    static void checkWritable(FormatVersion format, Gate gate) {
+        if (gate == Gate.FIXTURES) {
+            return;
+        }
+        if (format.state() != SuiteState.ACTIVE) {
+            throw new IllegalArgumentException("format " + format.major() + " is " + format.state()
+                    + "; writers produce only Active format versions");
+        }
+        if (format.isTestOnly() && gate != Gate.TEST_ONLY) {
+            throw new IllegalArgumentException("format " + format.major() + " is test only");
         }
     }
 
@@ -44,7 +74,7 @@ final class Writing {
     }
 
     /** Resolves recipients and checks the writer rules, including one security class per object. */
-    static List<Recipient> resolveRecipients(KeyProvider provider, List<KeyId> ids, boolean allowTestOnly) {
+    static List<Recipient> resolveRecipients(KeyProvider provider, List<KeyId> ids, Gate gate) {
         List<Recipient> out = new ArrayList<>(ids.size());
         Set<Integer> classes = new HashSet<>();
         for (KeyId id : ids) {
@@ -54,7 +84,7 @@ final class Writing {
                 throw new IllegalStateException("key provider returned a key with a different key ID for " + id);
             }
             WrapSuite suite = key.suite();
-            checkWritable(suite.id(), suite.state(), suite.isTestOnly(), allowTestOnly, suite.registryName());
+            checkWritable(suite.id(), suite.state(), suite.isTestOnly(), gate, suite.registryName());
             classes.add(suite.securityClass());
             PreSharedKey psk = null;
             if (suite.usesPsk()) {
@@ -90,14 +120,14 @@ final class Writing {
     }
 
     /** Resolves a signing key and checks that its suite may be written. */
-    static SignerPrivateKey resolveSigner(KeyProvider provider, KeyId id, boolean allowTestOnly) {
+    static SignerPrivateKey resolveSigner(KeyProvider provider, KeyId id, Gate gate) {
         SignerPrivateKey key = provider.signerPrivateKey(id)
                 .orElseThrow(() -> new IllegalStateException("key provider has no signing key for " + id));
         if (!key.keyId().equals(id)) {
             throw new IllegalStateException("key provider returned a signing key with a different key ID for " + id);
         }
         SignatureSuite suite = key.suite();
-        checkWritable(suite.id(), suite.state(), suite.isTestOnly(), allowTestOnly, suite.registryName());
+        checkWritable(suite.id(), suite.state(), suite.isTestOnly(), gate, suite.registryName());
         return key;
     }
 }

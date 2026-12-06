@@ -143,11 +143,13 @@ class VectorTest {
             Map<String, Object> e = Json.asObject(o);
             extensions.add(new Extension((int) Json.integer(e, "number"), Json.bool(e, "critical"), hex(e, "value")));
         }
+        FormatVersion format = FormatVersion.fromMajor((int) Json.integer(v, "format_major")).orElseThrow();
         Encryptor.Builder b = Encryptor.builder(provider(writerKeys))
                 .recipients(names(v, "recipients").stream().map(VectorTest::keyId).toList())
                 .chunkSizeExp((int) Json.integer(v, "chunk_size_exp"))
+                .formatVersion(format)
                 .extensions(extensions)
-                .allowTestOnlySuites(true)
+                .writeFixtures(true)
                 .randomSource(ScriptedRandomSource.replaying(bytes, ikme));
         if (v.get("signer") != null) {
             b.signer(keyId(Json.string(v, "signer")));
@@ -163,7 +165,8 @@ class VectorTest {
         assertEquals(Json.string(im, "object_context"), Bytes.hex(oc));
         assertEquals(Json.string(im, "object_context_hash"), Bytes.hex(KeySchedule.objectContextHash(oc)));
         assertEquals(Json.string(im, "stanza_info"), Bytes.hex(KeySchedule.stanzaInfo(KeySchedule.objectContextHash(oc))));
-        assertEquals(Json.string(im, "k_hdr"), Bytes.hex(KeySchedule.headerKey(dek, objectId, 0, 48)));
+        assertEquals(format.major(), info.formatMajor());
+        assertEquals(Json.string(im, "k_hdr"), Bytes.hex(KeySchedule.headerKey(dek, objectId, format.major(), 48)));
         assertEquals(Json.string(im, "k_body"), Bytes.hex(KeySchedule.bodyKey(dek, objectId, info.contentSuite().id(), 32)));
         assertEquals(Json.integer(im, "header_length"), info.headerLength());
         assertEquals(Json.string(im, "header_mac"),
@@ -195,53 +198,117 @@ class VectorTest {
 
     @TestFactory
     Stream<DynamicTest> upgradeVectors() throws IOException {
-        return vectors("upgrade.json").stream().map(v -> DynamicTest.dynamicTest(Json.string(v, "id"), () -> {
-            byte[] pt = hex(v, "plaintext");
-            byte[] source = hex(v, "source");
-            byte[] expected = hex(v, "expected");
-            List<String> decryptWith = names(v, "decrypt_with");
-            List<String> newRecipients = names(v, "new_recipients");
-            String signer = (String) v.get("signer");
+        return vectors("upgrade.json").stream().map(v -> DynamicTest.dynamicTest(Json.string(v, "id"), () -> upgrade(v)));
+    }
 
-            assertArrayEquals(pt, Decryptor.builder(provider(decryptWith))
-                    .policy(VectorGenerator.policy(Json.string(v, "source_policy"))).build().decrypt(source));
-            List<String> readers = new ArrayList<>(List.of(newRecipients.get(0)));
-            if (signer != null) {
-                readers.add(signer);
-            }
-            assertArrayEquals(pt, Decryptor.builder(provider(readers))
-                    .policy(VectorGenerator.policy(Json.string(v, "expected_policy"))).build().decrypt(expected));
-
-            Map<String, Object> inputs = Json.object(v, "inputs");
-            List<byte[]> ikme = new ArrayList<>();
+    static List<byte[]> ikme(Map<String, Object> inputs) {
+        List<byte[]> ikme = new ArrayList<>();
+        if (inputs.get("stanza_ikme") != null) {
             for (Object o : Json.array(inputs, "stanza_ikme")) {
                 ikme.add(Bytes.unhex((String) o));
             }
-            List<byte[]> bytes = inputs.get("signature_rnd") == null ? List.of() : List.of(hex(inputs, "signature_rnd"));
-            List<String> all = new ArrayList<>(decryptWith);
-            all.addAll(newRecipients);
-            if (signer != null && !all.contains(signer)) {
-                all.add(signer);
-            }
-            byte[] rewrapped = Upgrader.builder(provider(all))
-                    .sourcePolicy(VectorGenerator.policy(Json.string(v, "source_policy")))
-                    .randomSource(ScriptedRandomSource.replaying(bytes, ikme)).build()
-                    .rewrap(source, newRecipients.stream().map(VectorTest::keyId).toList(),
-                            signer == null ? null : keyId(signer));
-            assertArrayEquals(expected, rewrapped, "re-wrap from the recorded inputs");
+        }
+        return ikme;
+    }
 
-            // The content header and the body are unchanged.
-            HeaderInfo before = Inspector.inspect(source);
-            HeaderInfo after = Inspector.inspect(expected);
-            assertEquals(before.objectIdHex(), after.objectIdHex());
-            assertEquals(before.extensions(), after.extensions());
-            assertFalse(after.recipients().isEmpty());
-            int sourceFooter = before.signature().map(x -> x.suite().signatureLength()).orElse(0);
-            int expectedFooter = after.signature().map(x -> x.suite().signatureLength()).orElse(0);
-            assertArrayEquals(
-                    java.util.Arrays.copyOfRange(source, before.headerLength(), source.length - sourceFooter),
-                    java.util.Arrays.copyOfRange(expected, after.headerLength(), expected.length - expectedFooter),
-                    "body copied byte for byte");
-        }));
+    static void upgrade(Map<String, Object> v) throws IOException {
+        byte[] pt = hex(v, "plaintext");
+        byte[] source = hex(v, "source");
+        byte[] expected = hex(v, "expected");
+        String operation = Json.string(v, "operation");
+        List<String> decryptWith = names(v, "decrypt_with");
+        String signer = (String) v.get("signer");
+
+        // Both objects read back (spec section 15.1).
+        assertArrayEquals(pt, Decryptor.builder(provider(decryptWith))
+                .policy(VectorGenerator.policy(Json.string(v, "source_policy"))).build().decrypt(source));
+        assertArrayEquals(pt, Decryptor.builder(provider(names(v, "expected_with")))
+                .policy(VectorGenerator.policy(Json.string(v, "expected_policy"))).build().decrypt(expected));
+
+        // Rebuild expected byte for byte from the recorded inputs.
+        Map<String, Object> inputs = Json.object(v, "inputs");
+        List<String> all = new ArrayList<>(decryptWith);
+        if (v.get("new_recipients") != null) {
+            for (String r : names(v, "new_recipients")) {
+                if (!all.contains(r)) {
+                    all.add(r);
+                }
+            }
+        }
+        if (signer != null && !all.contains(signer)) {
+            all.add(signer);
+        }
+        KeyId signerId = signer == null ? null : keyId(signer);
+        Upgrader.Builder up = Upgrader.builder(provider(all))
+                .sourcePolicy(VectorGenerator.policy(Json.string(v, "source_policy")));
+        byte[] rebuilt;
+        switch (operation) {
+            case "rewrap" -> {
+                List<byte[]> bytes = inputs.get("signature_rnd") == null ? List.of() : List.of(hex(inputs, "signature_rnd"));
+                rebuilt = up.randomSource(ScriptedRandomSource.replaying(bytes, ikme(inputs))).build()
+                        .rewrap(source, names(v, "new_recipients").stream().map(VectorTest::keyId).toList(), signerId);
+            }
+            case "transform" -> {
+                List<byte[]> bytes = inputs.get("signature_rnd") == null ? List.of() : List.of(hex(inputs, "signature_rnd"));
+                FormatVersion target = FormatVersion.fromMajor((int) Json.integer(v, "target_format_major")).orElseThrow();
+                rebuilt = up.randomSource(ScriptedRandomSource.replaying(bytes, List.of())).allowTestOnlySuites(true)
+                        .build().transform(source, target, signerId);
+            }
+            case "reencrypt" -> {
+                List<byte[]> bytes = new ArrayList<>(List.of(hex(inputs, "object_id"), hex(inputs, "dek")));
+                if (inputs.get("signature_rnd") != null) {
+                    bytes.add(hex(inputs, "signature_rnd"));
+                }
+                Encryptor.Builder target = Encryptor.builder(provider(all))
+                        .recipients(names(v, "new_recipients").stream().map(VectorTest::keyId).toList())
+                        .contentSuite(ContentSuite.fromId(id(v, "content_suite")).orElseThrow())
+                        .chunkSizeExp((int) Json.integer(v, "chunk_size_exp"))
+                        .formatVersion(FormatVersion.fromMajor((int) Json.integer(v, "target_format_major")).orElseThrow())
+                        .allowTestOnlySuites(true)
+                        .randomSource(ScriptedRandomSource.replaying(bytes, ikme(inputs)));
+                if (signerId != null) {
+                    target.signer(signerId);
+                }
+                rebuilt = up.build().reencrypt(source, target.build());
+            }
+            default -> throw new IllegalArgumentException("unknown operation " + operation);
+        }
+        assertArrayEquals(expected, rebuilt, operation + " from the recorded inputs");
+
+        HeaderInfo before = Inspector.inspect(source);
+        HeaderInfo after = Inspector.inspect(expected);
+        assertEquals(before.extensions(), after.extensions(), "extensions are kept");
+        int sourceFooter = before.signature().map(x -> x.suite().signatureLength()).orElse(0);
+        int expectedFooter = after.signature().map(x -> x.suite().signatureLength()).orElse(0);
+        byte[] bodyBefore = java.util.Arrays.copyOfRange(source, before.headerLength(), source.length - sourceFooter);
+        byte[] bodyAfter = java.util.Arrays.copyOfRange(expected, after.headerLength(), expected.length - expectedFooter);
+        switch (operation) {
+            case "rewrap" -> {
+                assertEquals(before.objectIdHex(), after.objectIdHex());
+                assertEquals(before.formatMajor(), after.formatMajor());
+                assertArrayEquals(bodyBefore, bodyAfter, "body copied byte for byte");
+            }
+            case "transform" -> {
+                assertEquals(before.objectIdHex(), after.objectIdHex());
+                assertEquals(Json.integer(v, "target_format_major"), after.formatMajor());
+                assertEquals(before.recipients(), after.recipients());
+                // Content header and stanzas byte for byte: they end where the signature declaration starts.
+                int sourceDecl = before.signature().map(x -> 3 + x.signerKeyId().length()).orElse(2);
+                int expectedDecl = after.signature().map(x -> 3 + x.signerKeyId().length()).orElse(2);
+                assertArrayEquals(java.util.Arrays.copyOfRange(source, 6, before.headerLength() - 48 - sourceDecl),
+                        java.util.Arrays.copyOfRange(expected, 6, after.headerLength() - 48 - expectedDecl));
+                assertArrayEquals(bodyBefore, bodyAfter, "body copied byte for byte");
+            }
+            case "reencrypt" -> {
+                assertFalse(before.objectIdHex().equals(after.objectIdHex()), "a new object_id");
+                assertEquals(Json.integer(v, "target_format_major"), after.formatMajor());
+                assertEquals(Json.integer(v, "chunk_size_exp"), after.chunkSizeExp());
+            }
+            default -> throw new IllegalArgumentException(operation);
+        }
+    }
+
+    static int id(Map<String, Object> e, String key) {
+        return Integer.parseInt(Json.string(e, key).substring(2), 16);
     }
 }

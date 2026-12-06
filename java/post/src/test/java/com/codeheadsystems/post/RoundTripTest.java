@@ -154,20 +154,143 @@ class RoundTripTest {
     }
 
     @Test
-    void writersRefuseTestOnlyAndMixedClasses() {
+    void writersRefuseWithdrawnTestOnlyAndMixedClasses() {
+        // W-0x8001 is Withdrawn from v0.2 (ADR 0041): refused even with the test-only switch.
         assertThrows(IllegalArgumentException.class,
                 () -> Encryptor.builder(keys).recipients(List.of(weak.keyId())).build().encrypt(new byte[1]));
         assertThrows(IllegalArgumentException.class, () -> Encryptor.builder(keys)
-                .recipients(List.of(weak.keyId(), hybrid.keyId())).allowTestOnlySuites(true).build().encrypt(new byte[1]));
+                .recipients(List.of(weak.keyId())).allowTestOnlySuites(true).build().encrypt(new byte[1]));
+        // The fixture switch writes it, but never mixes security classes.
+        assertThrows(IllegalArgumentException.class, () -> Encryptor.builder(keys)
+                .recipients(List.of(weak.keyId(), hybrid.keyId())).writeFixtures(true).build().encrypt(new byte[1]));
     }
 
     @Test
-    void readersRefuseExperimentalByDefault() throws Exception {
-        byte[] object = Encryptor.builder(keys).recipients(List.of(weak.keyId())).allowTestOnlySuites(true).build()
+    void readersRefuseTheWithdrawnSuiteExceptForUpgrades() throws Exception {
+        byte[] object = Encryptor.builder(keys).recipients(List.of(weak.keyId())).writeFixtures(true).build()
                 .encrypt(new byte[10]);
         assertThrows(PostPolicyException.class, () -> decrypt(object));
         Policy relaxed = Policy.builder().allowExperimental(true).minimumSecurityClass(3).build();
-        assertArrayEquals(new byte[10], Decryptor.builder(keys).policy(relaxed).build().decrypt(object));
+        assertThrows(PostPolicyException.class, () -> Decryptor.builder(keys).policy(relaxed).build().decrypt(object));
+        assertArrayEquals(new byte[10],
+                Decryptor.builder(keys).policy(Policy.upgradeSource()).build().decrypt(object));
+    }
+
+    @Test
+    void formatOneIsTestOnlyForWritersAndReadByDefault() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> Encryptor.builder(keys).recipients(List.of(hybrid.keyId()))
+                .formatVersion(FormatVersion.V1).build());
+        byte[] pt = random(5000);
+        byte[] object = Encryptor.builder(keys).recipients(List.of(hybrid.keyId())).formatVersion(FormatVersion.V1)
+                .allowTestOnlySuites(true).chunkSizeExp(12).signer(signer.keyId()).build().encrypt(pt);
+        assertEquals(1, Inspector.inspect(object).formatMajor());
+        try (DecryptingInputStream in = Decryptor.builder(keys).policy(Policy.builder().requireSignature(true).build())
+                .build().decrypt(new ByteArrayInputStream(object))) {
+            assertArrayEquals(pt, in.readAllBytes());
+            assertEquals(signer.keyId(), in.verifiedSigner().orElseThrow());
+        }
+        // A policy that accepts only Deprecated states refuses Active format versions too.
+        Policy deprecatedOnly = Policy.builder().allowedStates(java.util.EnumSet.of(SuiteState.DEPRECATED)).build();
+        assertThrows(PostPolicyException.class, () -> Decryptor.builder(keys).policy(deprecatedOnly).build()
+                .decrypt(object));
+    }
+
+    @Test
+    void transformMovesTheFormatAndKeepsStanzasAndBody() throws Exception {
+        byte[] pt = random(10_000);
+        byte[] source = Encryptor.builder(keys).recipients(List.of(hybrid.keyId(), psk.keyId())).chunkSizeExp(12)
+                .signer(signer.keyId()).build().encrypt(pt);
+        Upgrader up = Upgrader.builder(keys).allowTestOnlySuites(true).build();
+        byte[] resigned = up.transform(source, FormatVersion.V1, signer.keyId());
+        byte[] unsigned = up.transform(source, FormatVersion.V1, null);
+        HeaderInfo before = Inspector.inspect(source);
+        for (byte[] t : List.of(resigned, unsigned)) {
+            HeaderInfo after = Inspector.inspect(t);
+            assertEquals(1, after.formatMajor());
+            assertEquals(before.objectIdHex(), after.objectIdHex());
+            assertEquals(before.recipients(), after.recipients());
+            assertArrayEquals(pt, decrypt(t));
+        }
+        assertTrue(Inspector.inspect(resigned).signature().isPresent());
+        assertFalse(Inspector.inspect(unsigned).signature().isPresent());
+        // Content header and stanzas byte for byte; body byte for byte.
+        int recipientsEnd = before.headerLength() - 48 - 2 - 1 - 32; // signature declaration of a signed source
+        HeaderInfo after = Inspector.inspect(resigned);
+        assertArrayEquals(java.util.Arrays.copyOfRange(source, 6, recipientsEnd),
+                java.util.Arrays.copyOfRange(resigned, 6, recipientsEnd));
+        assertArrayEquals(java.util.Arrays.copyOfRange(source, before.headerLength(), source.length - 4627),
+                java.util.Arrays.copyOfRange(resigned, after.headerLength(), resigned.length - 4627));
+        // And back to format 0, from the transformed object.
+        byte[] back = up.transform(resigned, FormatVersion.V0, null);
+        assertEquals(0, Inspector.inspect(back).formatMajor());
+        assertArrayEquals(pt, decrypt(back));
+    }
+
+    @Test
+    void transformRules() throws Exception {
+        byte[] source = Encryptor.builder(keys).recipients(List.of(hybrid.keyId())).build().encrypt(new byte[10]);
+        // Format 1 is test-only for writers, so production upgraders cannot target it.
+        assertThrows(IllegalArgumentException.class,
+                () -> Upgrader.builder(keys).build().transform(source, FormatVersion.V1, null));
+        // A transform needs another version.
+        assertThrows(IllegalArgumentException.class,
+                () -> Upgrader.builder(keys).build().transform(source, FormatVersion.V0, null));
+        // The source is authenticated with the source policy before anything is written.
+        LocalKeyProvider nobody = LocalKeyProvider.builder().recipientPrivateKey(hybrid2).build();
+        assertThrows(PostKeyUnavailableException.class, () -> Upgrader.builder(nobody).allowTestOnlySuites(true).build()
+                .transform(source, FormatVersion.V1, null));
+    }
+
+    @Test
+    void reencryptWritesANewObjectAndCarriesExtensions() throws Exception {
+        byte[] pt = random(20_000);
+        List<Extension> ext = List.of(new Extension(0x7f01, false, "meta".getBytes()));
+        byte[] source = Encryptor.builder(keys).recipients(List.of(mlkem.keyId())).chunkSizeExp(12).extensions(ext)
+                .build().encrypt(pt);
+        Encryptor target = Encryptor.builder(keys).recipients(List.of(hybrid.keyId(), psk.keyId())).chunkSizeExp(14)
+                .signer(signer.keyId()).build();
+        byte[] out = Upgrader.builder(keys).build().reencrypt(source, target);
+        HeaderInfo before = Inspector.inspect(source);
+        HeaderInfo after = Inspector.inspect(out);
+        assertFalse(before.objectIdHex().equals(after.objectIdHex()));
+        assertEquals(14, after.chunkSizeExp());
+        assertEquals(before.extensions(), after.extensions());
+        assertEquals(2, after.recipients().size());
+        LocalKeyProvider onlyPsk = LocalKeyProvider.builder().recipientPrivateKey(psk).preSharedKey(psk.keyId(), pskValue)
+                .signerPrivateKey(signer).build();
+        try (DecryptingInputStream in = Decryptor.builder(onlyPsk).policy(Policy.builder().requireSignature(true).build())
+                .build().decrypt(new ByteArrayInputStream(out))) {
+            assertArrayEquals(pt, in.readAllBytes());
+        }
+    }
+
+    @Test
+    void anUpgradeOfAFailingSourceNeverYieldsAReadableObject() throws Exception {
+        byte[] pt = random(5 * 4096);
+        byte[] source = Encryptor.builder(keys).recipients(List.of(hybrid.keyId())).chunkSizeExp(12)
+                .signer(signer.keyId()).build().encrypt(pt);
+        int hl = Inspector.inspect(source).headerLength();
+        byte[] corrupt = source.clone();
+        corrupt[hl + 3 * (4096 + 16) + 7] ^= 1; // inside chunk 3 of 5
+        byte[] badSignature = source.clone();
+        badSignature[badSignature.length - 1] ^= 1;
+        Upgrader up = Upgrader.builder(keys).allowTestOnlySuites(true).build();
+        Encryptor target = Encryptor.builder(keys).recipients(List.of(mlkem.keyId())).chunkSizeExp(12).build();
+        for (byte[] bad : List.of(corrupt, badSignature)) {
+            ByteArrayOutputStream rewrapped = new ByteArrayOutputStream();
+            ByteArrayOutputStream transformed = new ByteArrayOutputStream();
+            ByteArrayOutputStream reencrypted = new ByteArrayOutputStream();
+            assertThrows(PostAuthenticationException.class,
+                    () -> up.rewrap(new ByteArrayInputStream(bad), rewrapped, List.of(hybrid2.keyId()), null));
+            assertThrows(PostAuthenticationException.class,
+                    () -> up.transform(new ByteArrayInputStream(bad), transformed, FormatVersion.V1, null));
+            assertThrows(PostAuthenticationException.class,
+                    () -> up.reencrypt(new ByteArrayInputStream(bad), reencrypted, target));
+            for (ByteArrayOutputStream partial : List.of(rewrapped, transformed, reencrypted)) {
+                assertTrue(partial.size() > 0, "something was written before the failure");
+                assertThrows(PostException.class, () -> decrypt(partial.toByteArray()));
+            }
+        }
     }
 
     @Test

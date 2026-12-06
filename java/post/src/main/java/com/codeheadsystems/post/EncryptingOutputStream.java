@@ -86,6 +86,21 @@ final class EncryptingOutputStream extends OutputStream {
         sink.flush();
     }
 
+    /**
+     * Stops without writing the final chunk or a signature, and erases the
+     * keys. What was written so far is incomplete, and no reader accepts it.
+     * The sink is left open. Re-encrypt calls this when its source fails
+     * (spec section 12.4).
+     */
+    void abort() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        cipher.destroy();
+        Bytes.zero(buffer);
+    }
+
     @Override
     public void close() throws IOException {
         if (closed) {

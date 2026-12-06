@@ -40,6 +40,7 @@ public final class GenerateRegistry {
         Map<String, Object> registry = Json.asObject(Json.parse(Files.readString(Path.of(args[0]), StandardCharsets.UTF_8)));
         Path out = Path.of(args[1]).resolve(PACKAGE.replace('.', '/'));
         Files.createDirectories(out);
+        write(out.resolve("FormatVersion.java"), formatVersions(Json.array(registry, "format_versions")));
         write(out.resolve("WrapSuite.java"), wrapSuites(Json.array(registry, "wrap_suites")));
         write(out.resolve("ContentSuite.java"), contentSuites(Json.array(registry, "content_suites")));
         write(out.resolve("SignatureSuite.java"), signatureSuites(Json.array(registry, "signature_suites")));
@@ -72,13 +73,23 @@ public final class GenerateRegistry {
     }
 
     private static String state(Map<String, Object> e) {
+        return state(e, Json.string(e, "name"));
+    }
+
+    private static String state(Map<String, Object> e, String what) {
         String s = Json.string(e, "state");
         if (!STATES.contains(s)) {
             throw new IllegalArgumentException("bad state " + s);
         }
         List<Object> history = Json.array(e, "history");
         if (history.isEmpty() || !Json.string(Json.asObject(history.get(history.size() - 1)), "state").equals(s)) {
-            throw new IllegalArgumentException("the last history entry must match the current state for " + Json.string(e, "name"));
+            throw new IllegalArgumentException("the last history entry must match the current state for " + what);
+        }
+        for (Object h : history) {
+            Map<String, Object> entry = Json.asObject(h);
+            if (Json.string(entry, "state").equals("withdrawn") && (entry.get("reason") == null || entry.get("advisory") == null)) {
+                throw new IllegalArgumentException("a withdrawn history entry needs a reason and an advisory: " + what);
+            }
         }
         return "SuiteState." + s.toUpperCase(java.util.Locale.ROOT);
     }
@@ -171,6 +182,86 @@ public final class GenerateRegistry {
     }
 
     // ------------------------------------------------------------------ kinds
+
+    private static String formatVersions(List<Object> entries) {
+        long defaults = entries.stream().map(Json::asObject).filter(e -> Json.bool(e, "default")).count();
+        if (defaults != 1) {
+            throw new IllegalArgumentException("exactly one default format version is required, found " + defaults);
+        }
+        StringBuilder sb = new StringBuilder(header("The format versions of the post registry (ADR 0039)."));
+        sb.append("public enum FormatVersion {\n");
+        Set<Integer> majors = new HashSet<>();
+        for (int i = 0; i < entries.size(); i++) {
+            Map<String, Object> e = Json.asObject(entries.get(i));
+            long major = Json.integer(e, "major");
+            if (major < 0 || major > 0xFFFF || !majors.add((int) major)) {
+                throw new IllegalArgumentException("bad or duplicate format_major " + major);
+            }
+            if (Json.bool(e, "default") && Json.bool(e, "test_only")) {
+                throw new IllegalArgumentException("the default format version cannot be test-only");
+            }
+            sb.append("    /** format_major " + major + ". " + Json.string(e, "notes").replace("*/", "* /") + " */\n");
+            sb.append(String.format("    V%d(%d, %s, %s, %s)%s%n", major, major,
+                    Json.bool(e, "default"), Json.bool(e, "test_only"), state(e, "format " + major),
+                    i + 1 < entries.size() ? "," : ";"));
+        }
+        sb.append("""
+
+                    private final int major;
+                    private final boolean isDefault;
+                    private final boolean testOnly;
+                    private final SuiteState state;
+
+                    FormatVersion(int major, boolean isDefault, boolean testOnly, SuiteState state) {
+                        this.major = major;
+                        this.isDefault = isDefault;
+                        this.testOnly = testOnly;
+                        this.state = state;
+                    }
+
+                    /** The format_major value on the wire. */
+                    public int major() {
+                        return major;
+                    }
+
+                    /** The lifecycle state in this registry snapshot. */
+                    public SuiteState state() {
+                        return state;
+                    }
+
+                    /** True for the version writers produce by default. */
+                    public boolean isDefault() {
+                        return isDefault;
+                    }
+
+                    /** True for versions that only test builds may write (ADR 0039). */
+                    public boolean isTestOnly() {
+                        return testOnly;
+                    }
+
+                    /** The version writers produce by default. */
+                    public static FormatVersion defaultVersion() {
+                        for (FormatVersion v : values()) {
+                            if (v.isDefault) {
+                                return v;
+                            }
+                        }
+                        throw new IllegalStateException("no default format version");
+                    }
+
+                    /** Looks up a format version by its format_major value. */
+                    public static Optional<FormatVersion> fromMajor(int major) {
+                        for (FormatVersion v : values()) {
+                            if (v.major == major) {
+                                return Optional.of(v);
+                            }
+                        }
+                        return Optional.empty();
+                    }
+                }
+                """);
+        return sb.toString();
+    }
 
     private static String wrapSuites(List<Object> entries) {
         checkOneDefault(entries, "wrap");

@@ -11,7 +11,7 @@ import java.util.List;
  * these raw bytes, never over a re-encoding.
  */
 record Header(
-        int formatMajor,
+        FormatVersion format,
         ContentSuite contentSuite,
         byte[] objectId,
         int chunkSizeExp,
@@ -22,9 +22,14 @@ record Header(
         byte[] mac,
         byte[] bytes,
         int contentHeaderEnd,
+        int recipientsEnd,
         int macOffset) {
 
     static final int CONTENT_HEADER_START = 6;
+
+    int formatMajor() {
+        return format.major();
+    }
 
     boolean signed() {
         return signatureSuite != null;
@@ -36,5 +41,10 @@ record Header(
 
     byte[] contentHeader() {
         return java.util.Arrays.copyOfRange(bytes, CONTENT_HEADER_START, contentHeaderEnd);
+    }
+
+    /** The content header and the recipient stanzas, exactly as read. */
+    byte[] contentHeaderAndRecipients() {
+        return java.util.Arrays.copyOfRange(bytes, CONTENT_HEADER_START, recipientsEnd);
     }
 }

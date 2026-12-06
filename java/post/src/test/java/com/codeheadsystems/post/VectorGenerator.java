@@ -147,6 +147,16 @@ public final class VectorGenerator {
     }
 
     Made make(String label, List<String> recipients, String signer, int exp, List<Extension> extensions, byte[] pt) {
+        return make(label, FormatVersion.V0, recipients, signer, exp, extensions, pt);
+    }
+
+    /**
+     * Makes an object with every random input derived from {@code label}. The
+     * fixture switch (ADR 0041) lets it write the withdrawn W-0x8001 and the
+     * test-only format 1.
+     */
+    Made make(String label, FormatVersion format, List<String> recipients, String signer, int exp,
+            List<Extension> extensions, byte[] pt) {
         ScriptedRandomSource rs = ScriptedRandomSource.generating(label);
         List<String> all = new ArrayList<>(recipients);
         if (signer != null) {
@@ -155,8 +165,9 @@ public final class VectorGenerator {
         Encryptor.Builder b = Encryptor.builder(keys.provider(all))
                 .recipients(keys.keyIds(recipients))
                 .chunkSizeExp(exp)
+                .formatVersion(format)
                 .randomSource(rs)
-                .allowTestOnlySuites(true)
+                .writeFixtures(true)
                 .extensions(extensions);
         if (signer != null) {
             b.signer(keys.keyId(signer));
@@ -209,15 +220,29 @@ public final class VectorGenerator {
                 List.of("alice-w0001", "bob-w0001", "dave-w0003"), null, EXP,
                 List.of(new Extension(0x7f01, false, "post".getBytes(StandardCharsets.US_ASCII))), 5000, "default",
                 List.of("dave-w0003")));
-        out.add(kat("kat-w8001-single-chunk", "The test-only suite W-0x8001 (experimental range; needs a policy that allows it).",
-                List.of("erin-w8001"), null, EXP, List.of(), 100, "allow-experimental", List.of("erin-w8001")));
+        out.add(kat("kat-w8001-single-chunk",
+                "The test-only suite W-0x8001, Withdrawn in v0.2 (ADR 0041): only the upgrade source policy reads it.",
+                List.of("erin-w8001"), null, EXP, List.of(), 100, "upgrade-source", List.of("erin-w8001")));
+        out.add(kat("kat-f1-w0001-single-chunk",
+                "Format 1, the test-only preview of 1.0 (ADR 0039): format 0's layout with the labels post/1/header"
+                        + " and post/1/signature; 100 bytes in one chunk.",
+                FormatVersion.V1, List.of("alice-w0001"), null, EXP, List.of(), 100, "default", List.of("alice-w0001")));
+        out.add(kat("kat-f1-s0001-signed-multi-chunk",
+                "Format 1, signed with ML-DSA-87 under the context post/1/signature; three chunks.",
+                FormatVersion.V1, List.of("alice-w0001"), "sam-s0001", EXP, List.of(), MULTI, "require-signature",
+                List.of("alice-w0001", "sam-s0001")));
         return out;
     }
 
     private Map<String, Object> kat(String id, String description, List<String> recipients, String signer, int exp,
             List<Extension> extensions, int length, String policy, List<String> decryptWith) {
+        return kat(id, description, FormatVersion.V0, recipients, signer, exp, extensions, length, policy, decryptWith);
+    }
+
+    private Map<String, Object> kat(String id, String description, FormatVersion format, List<String> recipients,
+            String signer, int exp, List<Extension> extensions, int length, String policy, List<String> decryptWith) {
         byte[] pt = plaintext(id, length);
-        Made m = make(id, recipients, signer, exp, extensions, pt);
+        Made m = make(id, format, recipients, signer, exp, extensions, pt);
         try {
             if (!Arrays.equals(pt, decrypt(m.object(), decryptWith, policy))) {
                 throw new IllegalStateException(id + " does not decrypt");
@@ -236,6 +261,7 @@ public final class VectorGenerator {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("id", id);
         v.put("description", description);
+        v.put("format_major", format.major());
         v.put("policy", policy);
         v.put("recipients", recipients);
         v.put("signer", signer);
@@ -260,7 +286,7 @@ public final class VectorGenerator {
         im.put("object_context", Bytes.hex(oc));
         im.put("object_context_hash", Bytes.hex(hoc));
         im.put("stanza_info", Bytes.hex(KeySchedule.stanzaInfo(hoc)));
-        im.put("k_hdr", Bytes.hex(KeySchedule.headerKey(m.dek(), m.objectId(), 0, 48)));
+        im.put("k_hdr", Bytes.hex(KeySchedule.headerKey(m.dek(), m.objectId(), format.major(), 48)));
         im.put("k_body", Bytes.hex(KeySchedule.bodyKey(m.dek(), m.objectId(), h.contentSuite().id(), 32)));
         im.put("header_length", h.bytes().length);
         im.put("header_mac", Bytes.hex(h.mac()));
@@ -360,8 +386,8 @@ public final class VectorGenerator {
         byte[] badMagic = base.object().clone();
         badMagic[0] ^= 0x01;
         out.add(neg("neg-bad-magic", "First magic byte changed from 0xc0 to 0xc1.", badMagic, alice, "default", "format"));
-        out.add(neg("neg-unknown-format-major", "format_major 1, which v0.1 readers do not implement (MAC recomputed for major 1).",
-                patchHeader(base, 4, new byte[] {0, 1}), alice, "default", "format"));
+        out.add(neg("neg-unknown-format-major", "format_major 2, which no registered format version has (MAC recomputed"
+                + " for major 2).", patchHeader(base, 4, new byte[] {0, 2}), alice, "default", "format"));
         out.add(neg("neg-unknown-content-suite", "Content suite 0x0002 is not registered.",
                 patchHeader(base, 6, new byte[] {0, 2}), alice, "default", "format"));
         out.add(neg("neg-chunk-size-exp-too-small", "chunk_size_exp 11 is below the minimum of 12.",
@@ -461,6 +487,10 @@ public final class VectorGenerator {
         flippedMac[bh.macOffset()] ^= 0x01;
         out.add(neg("neg-flipped-header-mac-bit", "One bit of the header MAC flipped.", flippedMac, alice, "default",
                 "authentication"));
+        out.add(neg("neg-format-1-mac-with-format-0-label",
+                "format_major set to 1, but the header MAC computed with K_hdr for format 0 (label post/0/header):"
+                        + " the version is bound into K_hdr.", formatOneWithFormatZeroMac(base), alice, "default",
+                "authentication"));
         out.add(neg("neg-two-stanzas-different-deks",
                 "A malicious sender seals a different DEK to bob than to alice and MACs the header with alice's DEK."
                         + " Bob's DEK fails the header MAC.",
@@ -482,6 +512,9 @@ public final class VectorGenerator {
         Made erin = make("neg-erin", List.of("erin-w8001"), null, EXP, List.of(), new byte[10]);
         out.add(neg("neg-experimental-suite-default-policy", "A W-0x8001 object under the default policy.",
                 erin.object(), List.of("erin-w8001"), "default", "policy"));
+        out.add(neg("neg-withdrawn-suite-allow-experimental",
+                "A W-0x8001 object under a policy that allows experimental suites and class 3: W-0x8001 is Withdrawn"
+                        + " from v0.2 (ADR 0041).", erin.object(), List.of("erin-w8001"), "allow-experimental", "policy"));
         out.add(neg("neg-signature-required-unsigned", "An unsigned object under a policy that requires a signature.",
                 base.object(), alice, "require-signature", "policy"));
 
@@ -521,6 +554,10 @@ public final class VectorGenerator {
                 Bytes.concat(signed.object(), new byte[1]), aliceSam, "require-signature", "authentication"));
         out.add(neg("neg-signer-key-unavailable", "A signed object, a policy that requires signatures, and no verification key.",
                 signed.object(), alice, "require-signature", "key-unavailable"));
+        out.add(neg("neg-transformed-signature-old-context",
+                "A signed object transformed to format 1 and re-signed, but with the format 0 signature context"
+                        + " post/0/signature: the context binds the signature to the version.",
+                transformedWithOldContext(signed), aliceSam, "require-signature", "authentication"));
         out.add(neg("neg-insider-body-swap",
                 "Bob, a co-recipient who knows the DEK, replaces the body of an object signed by sam with his own"
                         + " chunks, keeping the header and signature. The footer signature covers the body.",
@@ -608,6 +645,35 @@ public final class VectorGenerator {
         return Bytes.concat(h.bytes(), c.encrypt(0, false, pt, 0, pt.length), c.encrypt(1, true, new byte[0], 0, 0));
     }
 
+    /** A format-0 object relabelled as format 1, with the header MAC still keyed for format 0. */
+    private static byte[] formatOneWithFormatZeroMac(Made m) {
+        Header h = m.header();
+        byte[] macInput = Arrays.copyOf(h.bytes(), h.macOffset());
+        macInput[4] = 0;
+        macInput[5] = 1;
+        byte[] kHdr = KeySchedule.headerKey(m.dek(), m.objectId(), 0, 48);
+        return withHeader(m, Bytes.concat(macInput, KeySchedule.headerMac(kHdr, macInput, 0, macInput.length)));
+    }
+
+    /** Transforms {@code m} to format 1 re-signed by sam, then replaces the footer with a format-0-context signature. */
+    private byte[] transformedWithOldContext(Made m) {
+        try {
+            byte[] t = Upgrader.builder(keys.provider(List.of("alice-w0001", "sam-s0001")))
+                    .randomSource(ScriptedRandomSource.generating("neg-old-context/transform"))
+                    .allowTestOnlySuites(true).build()
+                    .transform(m.object(), FormatVersion.V1, keys.keyId("sam-s0001"));
+            Header h = HeaderCodec.parse(new ByteArrayInputStream(t));
+            int footer = h.signatureSuite().signatureLength();
+            byte[] body = Arrays.copyOfRange(t, h.bytes().length, t.length - footer);
+            byte[] message = Bytes.concat(KeySchedule.sha384(h.bytes()), KeySchedule.sha384(body));
+            byte[] wrong = MlDsaOps.sign(keys.signer("sam-s0001").key().parameter(), Wire.signatureContext(0), message,
+                    ScriptedRandomSource.generating("neg-old-context/sign").secureRandom());
+            return Bytes.concat(Arrays.copyOf(t, t.length - footer), wrong);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private byte[] insiderBodySwap() {
         Made m = make("neg-insider", List.of("alice-w0001", "bob-w0001"), "sam-s0001", EXP, List.of(),
                 plaintext("neg-insider", 1000));
@@ -623,68 +689,179 @@ public final class VectorGenerator {
 
     private List<Object> upgrades() {
         List<Object> out = new ArrayList<>();
-        out.add(upgrade("upgrade-rewrap-w8001-to-w0001",
-                "Re-wrap from the test-only suite W-0x8001 to the default W-0x0001; the body is copied unchanged.",
+        out.add(rewrap("upgrade-rewrap-w8001-to-w0001",
+                "Re-wrap from the withdrawn test-only suite W-0x8001 to the default W-0x0001, the first step an"
+                        + " upgrade runner takes for a withdrawn suite; the body is copied unchanged.",
                 List.of("erin-w8001"), null, List.of(), List.of("alice-w0001"), null));
-        out.add(upgrade("upgrade-rewrap-w0003-to-w0001",
+        out.add(rewrap("upgrade-rewrap-w0003-to-w0001",
                 "Re-wrap from the CNSA suite W-0x0003 to two W-0x0001 recipients. The unknown non-critical extension"
                         + " 0x7f01 is kept byte for byte.",
                 List.of("dave-w0003"), null,
                 List.of(new Extension(0x7f01, false, "keep".getBytes(StandardCharsets.US_ASCII))),
                 List.of("alice-w0001", "bob-w0001"), null));
-        out.add(upgrade("upgrade-rewrap-resign",
+        out.add(rewrap("upgrade-rewrap-resign",
                 "Re-wrap a signed object from alice to bob, re-signing with sam's key over the new header and the body.",
                 List.of("alice-w0001"), "sam-s0001", List.of(), List.of("bob-w0001"), "sam-s0001"));
+
+        out.add(transform("upgrade-transform-0-to-1",
+                "Header transform from format 0 to format 1: new preamble, content header and stanza copied byte for"
+                        + " byte, header MAC with K_hdr for format 1, body copied byte for byte.",
+                List.of("alice-w0001"), null, List.of(), null));
+        out.add(transform("upgrade-transform-signed-resigned",
+                "Header transform of a signed object, re-signed by sam with the format 1 context post/1/signature.",
+                List.of("alice-w0001"), "sam-s0001", List.of(), "sam-s0001"));
+        out.add(transform("upgrade-transform-signed-to-unsigned",
+                "Header transform of a signed object without a signer: the old signature cannot be kept, so the"
+                        + " output is unsigned.",
+                List.of("alice-w0001"), "sam-s0001", List.of(), null));
+        out.add(transform("upgrade-transform-extension-kept",
+                "Header transform of an object with a W-0x0001 and a W-0x0002 (PSK) stanza and the unknown"
+                        + " non-critical extension 0x7f01, all copied byte for byte.",
+                List.of("alice-w0001", "carol-w0002"), null,
+                List.of(new Extension(0x7f01, false, "keep".getBytes(StandardCharsets.US_ASCII))), null));
+
+        out.add(reencrypt("upgrade-reencrypt-w0003-to-w0001",
+                "Re-encrypt from W-0x0003 with 4 KiB chunks to W-0x0001 with 16 KiB chunks: a new DEK and object_id."
+                        + " The unknown non-critical extension 0x7f01 is carried over.",
+                List.of("dave-w0003"), null,
+                List.of(new Extension(0x7f01, false, "keep".getBytes(StandardCharsets.US_ASCII))),
+                List.of("alice-w0001"), null, 14, FormatVersion.V0));
+        out.add(reencrypt("upgrade-reencrypt-signed-to-format-1",
+                "Re-encrypt a signed format 0 object to bob in format 1, signed by sam.",
+                List.of("alice-w0001"), "sam-s0001", List.of(), List.of("bob-w0001"), "sam-s0001", EXP,
+                FormatVersion.V1));
+        out.add(reencrypt("upgrade-reencrypt-w8001-to-w0002",
+                "Re-encrypt an object on the withdrawn suite W-0x8001 to the PSK suite W-0x0002.",
+                List.of("erin-w8001"), null, List.of(), List.of("carol-w0002"), null, EXP, FormatVersion.V0));
         return out;
     }
 
-    private Map<String, Object> upgrade(String id, String description, List<String> sourceRecipients, String sourceSigner,
+    private static List<String> withSigner(List<String> names, String signer) {
+        List<String> all = new ArrayList<>(names);
+        if (signer != null && !all.contains(signer)) {
+            all.add(signer);
+        }
+        return all;
+    }
+
+    /** The fields every upgrade vector starts with (spec section 15.1). */
+    private static Map<String, Object> upgradeHead(String id, String description, String operation,
+            List<String> decryptWith) {
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("id", id);
+        v.put("description", description);
+        v.put("operation", operation);
+        v.put("source_policy", "upgrade-source");
+        v.put("decrypt_with", decryptWith);
+        return v;
+    }
+
+    /** The fields every upgrade vector ends with, after checking that {@code expected} reads back. */
+    private Map<String, Object> upgradeTail(Map<String, Object> v, String id, String signer, List<String> expectedWith,
+            Map<String, Object> inputs, byte[] pt, Made source, byte[] expected) {
+        String expectedPolicy = signer == null ? "default" : "require-signature";
+        try {
+            if (!Arrays.equals(pt, decrypt(expected, expectedWith, expectedPolicy))) {
+                throw new IllegalStateException(id + " does not decrypt");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        v.put("signer", signer);
+        v.put("expected_with", expectedWith);
+        v.put("expected_policy", expectedPolicy);
+        v.put("inputs", inputs);
+        v.put("plaintext", Bytes.hex(pt));
+        v.put("source", Bytes.hex(source.object()));
+        v.put("expected", Bytes.hex(expected));
+        return v;
+    }
+
+    private Map<String, Object> rewrap(String id, String description, List<String> sourceRecipients, String sourceSigner,
             List<Extension> extensions, List<String> newRecipients, String newSigner) {
         byte[] pt = plaintext(id, MULTI);
         Made source = make(id + "/source", sourceRecipients, sourceSigner, EXP, extensions, pt);
-        List<String> all = new ArrayList<>(sourceRecipients);
-        all.addAll(newRecipients);
-        if (sourceSigner != null) {
-            all.add(sourceSigner);
-        }
-        if (newSigner != null && !all.contains(newSigner)) {
-            all.add(newSigner);
+        List<String> all = withSigner(withSigner(sourceRecipients, sourceSigner), newSigner);
+        for (String r : newRecipients) {
+            if (!all.contains(r)) {
+                all.add(r);
+            }
         }
         ScriptedRandomSource rs = ScriptedRandomSource.generating(id);
         byte[] expected;
         try {
             expected = Upgrader.builder(keys.provider(all)).randomSource(rs).build()
                     .rewrap(source.object(), keys.keyIds(newRecipients), newSigner == null ? null : keys.keyId(newSigner));
-            List<String> readers = new ArrayList<>(List.of(newRecipients.get(0)));
-            if (newSigner != null) {
-                readers.add(newSigner);
-            }
-            if (!Arrays.equals(pt, decrypt(expected, readers, newSigner == null ? "default" : "require-signature"))) {
-                throw new IllegalStateException(id + " does not decrypt");
-            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        List<String> decryptWith = new ArrayList<>(sourceRecipients);
-        if (sourceSigner != null) {
-            decryptWith.add(sourceSigner);
-        }
-        Map<String, Object> v = new LinkedHashMap<>();
-        v.put("id", id);
-        v.put("description", description);
-        v.put("operation", "rewrap");
-        v.put("source_policy", "upgrade-source");
-        v.put("decrypt_with", decryptWith);
+        Map<String, Object> v = upgradeHead(id, description, "rewrap", withSigner(sourceRecipients, sourceSigner));
         v.put("new_recipients", newRecipients);
-        v.put("signer", newSigner);
-        v.put("expected_policy", newSigner == null ? "default" : "require-signature");
         Map<String, Object> inputs = new LinkedHashMap<>();
         inputs.put("stanza_ikme", rs.drawnIkme().stream().map(Bytes::hex).toList());
         inputs.put("signature_rnd", newSigner == null ? null : Bytes.hex(rs.drawnBytes().get(0)));
-        v.put("inputs", inputs);
-        v.put("plaintext", Bytes.hex(pt));
-        v.put("source", Bytes.hex(source.object()));
-        v.put("expected", Bytes.hex(expected));
-        return v;
+        return upgradeTail(v, id, newSigner, withSigner(List.of(newRecipients.get(0)), newSigner), inputs, pt, source,
+                expected);
+    }
+
+    private Map<String, Object> transform(String id, String description, List<String> sourceRecipients,
+            String sourceSigner, List<Extension> extensions, String newSigner) {
+        byte[] pt = plaintext(id, MULTI);
+        Made source = make(id + "/source", sourceRecipients, sourceSigner, EXP, extensions, pt);
+        List<String> decryptWith = withSigner(sourceRecipients, sourceSigner);
+        ScriptedRandomSource rs = ScriptedRandomSource.generating(id);
+        byte[] expected;
+        try {
+            expected = Upgrader.builder(keys.provider(withSigner(decryptWith, newSigner))).randomSource(rs)
+                    .allowTestOnlySuites(true).build()
+                    .transform(source.object(), FormatVersion.V1, newSigner == null ? null : keys.keyId(newSigner));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Map<String, Object> v = upgradeHead(id, description, "transform", decryptWith);
+        v.put("target_format_major", FormatVersion.V1.major());
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        inputs.put("signature_rnd", newSigner == null ? null : Bytes.hex(rs.drawnBytes().get(0)));
+        return upgradeTail(v, id, newSigner, withSigner(decryptWith, newSigner), inputs, pt, source, expected);
+    }
+
+    private Map<String, Object> reencrypt(String id, String description, List<String> sourceRecipients,
+            String sourceSigner, List<Extension> extensions, List<String> newRecipients, String newSigner, int newExp,
+            FormatVersion format) {
+        byte[] pt = plaintext(id, MULTI);
+        Made source = make(id + "/source", sourceRecipients, sourceSigner, EXP, extensions, pt);
+        List<String> decryptWith = withSigner(sourceRecipients, sourceSigner);
+        List<String> all = withSigner(decryptWith, newSigner);
+        for (String r : newRecipients) {
+            if (!all.contains(r)) {
+                all.add(r);
+            }
+        }
+        ScriptedRandomSource rs = ScriptedRandomSource.generating(id);
+        Encryptor.Builder target = Encryptor.builder(keys.provider(all)).recipients(keys.keyIds(newRecipients))
+                .contentSuite(ContentSuite.AES_256_GCM_STREAM).chunkSizeExp(newExp).formatVersion(format)
+                .randomSource(rs).allowTestOnlySuites(true);
+        if (newSigner != null) {
+            target.signer(keys.keyId(newSigner));
+        }
+        byte[] expected;
+        try {
+            expected = Upgrader.builder(keys.provider(all)).build().reencrypt(source.object(), target.build());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Map<String, Object> v = upgradeHead(id, description, "reencrypt", decryptWith);
+        v.put("new_recipients", newRecipients);
+        v.put("content_suite", String.format("0x%04x", ContentSuite.AES_256_GCM_STREAM.id()));
+        v.put("chunk_size_exp", newExp);
+        v.put("target_format_major", format.major());
+        List<byte[]> drawn = rs.drawnBytes();
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        inputs.put("object_id", Bytes.hex(drawn.get(0)));
+        inputs.put("dek", Bytes.hex(drawn.get(1)));
+        inputs.put("stanza_ikme", rs.drawnIkme().stream().map(Bytes::hex).toList());
+        inputs.put("signature_rnd", newSigner == null ? null : Bytes.hex(drawn.get(2)));
+        return upgradeTail(v, id, newSigner, withSigner(List.of(newRecipients.get(0)), newSigner), inputs, pt, source,
+                expected);
     }
 }

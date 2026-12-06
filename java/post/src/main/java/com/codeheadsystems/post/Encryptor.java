@@ -29,8 +29,9 @@ public final class Encryptor {
     private final ContentSuite contentSuite;
     private final int chunkSizeExp;
     private final KeyId signer;
+    private final FormatVersion format;
     private final RandomSource random;
-    private final boolean allowTestOnly;
+    private final Writing.Gate gate;
     private final List<Extension> extensions;
 
     private Encryptor(Builder b) {
@@ -39,10 +40,12 @@ public final class Encryptor {
         this.contentSuite = b.contentSuite;
         this.chunkSizeExp = b.chunkSizeExp == null ? contentSuite.chunkSizeExpDefault() : b.chunkSizeExp;
         this.signer = b.signer;
+        this.format = b.format;
         this.random = b.random;
-        this.allowTestOnly = b.allowTestOnly;
+        this.gate = b.gate;
         this.extensions = List.copyOf(b.extensions);
-        Writing.checkWritable(contentSuite.id(), contentSuite.state(), contentSuite.isTestOnly(), allowTestOnly,
+        Writing.checkWritable(format, gate);
+        Writing.checkWritable(contentSuite.id(), contentSuite.state(), contentSuite.isTestOnly(), gate,
                 contentSuite.registryName());
         if (chunkSizeExp < contentSuite.chunkSizeExpMin() || chunkSizeExp > contentSuite.chunkSizeExpMax()) {
             throw new IllegalArgumentException("chunk size exponent must be "
@@ -60,9 +63,18 @@ public final class Encryptor {
      * closes {@code sink}.
      */
     public OutputStream encrypt(OutputStream sink) throws IOException {
+        return open(sink, extensions);
+    }
+
+    /**
+     * Writes a header carrying {@code headerExtensions} (raw entries, in order)
+     * and returns the stream for the plaintext. Re-encrypt uses it to carry a
+     * source object's extensions (spec section 12.4).
+     */
+    EncryptingOutputStream open(OutputStream sink, List<Extension> headerExtensions) throws IOException {
         Objects.requireNonNull(sink, "sink");
-        List<Writing.Recipient> resolved = Writing.resolveRecipients(keyProvider, recipients, allowTestOnly);
-        SignerPrivateKey signerKey = signer == null ? null : Writing.resolveSigner(keyProvider, signer, allowTestOnly);
+        List<Writing.Recipient> resolved = Writing.resolveRecipients(keyProvider, recipients, gate);
+        SignerPrivateKey signerKey = signer == null ? null : Writing.resolveSigner(keyProvider, signer, gate);
 
         byte[] objectId = new byte[Wire.OBJECT_ID_LENGTH];
         random.nextBytes(objectId);
@@ -77,12 +89,12 @@ public final class Encryptor {
             List<Stanza> stanzas = Writing.sealStanzas(resolved, dek, info, random);
 
             byte[] macInput = HeaderCodec.macInput(
-                    HeaderCodec.preamble(Wire.FORMAT_MAJOR_V0),
-                    HeaderCodec.contentHeader(contentSuite.id(), objectId, chunkSizeExp, extensions),
+                    HeaderCodec.preamble(format.major()),
+                    HeaderCodec.contentHeader(contentSuite.id(), objectId, chunkSizeExp, headerExtensions),
                     stanzas,
                     signerKey == null ? 0 : signerKey.suite().id(),
                     signerKey == null ? null : signerKey.keyId());
-            headerKey = KeySchedule.headerKey(dek, objectId, Wire.FORMAT_MAJOR_V0, contentSuite.headerMacLength());
+            headerKey = KeySchedule.headerKey(dek, objectId, format.major(), contentSuite.headerMacLength());
             byte[] header = Bytes.concat(macInput,
                     KeySchedule.headerMac(headerKey, macInput, 0, macInput.length));
             if (header.length > Wire.MAX_HEADER_LENGTH) {
@@ -94,7 +106,7 @@ public final class Encryptor {
             sink.write(header);
             return new EncryptingOutputStream(sink, cipher, 1 << chunkSizeExp, contentSuite.maxChunks(),
                     signerKey,
-                    signerKey == null ? null : Wire.signatureContext(Wire.FORMAT_MAJOR_V0),
+                    signerKey == null ? null : Wire.signatureContext(format.major()),
                     signerKey == null ? null : KeySchedule.sha384(header),
                     random.secureRandom());
         } finally {
@@ -120,8 +132,9 @@ public final class Encryptor {
         private ContentSuite contentSuite = ContentSuite.AES_256_GCM_STREAM;
         private Integer chunkSizeExp;
         private KeyId signer;
+        private FormatVersion format = FormatVersion.defaultVersion();
         private RandomSource random = SystemRandomSource.INSTANCE;
-        private boolean allowTestOnly;
+        private Writing.Gate gate = Writing.Gate.PRODUCTION;
         private List<Extension> extensions = List.of();
 
         private Builder(KeyProvider keyProvider) {
@@ -151,15 +164,36 @@ public final class Encryptor {
             return this;
         }
 
+        /**
+         * The format version to write (default: the registry's default, format
+         * 0). The writer rules apply: format 1 is test-only until 1.0 (ADR 0039).
+         */
+        public Builder formatVersion(FormatVersion version) {
+            this.format = Objects.requireNonNull(version);
+            return this;
+        }
+
         /** Test hook (ADR 0023): deterministic randomness. Package-private; never public. */
         Builder randomSource(RandomSource source) {
             this.random = Objects.requireNonNull(source);
             return this;
         }
 
-        /** Test hook (ADR 0027): allow test-only and experimental suites. Package-private; never public. */
+        /**
+         * Test hook (ADR 0036, ADR 0039): allow test-only and experimental suites
+         * and test-only format versions, still Active. Package-private; never public.
+         */
         Builder allowTestOnlySuites(boolean allow) {
-            this.allowTestOnly = allow;
+            this.gate = allow ? Writing.Gate.TEST_ONLY : Writing.Gate.PRODUCTION;
+            return this;
+        }
+
+        /**
+         * Test hook (ADR 0041): write any registered suite or format version
+         * whatever its state, to make vector fixtures. Package-private; never public.
+         */
+        Builder writeFixtures(boolean allow) {
+            this.gate = allow ? Writing.Gate.FIXTURES : Writing.Gate.PRODUCTION;
             return this;
         }
 

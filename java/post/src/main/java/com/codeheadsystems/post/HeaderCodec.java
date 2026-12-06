@@ -75,10 +75,7 @@ final class HeaderCodec {
         if (!Arrays.equals(r.read(Wire.MAGIC.length), Wire.MAGIC)) {
             throw Fail.format();
         }
-        int formatMajor = r.u16();
-        if (formatMajor != Wire.FORMAT_MAJOR_V0) {
-            throw Fail.format();
-        }
+        FormatVersion format = FormatVersion.fromMajor(r.u16()).orElseThrow(Fail::format);
 
         // Content header
         ContentSuite contentSuite = ContentSuite.fromId(r.u16()).orElseThrow(Fail::format);
@@ -140,6 +137,8 @@ final class HeaderCodec {
             stanzas.add(new Stanza(wrapSuiteId, keyId, enc, sealedDek));
         }
 
+        int recipientsEnd = r.position();
+
         // Signature declaration
         int sigSuiteId = r.u16();
         SignatureSuite signatureSuite = null;
@@ -153,8 +152,9 @@ final class HeaderCodec {
         int macOffset = r.position();
         byte[] mac = r.read(contentSuite.headerMacLength());
 
-        return new Header(formatMajor, contentSuite, objectId, chunkSizeExp, List.copyOf(extensions),
-                List.copyOf(stanzas), signatureSuite, signerKeyId, mac, r.bytes(), contentHeaderEnd, macOffset);
+        return new Header(format, contentSuite, objectId, chunkSizeExp, List.copyOf(extensions),
+                List.copyOf(stanzas), signatureSuite, signerKeyId, mac, r.bytes(), contentHeaderEnd, recipientsEnd,
+                macOffset);
     }
 
     private static KeyId readKeyId(Input r) throws IOException {
@@ -169,6 +169,17 @@ final class HeaderCodec {
 
     static byte[] preamble(int formatMajor) {
         return Bytes.concat(Wire.MAGIC, Bytes.u16(formatMajor));
+    }
+
+    /** The signature declaration: u16(sig_suite_id), then the signer's key ID when signed. */
+    static byte[] signatureDeclaration(int sigSuiteId, KeyId signerKeyId) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Bytes.writeU16(out, sigSuiteId);
+        if (sigSuiteId != 0) {
+            Bytes.writeU8(out, signerKeyId.length());
+            out.writeBytes(signerKeyId.raw());
+        }
+        return out.toByteArray();
     }
 
     /** The content header: suite, object ID, chunk size exponent, extensions (in the order given). */

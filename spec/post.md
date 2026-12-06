@@ -5,16 +5,17 @@ SPDX-License-Identifier: MIT
 
 # post: post-quantum envelope encryption
 
-- **Specification version:** 0.1 (draft)
-- **Format version:** `format_major = 0`
-- **Registry snapshot:** `registry/post-registry.json` version 0.1.0
+- **Specification version:** 0.2 (draft)
+- **Format versions:** `format_major = 0`; `format_major = 1` as a test-only
+  preview of 1.0 (section 5.12)
+- **Registry snapshot:** `registry/post-registry.json` version 0.2.0
 - **Date:** 2026-12-05
 - **License:** MIT
 
 > **Status.** This is a pre-1.0 draft. Objects written under it use
-> `format_major = 0`. Version 1.0 freezes `format_major = 1`; 0.x objects are
-> brought forward with the header transform (section 12.3). Do not protect
-> real data with v0.1.
+> `format_major = 0`. Version 1.0 freezes `format_major = 1`, which this draft
+> already defines as a test-only preview; 0.x objects are brought forward with
+> the header transform (section 12.3). Do not protect real data with v0.2.
 
 ## Contents
 
@@ -210,8 +211,9 @@ footer =
 ### 5.3 Preamble
 
 - `magic` MUST be `c0 70 6f 0a` (ADR 0018).
-- `format_major` MUST be `0` for this version. A reader MUST reject any value it
-  does not implement.
+- `format_major` MUST be a format version of the registry (section 5.12): `0`
+  or `1` in this version. A reader MUST reject any other value. Writers
+  produce `0`; only test builds write `1` (section 5.12).
 
 ### 5.4 Content header
 
@@ -319,6 +321,25 @@ key ID; a length that differs from the suite's fixed length; a value outside
 its limits; and a header that ends before its MAC. Bytes after the end of the
 object are detected by the body rules (section 7.2) and fail authentication.
 
+### 5.12 Format versions
+
+Format versions are registry entries with a lifecycle, like suites (ADR 0039).
+
+| `format_major` | State | Layout | Labels that carry the version |
+| --- | --- | --- | --- |
+| 0 | Active | sections 5.2 to 5.11 | `"post/0/header"`, `"post/0/signature"` |
+| 1 | Active, test-only (preview of 1.0) | identical to format 0 | `"post/1/header"`, `"post/1/signature"` |
+
+Format 1 differs from format 0 only in the `format_major` field and in the two
+labels that carry the version (section 6.1). Everything bound to the object
+context (stanzas and body, section 6.2) is identical, so a header transform
+between the two copies them unchanged (section 12.3).
+
+Readers accept both versions; the reader policy checks a version's state as it
+checks a suite's (section 11.3). Writers apply the writer rules to the format
+version (section 7.1): format 1 is written only by test builds until 1.0 makes
+it the default and moves format 0 to Deprecated.
+
 ## 6. Key schedule
 
 ### 6.1 Labels
@@ -327,8 +348,8 @@ object are detected by the body rules (section 7.2) and fail authentication.
 | --- | --- |
 | `"post/stanza"` | `706f73742f7374616e7a61` |
 | `"post/body"` | `706f73742f626f6479` |
-| `"post/<major>/header"` | `"post/0/header"` = `706f73742f302f686561646572` |
-| `"post/<major>/signature"` | `"post/0/signature"` = `706f73742f302f7369676e6174757265` |
+| `"post/<major>/header"` | `"post/0/header"` = `706f73742f302f686561646572`; `"post/1/header"` = `706f73742f312f686561646572` |
+| `"post/<major>/signature"` | `"post/0/signature"` = `706f73742f302f7369676e6174757265`; `"post/1/signature"` = `706f73742f312f7369676e6174757265` |
 | `"post/key-id"` | `706f73742f6b65792d6964` |
 
 ### 6.2 Object context
@@ -426,12 +447,12 @@ where the platform allows.
 
 ```text
 encrypt(recipients, plaintext, content_suite = C-0x0001, chunk_size_exp = 16,
-        signer = none):
+        signer = none, format_major = 0):
     for each recipient: resolve pkR (and psk for PSK suites) from the key provider
     require 1 <= len(recipients) <= 64, key IDs distinct
-    require every wrap suite, the content suite and any signature suite to be
-        Active; a test-only suite or one with an experimental ID only in test
-        builds (ADR 0036)
+    require the format version, every wrap suite, the content suite and any
+        signature suite to be Active; a test-only one or one with an
+        experimental ID only in test builds (ADR 0036, ADR 0039)
     require every recipient's wrap suite to have the same security class
     validate every pkR (HPKE DeserializePublicKey checks)
 
@@ -660,18 +681,21 @@ object.
 the single source of truth for every identifier (ADR 0019). Libraries generate
 their constants from it. IDs are never reused or redefined.
 
+The registry lists format versions (section 5.12) as well as suites and
+extensions; a format version has a state and a history like a suite.
+
 ID ranges for wrap, content and signature suites (u16): `0x0000` reserved;
 `0x0001`-`0x7fff` standard; `0x8000`-`0xfeff` experimental, refused by default
 policy; `0xff00`-`0xffff` private use.
 
-### 11.2 Suites in v0.1
+### 11.2 Suites in v0.2
 
 | ID | Name | Components | Class | State |
 | --- | --- | --- | --- | --- |
 | W-0x0001 | MLKEM1024-P384-BASE | HPKE KEM 0x0051, KDF 0x0002 (HKDF-SHA384), AEAD 0x0002 (AES-256-GCM), base | 5 | Active, default |
 | W-0x0002 | MLKEM1024-P384-PSK | as W-0x0001, PSK mode | 5 | Active |
 | W-0x0003 | MLKEM1024-BASE | HPKE KEM 0x0042, 0x0002, 0x0002, base | 5 | Active (CNSA 2.0 profile) |
-| W-0x8001 | TEST-MLKEM768-P256-BASE | HPKE KEM 0x0050, 0x0001 (HKDF-SHA256), 0x0001 (AES-128-GCM), base | 3 | Active, test only (ADR 0027) |
+| W-0x8001 | TEST-MLKEM768-P256-BASE | HPKE KEM 0x0050, 0x0001 (HKDF-SHA256), 0x0001 (AES-128-GCM), base | 3 | Withdrawn in 0.2 (ADR 0027, ADR 0041) |
 | C-0x0001 | AES-256-GCM-STREAM | sections 6.5 and 6.6; HMAC-SHA-384 header MAC; chunk exponent 12 to 20, default 16 | 5 | Active, default |
 | S-0x0001 | ML-DSA-87 | FIPS 204 pure ML-DSA-87 with context string; 4627-byte signature | 5 | Active, optional |
 
@@ -692,11 +716,17 @@ A.4).
 A suite stays Deprecated for at least two minor specification releases and 12
 months before it is Retired. A patch release MAY move an Active suite straight
 to Withdrawn; the registry records the reason and the advisory (ADR 0012).
+Format versions follow the same table.
+
+**The emergency path, rehearsed in 0.2:** W-0x8001 moved from Active to
+Withdrawn (ADR 0041). From 0.2, only the upgrade source policy accepts an object
+with a W-0x8001 stanza, no writer produces one, and an upgrade runner flags
+such objects for priority re-wrap (section 12.6).
 
 A reader policy decides which well-formed objects to accept. The **default
 policy** (ADR 0032):
 
-- accepts suites in state Active or Deprecated;
+- accepts suites and format versions in state Active or Deprecated;
 - refuses experimental IDs;
 - requires security class 5 for every suite in the object;
 - does not require a signature.
@@ -705,8 +735,9 @@ Every policy, including custom ones, enforces:
 
 - every stanza's wrap suite has the same security class (one weak recipient
   would undo the rest);
-- the content suite, every wrap suite and any signature suite pass the state,
-  experimental-range, minimum-class and allowed-set checks;
+- the format version passes the state check, and the content suite, every
+  wrap suite and any signature suite pass the state, experimental-range,
+  minimum-class and allowed-set checks;
 - a required signature is present.
 
 Policies MAY narrow the limits of section 5.10 (for example a lower maximum
@@ -755,43 +786,98 @@ rewrap(source, new_recipients, signer = none):
     if signer: output a new signature over the new header and the body
 ```
 
-Re-wrap needs one existing recipient key (or its key provider) and the new
-recipients' public keys. The body is not re-encrypted. Unknown non-critical
-extensions are preserved. An existing signature is either replaced (with the
+Re-wrap keeps the source's format version. It needs one existing recipient
+key (or its key provider) and the new recipients' public keys. The body is not
+re-encrypted. Unknown non-critical extensions are preserved. An existing signature is either replaced (with the
 signer's key) or dropped. A new signature attests to the body as read; an
 upgrader that must not re-sign content whose original signature it could not
 check MUST use a source policy that requires a signature.
 
 ### 12.3 Header transform
 
-Use: moving an object to a new `format_major` that keeps body framing (for
-example 0 to 1 at 1.0).
+Use: moving an object to another `format_major` that keeps body framing (for
+example 0 to 1 at 1.0). ADR 0040.
 
 ```text
-transform(source, new_major):
-    read and authenticate source (section 7.2), obtaining header and DEK
-    re-encode preamble and content header for new_major, keeping
-        content_suite_id, object_id and chunk_size_exp
-    copy the stanzas byte for byte (their binding, H_OC, is unchanged)
-    compute header_mac with K_hdr for new_major
-    copy the body byte for byte; re-sign or drop any signature
+transform(source, target_major, signer = none):
+    read source as in section 7.2 (under the upgrade source policy), obtaining
+        header and DEK; authenticate every chunk and any verifiable signature
+    require target_major != the source's format_major
+    require target_major and any signer to meet the writer rules (section 7.1);
+        wrap suites and the content suite are kept whatever their state
+    preamble' = magic || u16(target_major)
+    head' = preamble' || content_header || recipients || sig_decl'
+            (content_header, with every extension, and the stanzas copied byte
+            for byte from the source; sig_decl' declares the signer, or none)
+    output head' || HMAC-SHA-384(K_hdr for target_major, head')
+    output every body chunk byte for byte
+    if signer: output ML-DSA.Sign(sk, SHA-384(header') || SHA-384(body),
+                                  "post/<target_major>/signature")
 ```
 
-It needs only the DEK. This works because the body and the stanzas are bound to
-the object context, not to `format_major` (ADR 0024). Implementations arrive in
-Phase 3.
+It needs only the DEK, which one recipient key provides. This works because
+the body and the stanzas are bound to the object context, not to
+`format_major` (ADR 0024): the stanzas' `info` and the chunks' associated data
+are unchanged. An existing signature cannot be kept, because the header
+changes; it is replaced by the signer's or dropped. If the source fails to
+authenticate, the output is incomplete (it has no final chunk) and MUST be
+discarded.
 
 ### 12.4 Re-encrypt
 
-Use: a content suite change, suspected DEK exposure, or new body framing.
-Decrypt fully and encrypt as a new object with a new DEK and `object_id`.
-Implementations arrive in Phase 3.
+Use: a content suite change, a suspected DEK exposure, or new body framing.
+ADR 0040.
+
+```text
+reencrypt(source, new_recipients, signer = none, content_suite, chunk_size_exp,
+          format_major):
+    read source as in section 7.2 (under the upgrade source policy)
+    write a new object exactly as section 7.1 does, under every writer rule,
+        with a fresh DEK and object_id, the given recipients, content suite,
+        chunk size, format version and signer, and the source's extensions
+        (registered and unknown non-critical) copied as raw entries in order
+    feed the new object the source's plaintext chunk by chunk; write its final
+        chunk only after the source's final chunk and any verifiable signature
+        have verified
+```
+
+If the source fails, the new object has no final chunk, no reader accepts it,
+and it MUST be discarded. Re-encrypt is the only operation that removes the
+old DEK's exposure, and only for copies that can still be deleted
+(section 12.5).
 
 ### 12.5 Residual risk
 
 Upgrades do not protect copies taken before them (backups, replicas,
 breaches). Only re-encrypt followed by deleting old copies removes the old
 DEK's exposure, and only for copies that can still be deleted.
+
+### 12.6 Upgrade runners
+
+A tool that upgrades stored objects in bulk (an upgrade runner) MUST:
+
+- **Plan before acting:** offer a dry run that reads only headers and reports
+  the operations each object needs, with counts by format version and suite,
+  and flags objects with a Withdrawn or Retired suite for priority.
+- **Order the operations:** re-encrypt when the content suite must change or
+  re-encrypt is requested (it also sets recipients and format version);
+  otherwise re-wrap when the recipients or a wrap suite must change; then the
+  header transform when the format version must change.
+- **Be idempotent:** skip an object that already matches the target, so that a
+  second run changes nothing.
+- **Verify before replacing:** read the new object back with a target
+  recipient's key and compare a digest of its plaintext with the source's
+  before the original is replaced; a failed check leaves the original in
+  place.
+- **Replace atomically and resume:** each object is either the original or
+  the verified new version at every moment; after an interruption, a new run
+  finishes the remaining objects.
+- **Keep an append-only audit log:** for each object, the time, the operator,
+  the location, the source and new `object_id`, the source and target format
+  versions and suites, the operations and the result. The log MUST NOT
+  contain plaintext, plaintext digests or key material.
+
+The reference runner is the `post` tool (ADR 0042).
 
 ## 13. Security considerations
 
@@ -851,9 +937,9 @@ numbers, and an absent value is `null`. Every file has the top-level members
   Recipient keys: `wrap_suite`, `private_seed`, `public_key`,
   `psk_identifier` and `psk` (both `null` except for PSK suites), `key_id`.
   Signer keys: `signature_suite`, `private_seed`, `public_key`, `key_id`.
-- `kat.json`, known-answer vectors: `recipients` and `signer` (key names;
-  `signer` is `null` for unsigned objects), `decrypt_with` (the keys the
-  reader holds), `policy` (section 15.2), `chunk_size_exp`, `extensions`
+- `kat.json`, known-answer vectors: `format_major`, `recipients` and `signer`
+  (key names; `signer` is `null` for unsigned objects), `decrypt_with` (the
+  keys the reader holds), `policy` (section 15.2), `chunk_size_exp`, `extensions`
   (each `{number, critical, value}`, in wire order), `plaintext`, `inputs`,
   `intermediates` and `object`.
   - `inputs`: `object_id`; `dek`; `stanza_ikme`, the HPKE encapsulation
@@ -869,22 +955,32 @@ numbers, and an absent value is `null`. Every file has the top-level members
   - A library that can derandomize every random input of the object (each
     stanza's encapsulation and, if signed, ML-DSA signing) SHOULD also
     reproduce `object` byte for byte from `inputs`. To do so it needs test-only
-    switches to write the vector's raw `extensions` and the test-only suite. A
+    switches to write the vector's raw `extensions`, test-only and withdrawn
+    suites, and format 1 (ADR 0041). A
     library that cannot derandomize every input SHOULD check that the header
     MAC and the body it computes from `dek` and `object_id` match.
 - `negative.json`: each vector has `decrypt_with`, `policy`, `expected_error`
   (`format`, `policy`, `key-unavailable` or `authentication`) and `object`. A
   conforming library MUST fail with exactly that error type, also when the
   object arrives in small pieces.
-- `upgrade.json`: re-wrap vectors with `operation` (`"rewrap"`), `source`,
-  `source_policy`, `decrypt_with` (the keys that read `source`),
-  `new_recipients`, `signer` (or `null`), `expected_policy`, `inputs`
-  (`stanza_ikme`, `signature_rnd`), `plaintext` and `expected`. A conforming
-  library MUST decrypt `source` to `plaintext` holding `decrypt_with` under
-  `source_policy`, and decrypt `expected` to `plaintext` holding the first of
-  `new_recipients` (and `signer`, if not `null`) under `expected_policy`. A
-  library that can derandomize SHOULD reproduce `expected` byte for byte by
-  re-wrapping `source`.
+- `upgrade.json`: upgrade vectors. Every vector has `operation`, `source`,
+  `source_policy`, `decrypt_with` (the keys that read `source`), `signer` (or
+  `null`), `expected_with`, `expected_policy`, `inputs`, `plaintext` and
+  `expected`. A conforming library MUST decrypt `source` to `plaintext`
+  holding `decrypt_with` under `source_policy`, and decrypt `expected` to
+  `plaintext` holding `expected_with` under `expected_policy`. A library that
+  can derandomize SHOULD reproduce `expected` byte for byte by applying the
+  operation to `source` with the recorded `inputs`.
+  - `"rewrap"` (section 12.2): `new_recipients`; `inputs` has `stanza_ikme`
+    and `signature_rnd`.
+  - `"transform"` (section 12.3): `target_format_major`; `inputs` has
+    `signature_rnd`.
+  - `"reencrypt"` (section 12.4): `new_recipients`, `content_suite`,
+    `chunk_size_exp` and `target_format_major`; `inputs` has `object_id`,
+    `dek`, `stanza_ikme` and `signature_rnd`.
+  - `expected_with` names the keys that read `expected`: the first of
+    `new_recipients` for re-wrap and re-encrypt, `decrypt_with` for transform,
+    plus `signer` when it is not `null`.
 - `ikmE` layouts: ML-KEM-1024 (KEM 0x0042) takes 32 bytes, the ML-KEM
   encapsulation randomness `m`. MLKEM1024-P384 (KEM 0x0051) takes 80 bytes:
   `m`, then the 48-byte seed of the ephemeral P-384 key. MLKEM768-P256
@@ -899,7 +995,10 @@ numbers, and an absent value is `null`. Every file has the top-level members
 | `default` | The default policy (section 11.3). |
 | `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
 | `require-signature` | The default policy, plus a required signature. |
-| `upgrade-source` | Every known suite in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
+| `upgrade-source` | Every known suite and format version in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
+
+From 0.2, W-0x8001 is Withdrawn: of these policies, only `upgrade-source`
+accepts it.
 
 Libraries MAY offer more presets. A library that offers presets with the
 following names MUST give them these meanings, so that a policy name means the
@@ -939,6 +1038,10 @@ registry snapshot it implements.
 | Error types | 0031 |
 | Default reader policy | 0032 |
 | Writer rules for suite states | 0036 |
+| Format versions and format 1 | 0039 |
+| Header transform and re-encrypt | 0040 |
+| W-0x8001 withdrawn (emergency path) | 0041 |
+| Upgrade runner | 0042 |
 
 ## Appendix B. Worked example
 
@@ -964,3 +1067,10 @@ regeneration.
   rejection of seeds whose sampling fails (8.1); the `ikmE` layouts, what a
   library that cannot derandomize checks, and the exact JSON members of every
   vector file (15.1); the `strict` and `cnsa` presets (15.2).
+- **0.2 (2026-12-05):** format versions in the registry, and format 1 as a
+  test-only preview of 1.0 with format 0's layout (5.3, 5.12, 6.1; ADR 0039);
+  the header transform and re-encrypt specified (12.3, 12.4; ADR 0040);
+  W-0x8001 withdrawn through the emergency path (11.2, 11.3, 15.2;
+  ADR 0041); requirements for upgrade runners (12.6; ADR 0042); vector formats
+  for the new operations and format 1 (15.1). Registry 0.2.0. Format 0 objects
+  are unchanged.

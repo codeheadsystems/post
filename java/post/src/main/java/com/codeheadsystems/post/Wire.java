@@ -14,9 +14,6 @@ final class Wire {
     /** The magic bytes C0 70 6F 0A (ADR 0018). */
     static final byte[] MAGIC = {(byte) 0xC0, 0x70, 0x6F, 0x0A};
 
-    /** The only format version before 1.0. */
-    static final int FORMAT_MAJOR_V0 = 0;
-
     static final int OBJECT_ID_LENGTH = 32;
     static final int MAX_RECIPIENTS = 64;
     static final int MAX_KEY_ID_LENGTH = 255;
@@ -37,10 +34,12 @@ final class Wire {
     static final byte[] LABEL_BODY = ascii("post/body");
     static final byte[] LABEL_KEY_ID = ascii("post/key-id");
 
+    /** "post/<major>/header": the K_hdr label of a format version (spec section 6.1). */
     static byte[] headerLabel(int formatMajor) {
         return ascii("post/" + formatMajor + "/header");
     }
 
+    /** "post/<major>/signature": the ML-DSA context of a format version (spec section 6.1). */
     static byte[] signatureContext(int formatMajor) {
         return ascii("post/" + formatMajor + "/signature");
     }
