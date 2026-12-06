@@ -18,3 +18,5 @@ Phase reports and the evidence behind them.
 - [`phase2-report.md`](phase2-report.md): what Phase 2 built, the gate, the
   spec defects the Go and Rust libraries found, the reviews, and open issues
   for Phase 3.
+- [`phase3-plan.md`](phase3-plan.md): the scope and gate of Phase 3 (upgrades,
+  the emergency path, the upgrade runner and the drill).

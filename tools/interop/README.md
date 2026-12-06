@@ -5,15 +5,17 @@ SPDX-License-Identifier: MIT
 
 # Cross-language interop matrix
 
-Every library encrypts a shared corpus, every library decrypts every other
-library's corpus, every library re-wraps every corpus, and every library
-decrypts every re-wrapped corpus (ADR 0035, spec section 15.3). The shared
+Every library encrypts a shared corpus and every library decrypts every other
+library's corpus. Then, for each upgrade operation (re-wrap, header transform
+and re-encrypt, spec section 12), every library applies it to every corpus and
+every library decrypts every result (ADR 0035, spec section 15.3). The shared
 vectors prove that each library reads what Java wrote; the matrix proves that
 each library writes what the others read, with production randomness.
 
 ```sh
 tools/interop/run.py                    # java, go and rust
-tools/interop/run.py --impls java,go    # a subset
+tools/interop/run.py --impls java,go    # a subset of libraries
+tools/interop/run.py --operations rewrap,transform   # a subset of operations
 ```
 
 The driver needs Python 3 (standard library only), a JDK 21 or newer, Go and
@@ -27,15 +29,22 @@ tables (encrypt then decrypt; encrypt, re-wrap, then decrypt), writes
   `signer` (keys from `vectors/keys.json`), its `chunk_size_exp` and
   `plaintext_length`, and how to read it back: `decrypt_with` (the keys the
   reader holds) and `policy` (a named policy from spec section 15.2).
-- `rewrap`: re-wrap operations. Each takes the object written for the
-  `source` case, reads it holding `source_decrypt_with` under
-  `source_policy`, re-wraps it to `new_recipients` (signed by `signer` when
-  not null), and is read back holding `decrypt_with` under `policy`.
-- Byte `i` of a case's plaintext is `i mod 251`. A re-wrap case has the
+- `rewrap`, `transform`, `reencrypt`: upgrade operations. Each takes the
+  object written for the `source` case, reads it holding `source_decrypt_with`
+  under `source_policy`, applies the operation (signed by `signer` when not
+  null), and is read back holding `decrypt_with` under `policy`.
+  - `rewrap`: to `new_recipients`.
+  - `transform`: to `target_format_major`.
+  - `reencrypt`: to `new_recipients`, with `chunk_size_exp` and
+    `target_format_major`, and the default content suite.
+- Byte `i` of a case's plaintext is `i mod 251`. An upgrade case has the
   plaintext of its source.
 
 The corpus uses only suites a production writer may select; the test-only
-suite W-0x8001 is covered by the shared vectors.
+suite W-0x8001 is covered by the shared vectors. Format 1 is test-only
+(ADR 0039), so the tools write it through their library's test switch: Java's
+package-private hook, a Go hook reachable only inside the Go module, and
+Rust's `unstable-format-1` feature (ADR 0042).
 
 ## The tool contract
 
@@ -44,18 +53,26 @@ code (never from the published library), that uses the library's public API
 with production randomness:
 
 ```text
-TOOL encrypt --keys KEYS --cases CASES --out DIR
-TOOL rewrap  --keys KEYS --cases CASES --in DIR --out DIR
-TOOL decrypt --keys KEYS --cases CASES --set encrypt|rewrap --in DIR
+TOOL encrypt    --keys KEYS --cases CASES --out DIR
+TOOL rewrap     --keys KEYS --cases CASES --in DIR --out DIR
+TOOL transform  --keys KEYS --cases CASES --in DIR --out DIR
+TOOL reencrypt  --keys KEYS --cases CASES --in DIR --out DIR
+TOOL decrypt    --keys KEYS --cases CASES --set encrypt|rewrap|transform|reencrypt --in DIR
+TOOL digest     --keys KEYS --decrypt-with NAME,NAME,... --policy POLICY --in DIR
 ```
 
 - `encrypt` writes `DIR/<name>.post` for every `encrypt` case.
-- `rewrap` reads `IN/<source>.post` and writes `OUT/<name>.post` for every
-  `rewrap` case. The key provider holds `source_decrypt_with`,
-  `new_recipients` and `signer`.
+- `rewrap`, `transform` and `reencrypt` read `IN/<source>.post` and write
+  `OUT/<name>.post` for every case of their set. The key provider holds
+  `source_decrypt_with`, `new_recipients` (if any) and `signer`.
 - `decrypt` reads `DIR/<name>.post` for every case of the named set, and
   checks the plaintext, that the stream completed, and, for a case with a
   `signer`, that the verified signer is that key.
+- `digest` (used by the upgrade drill, `tools/drill`) decrypts every regular
+  file in `DIR`, in name order, holding the named keys under the named policy,
+  and prints `{"name":"<file name>","result":"ok","sha256":"<hex>"}` with the
+  SHA-256 of the plaintext, or the result alone on failure. It ignores the
+  `--cases` file (it may be omitted).
 - Every command prints one JSON object per case and line,
   `{"name":"<case>","result":"<result>"}`, in case order, and nothing else on
   standard output. `result` is `ok`, one of the four error types (`format`,

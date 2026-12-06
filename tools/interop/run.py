@@ -4,13 +4,15 @@
 """Cross-language interop matrix for post (ADR 0035).
 
 Every implementation encrypts the corpus in cases.json; every implementation
-decrypts every implementation's corpus; every implementation re-wraps every
-implementation's corpus; and every implementation decrypts every re-wrapped
-corpus. Standard library only.
+decrypts every implementation's corpus; for each upgrade operation (re-wrap,
+header transform, re-encrypt), every implementation applies it to every
+implementation's corpus, and every implementation decrypts every result.
+Standard library only.
 
     tools/interop/run.py                       # java, go, rust
     tools/interop/run.py --impls java,go       # a subset
     tools/interop/run.py --skip-build          # reuse the last build
+    tools/interop/run.py --operations rewrap   # a subset of upgrade operations
 
 Exit status: 0 if every cell passes, 1 otherwise.
 """
@@ -24,6 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+OPERATIONS = ("rewrap", "transform", "reencrypt")
 KEYS = ROOT / "vectors" / "keys.json"
 CASES = ROOT / "tools" / "interop" / "cases.json"
 
@@ -85,16 +88,21 @@ def main():
     parser.add_argument("--impls", default="java,go,rust", help="comma-separated implementations")
     parser.add_argument("--out", default=str(ROOT / "build" / "interop"), help="working directory")
     parser.add_argument("--skip-build", action="store_true", help="do not rebuild the tools")
+    parser.add_argument("--operations", default=",".join(OPERATIONS),
+                        help="comma-separated upgrade operations (rewrap, transform, reencrypt)")
     args = parser.parse_args()
 
     impls = [i.strip() for i in args.impls.split(",") if i.strip()]
     unknown = [i for i in impls if i not in IMPLS]
     if unknown:
         parser.error("unknown implementation(s): " + ", ".join(unknown))
+    operations = [o.strip() for o in args.operations.split(",") if o.strip()]
+    if any(o not in OPERATIONS for o in operations):
+        parser.error("unknown operation(s): " + ", ".join(o for o in operations if o not in OPERATIONS))
     out = Path(args.out).resolve()
     cases = json.loads(CASES.read_text())
     encrypt_names = [c["name"] for c in cases["encrypt"]]
-    rewrap_names = [c["name"] for c in cases["rewrap"]]
+    op_names = {op: [c["name"] for c in cases.get(op, [])] for op in operations}
 
     if out.exists():
         shutil.rmtree(out)
@@ -108,7 +116,10 @@ def main():
     commands = {impl: IMPLS[impl]["command"](out) for impl in impls}
 
     failures = []
-    summary = {"encrypt": {}, "decrypt": {}, "rewrap": {}, "decrypt-rewrapped": {}}
+    summary = {"encrypt": {}, "decrypt": {}}
+    for op in operations:
+        summary[op] = {}
+        summary["decrypt-" + op] = {}
 
     def step(kind, key, command, cmd_args, names):
         results, status, stderr = run_tool(command, cmd_args)
@@ -129,18 +140,20 @@ def main():
         for c in impls:
             step("decrypt", f"{p}->{c}", commands[c],
                  ["decrypt", "--set", "encrypt", "--in", str(out / p / "encrypted")], encrypt_names)
-    # 3. Every implementation re-wraps every corpus.
-    for p in impls:
-        for r in impls:
-            step("rewrap", f"{p}->{r}", commands[r],
-                 ["rewrap", "--in", str(out / p / "encrypted"), "--out", str(out / p / f"rewrapped-by-{r}")],
-                 rewrap_names)
-    # 4. Every implementation decrypts every re-wrapped corpus.
-    for p in impls:
-        for r in impls:
-            for c in impls:
-                step("decrypt-rewrapped", f"{p}->{r}->{c}", commands[c],
-                     ["decrypt", "--set", "rewrap", "--in", str(out / p / f"rewrapped-by-{r}")], rewrap_names)
+    # 3. For each upgrade operation, every implementation applies it to every
+    #    corpus, and every implementation decrypts every result.
+    for op in operations:
+        names = op_names[op]
+        for p in impls:
+            for r in impls:
+                step(op, f"{p}->{r}", commands[r],
+                     [op, "--in", str(out / p / "encrypted"), "--out", str(out / p / f"{op}-by-{r}")],
+                     names)
+        for p in impls:
+            for r in impls:
+                for c in impls:
+                    step("decrypt-" + op, f"{p}->{r}->{c}", commands[c],
+                         ["decrypt", "--set", op, "--in", str(out / p / f"{op}-by-{r}")], names)
 
     (out / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
@@ -155,13 +168,15 @@ def main():
     for p in impls:
         print(p.ljust(width) + "".join(cell("decrypt", f"{p}->{c}").ljust(width) for c in impls))
     print()
-    print("Encrypt -> re-wrap (row) then decrypt (column):")
     rw = max(width, max(len(p) + len(r) for p in impls for r in impls) + 6)
-    print("".ljust(rw) + "".join(c.ljust(width) for c in impls))
-    for p in impls:
-        for r in impls:
-            print(f"{p} -> {r}".ljust(rw)
-                  + "".join(cell("decrypt-rewrapped", f"{p}->{r}->{c}").ljust(width) for c in impls))
+    for op in operations:
+        print(f"Encrypt -> {op} (row) then decrypt (column):")
+        print("".ljust(rw) + "".join(c.ljust(width) for c in impls))
+        for p in impls:
+            for r in impls:
+                print(f"{p} -> {r}".ljust(rw)
+                      + "".join(cell("decrypt-" + op, f"{p}->{r}->{c}").ljust(width) for c in impls))
+        print()
     print()
     if failures:
         print(f"FAILED ({len(failures)} problems):")
@@ -169,8 +184,8 @@ def main():
             print("  " + f)
         return 1
     n = len(impls)
-    print(f"PASSED: {n} encrypters x {n} decrypters x {len(encrypt_names)} cases; "
-          f"{n * n} re-wrap pairs x {n} decrypters x {len(rewrap_names)} cases.")
+    ops = "; ".join(f"{op}: {n * n} pairs x {n} decrypters x {len(op_names[op])} cases" for op in operations)
+    print(f"PASSED: {n} encrypters x {n} decrypters x {len(encrypt_names)} cases; {ops}.")
     return 0
 
 

@@ -1,6 +1,6 @@
 {
   "format": "post-interop-cases",
-  "version": 1,
+  "version": 2,
   "plaintext": "byte i of a case's plaintext is (i mod 251)",
   "encrypt": [
     {
@@ -142,6 +142,86 @@
       "new_recipients": ["dave-w0003"],
       "signer": null,
       "decrypt_with": ["dave-w0003"],
+      "policy": "default"
+    }
+  ],
+  "transform": [
+    {
+      "name": "transform-multi-chunk-to-1",
+      "source": "w0001-multi-chunk",
+      "source_decrypt_with": ["alice-w0001"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": null,
+      "decrypt_with": ["alice-w0001"],
+      "policy": "default"
+    },
+    {
+      "name": "transform-psk-to-1",
+      "source": "w0002-psk",
+      "source_decrypt_with": ["carol-w0002"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": null,
+      "decrypt_with": ["carol-w0002"],
+      "policy": "default"
+    },
+    {
+      "name": "transform-signed-to-1-resigned",
+      "source": "signed",
+      "source_decrypt_with": ["alice-w0001", "sam-s0001"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": "sam-s0001",
+      "decrypt_with": ["carol-w0002", "sam-s0001"],
+      "policy": "require-signature"
+    },
+    {
+      "name": "transform-empty-to-1",
+      "source": "w0001-empty",
+      "source_decrypt_with": ["alice-w0001"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": null,
+      "decrypt_with": ["alice-w0001"],
+      "policy": "default"
+    }
+  ],
+  "reencrypt": [
+    {
+      "name": "reencrypt-cnsa-to-two",
+      "source": "w0003-cnsa",
+      "source_decrypt_with": ["dave-w0003"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["alice-w0001", "bob-w0001"],
+      "signer": null,
+      "chunk_size_exp": 12,
+      "target_format_major": 0,
+      "decrypt_with": ["bob-w0001"],
+      "policy": "default"
+    },
+    {
+      "name": "reencrypt-signed-to-1",
+      "source": "signed",
+      "source_decrypt_with": ["alice-w0001", "sam-s0001"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["dave-w0003"],
+      "signer": "sam-s0001",
+      "chunk_size_exp": 16,
+      "target_format_major": 1,
+      "decrypt_with": ["dave-w0003", "sam-s0001"],
+      "policy": "require-signature"
+    },
+    {
+      "name": "reencrypt-largest-chunk-to-psk",
+      "source": "w0001-largest-chunk",
+      "source_decrypt_with": ["alice-w0001"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["carol-w0002"],
+      "signer": null,
+      "chunk_size_exp": 14,
+      "target_format_major": 0,
+      "decrypt_with": ["carol-w0002"],
       "policy": "default"
     }
   ]

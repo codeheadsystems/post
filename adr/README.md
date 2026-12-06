@@ -53,3 +53,7 @@ add a line below. Every registry change needs an ADR.
 | [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted |
 | [0037](0037-permissive-dependency-licenses.md) | Accept permissive licenses in dependency trees, never copyleft | Accepted |
 | [0038](0038-signature-verification-and-dependabot.md) | Verify Java dependency signatures, and let Dependabot propose updates | Accepted |
+| [0039](0039-format-versions-and-format-1-preview.md) | Register format versions, and define format 1 as a test-only preview of 1.0 | Accepted |
+| [0040](0040-header-transform-and-re-encrypt.md) | Define the header transform and re-encrypt precisely | Accepted |
+| [0041](0041-withdraw-w8001-emergency-path.md) | Withdraw W-0x8001 in v0.2 to rehearse the emergency path | Accepted |
+| [0042](0042-upgrade-runner-in-rust.md) | Build the upgrade runner as the `post` command in Rust | Accepted |
