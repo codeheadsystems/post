@@ -259,7 +259,7 @@ would split the links); upgrade it by hand, or remove the other links.
    it is reported as `"warning"` in the output line and the audit entry;
 6. the audit log and the journal record the outcome.
 
-Extended attributes and ACLs are not copied.
+Extended attributes and ACLs are not copied (see the limits below).
 
 A failure at any step removes the temporary files and leaves the object as it
 was. After an interruption, `run` again: it removes stray temporary files
@@ -281,6 +281,39 @@ lock assumes every writer of the store goes through `post`; the identity
 check of step 5 catches other writers that change an object while it is
 being upgraded, except in the short window between that check and the
 rename.
+
+### Limits of the runner
+
+The runner is a reference implementation of spec section 12.6, not a bulk
+migration service. Plan around these limits; none of them is planned to
+change in Phase 4.
+
+- **One process.** A run upgrades one object at a time, in one process, and
+  the lock admits one run per store. There is no parallelism and no way to
+  split a store across processes or machines (other than running on
+  separate stores).
+- **Local directories only.** The store is a directory tree on a local file
+  system. The lock, the identity check and the atomic rename assume local
+  POSIX semantics; network file systems are not supported, and object stores
+  (S3 and the like) have no backend yet.
+- **Each object is read twice, and its result once.** The source is read in
+  full to hash its plaintext (and verify its signature when re-signing),
+  then again by the first operation; each further operation reads the
+  previous temporary file, and the result is read back to verify it. An
+  upgrade costs at least three full reads and one full write per object.
+- **Only the owner, group and permission bits are kept.** Extended
+  attributes, ACLs, security labels (SELinux and the like), file flags and
+  the modification time are not copied: the upgraded object has none of the
+  first four and the time of the upgrade.
+- **Stale locks are detected only on Linux, on the same host.** Detection
+  reads `/proc`; a lock left by a run on another host, or on a system without
+  `/proc`, must be removed by hand once no run is active.
+- **A window between the final identity check and the rename.** A writer that
+  bypasses `post` and changes an object after step 5 compares its identity,
+  but before the rename, loses its change: the rename replaces the object
+  with the upgrade of its earlier content. The window is short (a stat and a
+  rename), but nothing closes it; keep other writers away from a store while
+  it is upgraded.
 
 ## Key files
 
