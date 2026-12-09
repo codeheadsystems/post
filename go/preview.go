@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: 2026 The post authors
 // SPDX-License-Identifier: MIT
 
+//go:build post_unstable_format_1
+
 package post
 
 import "github.com/wolpert/post/go/internal/preview"
 
 // The module-internal switch for writing test-only format versions (ADR
-// 0039): internal/preview is importable only inside this module, so the
-// published API has no way to write format 1.
+// 0039). It exists only in builds with the post_unstable_format_1 build tag
+// (ADR 0045), and internal/preview is importable only inside this module, so
+// neither the published API nor a default build of a command in this module
+// can write format 1.
 func init() {
 	preview.EncryptOption = EncryptOption(func(e *Encryptor) error {
 		e.hooks = withTestOnlyFormats(e.hooks)

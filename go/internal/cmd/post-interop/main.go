@@ -4,9 +4,13 @@
 // Command post-interop is the Go side of the cross-language interop matrix
 // (ADR 0035, tools/interop/README.md). It uses the public API of package post
 // with production randomness and the test keys of vectors/keys.json; it is
-// internal to the module and never part of the published library. It writes
-// the test-only format 1 (ADR 0039) through internal/preview, the switch only
-// code inside this module can reach.
+// internal to the module and never part of the published library. Built with
+// the post_unstable_format_1 build tag (ADR 0045), it writes the test-only
+// format 1 (ADR 0039) through internal/preview, the switch only code inside
+// this module can reach; built without it, it refuses any case whose target
+// is a test-only format version, with exit status 2:
+//
+//	go build -tags post_unstable_format_1 ./internal/cmd/post-interop
 //
 //	post-interop encrypt   --keys K --cases C --out DIR
 //	post-interop rewrap    --keys K --cases C --in DIR --out DIR
@@ -154,6 +158,7 @@ func main() {
 		if *in == "" || *out == "" {
 			usage()
 		}
+		refuseTestOnlyTargets(cases.upgrades(cmd))
 		ok = upgradeAll(w, keys, cases, cmd, *in, *out)
 	case "decrypt":
 		if *in == "" || (*set != "encrypt" && *set != "rewrap" && *set != "transform" && *set != "reencrypt") {
@@ -298,6 +303,22 @@ func result(w io.Writer, name, r string) {
 	fmt.Fprintf(w, "%s\n", line)
 }
 
+// refuseTestOnlyTargets exits with a usage error if a case targets a
+// test-only format version (format 1 until 1.0) and this build cannot write
+// one (ADR 0045).
+func refuseTestOnlyTargets(cases []upgradeCase) {
+	if preview.Enabled() {
+		return
+	}
+	for _, c := range cases {
+		if f := formatVersion(c.TargetFormatMajor); f != nil && f.IsTestOnly() {
+			fmt.Fprintf(os.Stderr, "post-interop: case %s targets %s, which is test-only until 1.0; "+
+				"this build cannot write it (build with -tags %s, ADR 0045)\n", c.Name, f, preview.Tag)
+			os.Exit(2)
+		}
+	}
+}
+
 // errorResult names a failure as the interop contract does.
 func errorResult(err error) string {
 	if k := post.KindOf(err); k != 0 {
@@ -417,8 +438,12 @@ func upgradeOne(keys keyring, op string, c upgradeCase, inDir, outDir string) st
 	if c.Signer != nil {
 		signer = ids[*c.Signer]
 	}
-	// The preview switch lets transform and re-encrypt write format 1.
-	u := preview.Upgrader(post.NewUpgrader(p).WithSourcePolicy(policy)).(*post.Upgrader)
+	// The preview switch, if built in, lets transform and re-encrypt write
+	// format 1.
+	u := post.NewUpgrader(p).WithSourcePolicy(policy)
+	if preview.Enabled() {
+		u = preview.Upgrader(u).(*post.Upgrader)
+	}
 	in := bufio.NewReader(src)
 	var out bytes.Buffer
 	switch op {
@@ -435,8 +460,10 @@ func upgradeOne(keys keyring, op string, c upgradeCase, inDir, outDir string) st
 		if target == nil || c.ChunkSizeExp == nil {
 			return "error"
 		}
-		opts := []post.EncryptOption{post.WithChunkSizeExp(*c.ChunkSizeExp), post.WithFormatVersion(target),
-			preview.EncryptOption.(post.EncryptOption)}
+		opts := []post.EncryptOption{post.WithChunkSizeExp(*c.ChunkSizeExp), post.WithFormatVersion(target)}
+		if preview.Enabled() {
+			opts = append(opts, preview.EncryptOption.(post.EncryptOption))
+		}
 		if c.Signer != nil {
 			opts = append(opts, post.WithSigner(signer))
 		}

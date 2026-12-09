@@ -35,7 +35,10 @@ chunk that verifies.
 
 Format 1 is written only through test switches: unexported hooks in tests,
 and `internal/preview`, which only code inside this module (the interop tool)
-can import. W-0x8001 is withdrawn from 0.2 (ADR 0041): only
+can import and which is switched on only in builds with the
+`post_unstable_format_1` build tag (ADR 0045), the counterpart of the Rust
+crate's `unstable-format-1` feature. A default build, including one made with
+`go install`, cannot write format 1. W-0x8001 is withdrawn from 0.2 (ADR 0041): only
 `post.UpgradeSourcePolicy()` reads it, and only tests write it, as fixtures.
 
 Every failure to read an object is `post.ErrFormat`, `post.ErrPolicy`,
@@ -53,6 +56,7 @@ cd go
 gofmt -l .                # must print nothing
 go vet ./...
 go test ./...             # vectors, provider conformance, round trips, fuzz seeds
+go test -tags post_unstable_format_1 ./...   # the same, with the format 1 preview switch
 go generate ./...         # rewrite registry_gen.go from ../registry (see below)
 ```
 
@@ -62,7 +66,9 @@ go generate ./...         # rewrite registry_gen.go from ../registry (see below)
 - The vector tests read `../vectors`; the provider conformance tests read
   `../tools/provider-vectors/data`.
 - `internal/cmd/post-interop` is the Go side of the interop matrix
-  (`tools/interop/run.py`, ADR 0035).
+  (`tools/interop/run.py`, ADR 0035). Build it with
+  `-tags post_unstable_format_1` to run the format 1 cases; without the tag
+  it refuses them with exit status 2.
 
 ## Fuzzing
 

@@ -79,8 +79,11 @@ SPDX-License-Identifier: MIT
      dependency of any crate).
    - **Rust feature unification:** a CI check that a default
      `cargo build -p post-cli` binary refuses `--format 1`.
-   - **Go interop tool:** move it to its own module so that `go install`
-     can't produce a tool that writes format 1.
+   - **Go interop tool:** put the format 1 preview switch behind the
+     `post_unstable_format_1` build tag (ADR 0045), Go's counterpart of
+     Rust's `unstable-format-1`, so that a default build (`go install`
+     included) can't write format 1. A separate module could not import
+     `internal/preview`.
 5. **0.x release engineering**, built and tested in CI, published to Maven
    Central, crates.io and a Go module tag with the maintainer's go-ahead:
    - versions: spec 0.2 and libraries at 0.2.0, unless a finding in this

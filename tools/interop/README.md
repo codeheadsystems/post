@@ -85,5 +85,5 @@ TOOL digest     --keys KEYS --decrypt-with NAME,NAME,... --policy POLICY --in DI
 | Library | Tool | Built by the driver with |
 | --- | --- | --- |
 | Java | `InteropTool` in the test source set | `./gradlew :post:writeInteropClasspath`, then `java -cp <classpath> com.codeheadsystems.post.InteropTool` |
-| Go | `go/internal/cmd/post-interop` | `go build -o build/interop/bin/post-interop-go ./internal/cmd/post-interop` |
+| Go | `go/internal/cmd/post-interop` | `go build -tags post_unstable_format_1 -o build/interop/bin/post-interop-go ./internal/cmd/post-interop` (without the tag it refuses format 1 targets, ADR 0045) |
 | Rust | the `post-interop` binary, in an unpublished workspace member | `cargo build --release --locked --bin post-interop`, then `rust/target/release/post-interop` |

@@ -59,3 +59,4 @@ add a line below. Every registry change needs an ADR.
 | [0042](0042-upgrade-runner-in-rust.md) | Build the upgrade runner as the `post` command in Rust | Accepted |
 | [0043](0043-refuse-re-signing-unverified-sources.md) | Refuse to re-sign a source whose signature was not verified, unless asked | Accepted |
 | [0044](0044-stay-0x-while-defaults-rest-on-drafts.md) | Stay at 0.x while an Active suite rests on an Internet-Draft | Accepted |
+| [0045](0045-go-format-1-preview-behind-a-build-tag.md) | Put Go's format 1 preview switch behind a build tag | Accepted |

@@ -80,8 +80,23 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - run: go vet -tags post_unstable_format_1 ./...
       - name: Test (vectors, providers, round trips, registry drift)
         run: go test -race ./...
+      - name: Test with the format 1 preview (post_unstable_format_1, ADR 0045)
+        run: go test -race -tags post_unstable_format_1 ./...
+      - name: A default build of the interop tool refuses format 1 (ADR 0045)
+        run: |
+          go build -o "$RUNNER_TEMP/post-interop-default" ./internal/cmd/post-interop
+          mkdir -p "$RUNNER_TEMP/interop-in" "$RUNNER_TEMP/interop-out"
+          for op in transform reencrypt; do
+            status=0
+            "$RUNNER_TEMP/post-interop-default" "$op" --keys ../vectors/keys.json --cases ../tools/interop/cases.json \
+              --in "$RUNNER_TEMP/interop-in" --out "$RUNNER_TEMP/interop-out" 2> "$RUNNER_TEMP/stderr" || status=$?
+            cat "$RUNNER_TEMP/stderr"
+            test "$status" -eq 2 || { echo "$op: exit status $status, want 2"; exit 1; }
+            grep -q 'this build cannot write it' "$RUNNER_TEMP/stderr"
+          done
       - name: Fuzz smoke tests (30 s each)
         run: |
           go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 30s -fuzzminimizetime 1s .

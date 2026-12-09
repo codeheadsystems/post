@@ -165,12 +165,20 @@ Go (`/go`, ADR 0033): Go 1.27 or newer, no other dependencies.
 cd go
 gofmt -l .                # must print nothing
 go vet ./...
+go vet -tags post_unstable_format_1 ./...
 go test ./...             # vectors, provider conformance, round trips, fuzz seeds
+go test -tags post_unstable_format_1 ./...   # with the format 1 preview switch (ADR 0045)
 go generate ./...         # after a registry change: rewrites registry_gen.go (commit it)
 go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 10m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzBodyReader$' -fuzztime 3m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzOpenPSK$' -fuzztime 3m -fuzzminimizetime 1s ./internal/hpkepsk
 ```
+
+The `post_unstable_format_1` build tag is Go's counterpart of Rust's
+`unstable-format-1` feature (ADR 0045): only builds with it can write format 1,
+so the interop tool (`internal/cmd/post-interop`) is built with it by
+`tools/interop/run.py` and the drill, and a default build refuses format 1
+targets.
 
 ### Rust
 

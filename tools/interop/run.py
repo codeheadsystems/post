@@ -43,7 +43,9 @@ IMPLS = {
         "command": java_command,
     },
     "go": {
-        "build": lambda out: [(["go", "build", "-o", str(out / "bin" / "post-interop-go"),
+        # The build tag lets the tool write format 1 (ADR 0045).
+        "build": lambda out: [(["go", "build", "-tags", "post_unstable_format_1",
+                                "-o", str(out / "bin" / "post-interop-go"),
                                 "./internal/cmd/post-interop"], ROOT / "go")],
         "command": lambda out: [str(out / "bin" / "post-interop-go")],
     },
