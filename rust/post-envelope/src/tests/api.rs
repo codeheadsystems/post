@@ -298,6 +298,62 @@ fn no_plaintext_after_a_failure() {
     assert!(!r.is_complete());
 }
 
+/// The chunk-index overflow branches (spec sections 5.8, 7.1 and 7.2), with
+/// the limit lowered from 2^32 to three chunks by a `#[cfg(test)]` hook.
+#[test]
+fn the_chunk_limit_stops_writers_and_readers() {
+    const CS: usize = 4096;
+    const LIMIT: u64 = 3;
+    let keys = Keys::load();
+    let provider = keys.provider(&["dave-w0003"]);
+    let enc = Encryptor::builder()
+        .recipient(keys.key_id("dave-w0003"))
+        .chunk_size_exp(12)
+        .build(&provider)
+        .expect("builds");
+    let d = Decryptor::new(&provider);
+
+    // Writer: three chunks (the last one full and final) fit.
+    let full = pattern(3 * CS);
+    let mut w = enc
+        .writer(Vec::new())
+        .expect("writer")
+        .with_max_chunks(LIMIT);
+    w.write_all(&full).expect("writes");
+    let object = w.finish().expect("three chunks");
+    assert_eq!(d.decrypt(&object).expect("decrypts"), full);
+
+    // A fourth chunk does not: the writer fails as soon as it knows one follows.
+    let over = pattern(3 * CS + 1);
+    let mut w = enc
+        .writer(Vec::new())
+        .expect("writer")
+        .with_max_chunks(LIMIT);
+    let e = w.write_all(&over).expect_err("a fourth chunk");
+    assert_eq!(ConfigError::from_io(&e), Some(ConfigError::TooManyChunks));
+    let e = w.finish().expect_err("stays failed");
+    assert_eq!(ConfigError::from_io(&e), Some(ConfigError::WriterClosed));
+
+    // Reader: three chunks read to the end.
+    let mut r = d.reader(&object[..]).expect("opens").with_max_chunks(LIMIT);
+    assert_eq!(read_all(&mut r).expect("reads"), full);
+    assert!(r.is_complete());
+
+    // At chunk index 3 the reader fails authentication, after releasing the
+    // three verified chunks.
+    let object = enc.encrypt(&over).expect("encrypts");
+    let mut r = d.reader(&object[..]).expect("opens").with_max_chunks(LIMIT);
+    let mut first = vec![0u8; 3 * CS];
+    r.read_exact(&mut first).expect("chunks 0 to 2 verified");
+    assert_eq!(first, over[..3 * CS]);
+    let mut buf = [0u8; 16];
+    for _ in 0..2 {
+        let e = r.read(&mut buf).expect_err("chunk index 3 fails");
+        assert_eq!(Error::from_io(&e), Some(Error::Authentication));
+    }
+    assert!(!r.is_complete());
+}
+
 #[test]
 fn the_final_chunk_is_held_until_it_verifies() {
     let keys = Keys::load();

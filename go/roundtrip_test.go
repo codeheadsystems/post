@@ -178,6 +178,82 @@ func TestTruncationAndExtension(t *testing.T) {
 	}
 }
 
+// TestChunkLimit runs the chunk-index overflow branches (spec sections 5.8,
+// 7.1 and 7.2) with the limit lowered from 2^32 to three chunks. The limit
+// is unexported state of bodyWriter and objectReader, which only tests in
+// this package can lower.
+func TestChunkLimit(t *testing.T) {
+	keys := loadTestKeys(t)
+	const cs, limit = 4096, 3
+	p := keys.provider(t, "dave-w0003")
+	e, err := NewEncryptor(p, []KeyID{keys.keyID(t, "dave-w0003")}, WithChunkSizeExp(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypt := func(pt []byte, maxChunks uint64) ([]byte, error) {
+		var buf bytes.Buffer
+		w, err := e.Encrypt(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.(*bodyWriter).maxChunks = maxChunks
+		if _, err = w.Write(pt); err == nil {
+			err = w.Close()
+		}
+		return buf.Bytes(), err
+	}
+	decrypt := func(obj []byte) *Reader {
+		r, err := NewDecryptor(p).Decrypt(bytes.NewReader(obj))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.or.maxChunks = limit
+		return r
+	}
+
+	// Writer: three chunks (the last one full and final) fit; a fourth does not.
+	full := pattern(limit * cs)
+	obj, err := encrypt(full, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewDecryptor(p).DecryptBytes(obj); err != nil || !bytes.Equal(got, full) {
+		t.Fatalf("at the limit: %v", err)
+	}
+	over := pattern(limit*cs + 1)
+	partial, err := encrypt(over, limit)
+	if err == nil || KindOf(err) != 0 {
+		t.Fatalf("a fourth chunk: got %v, want a usage error", err)
+	}
+	if _, err := NewDecryptor(p).DecryptBytes(partial); !errors.Is(err, ErrAuthentication) {
+		t.Fatalf("the partial output: %v, want ErrAuthentication", err)
+	}
+
+	// Reader: three chunks read to the end; at chunk index 3 the reader fails
+	// authentication after releasing the three verified chunks.
+	r := decrypt(obj)
+	if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, full) || !r.Complete() {
+		t.Fatalf("reading at the limit: %v", err)
+	}
+	obj, err = encrypt(over, e.content.maxChunks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = decrypt(obj)
+	got := make([]byte, limit*cs)
+	if _, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, over[:limit*cs]) {
+		t.Fatalf("the first three chunks: %v", err)
+	}
+	for range 2 { // and it stays failed
+		if n, err := r.Read(got); n != 0 || !errors.Is(err, ErrAuthentication) {
+			t.Fatalf("chunk index 3: %d bytes, %v; want ErrAuthentication", n, err)
+		}
+	}
+	if r.Complete() {
+		t.Fatal("complete after a failure")
+	}
+}
+
 // failingProvider fails or panics on every lookup.
 type failingProvider struct{ panics bool }
 

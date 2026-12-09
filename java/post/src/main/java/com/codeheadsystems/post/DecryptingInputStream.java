@@ -37,6 +37,12 @@ public final class DecryptingInputStream extends InputStream {
         this.header = HeaderInfo.of(reader.header());
     }
 
+    /** Test hook: lowers the chunk limit; see {@link ObjectReader#maxChunks(long)}. Never public. */
+    DecryptingInputStream maxChunks(long limit) {
+        reader.maxChunks(limit);
+        return this;
+    }
+
     /** The authenticated header. */
     public HeaderInfo header() {
         return header;

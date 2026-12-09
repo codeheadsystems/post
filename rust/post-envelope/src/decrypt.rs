@@ -354,6 +354,19 @@ pub struct DecryptingReader<R: Read> {
 }
 
 impl<R: Read> DecryptingReader<R> {
+    /// Test hook: lowers the chunk limit (spec section 5.8) so that tests
+    /// reach it with a few chunks instead of 2^32. It can only lower it,
+    /// before the first chunk.
+    #[cfg(test)]
+    pub(crate) fn with_max_chunks(mut self, limit: u64) -> Self {
+        assert!(
+            (1..=self.inner.max_chunks).contains(&limit) && self.inner.index == 0,
+            "the chunk limit can only be lowered, before the first chunk"
+        );
+        self.inner.max_chunks = limit;
+        self
+    }
+
     /// Whether the final chunk, and the signature if this reader verifies
     /// it, have verified. A signed object whose verification key the key
     /// provider does not hold completes without its signature checked,

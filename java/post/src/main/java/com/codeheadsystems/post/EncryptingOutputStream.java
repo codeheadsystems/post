@@ -21,7 +21,7 @@ final class EncryptingOutputStream extends OutputStream {
     private final OutputStream sink;
     private final ChunkCipher cipher;
     private final byte[] buffer;
-    private final long maxChunks;
+    private long maxChunks;
     private final SignerPrivateKey signer;
     private final byte[] signatureContext;
     private final byte[] headerDigest;
@@ -42,6 +42,19 @@ final class EncryptingOutputStream extends OutputStream {
         this.headerDigest = headerDigest;
         this.signingRandom = signingRandom;
         this.bodyDigest = signer == null ? null : new SHA384Digest();
+    }
+
+    /**
+     * Test hook: lowers the chunk limit (spec section 5.8) so that tests reach
+     * it with a few chunks instead of 2^32. It can only lower the limit, before
+     * any chunk is written. Package-private in a sealed package; never public.
+     */
+    EncryptingOutputStream maxChunks(long limit) {
+        if (limit < 1 || limit > maxChunks || index > 0) {
+            throw new IllegalArgumentException("the chunk limit can only be lowered, before the first chunk");
+        }
+        this.maxChunks = limit;
+        return this;
     }
 
     @Override

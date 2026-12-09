@@ -566,6 +566,19 @@ pub struct EncryptingWriter<W: Write> {
 }
 
 impl<W: Write> EncryptingWriter<W> {
+    /// Test hook: lowers the chunk limit (spec section 5.8) so that tests
+    /// reach it with a few chunks instead of 2^32. It can only lower it,
+    /// before the first chunk.
+    #[cfg(test)]
+    pub(crate) fn with_max_chunks(mut self, limit: u64) -> Self {
+        assert!(
+            (1..=self.max_chunks).contains(&limit) && self.index == 0,
+            "the chunk limit can only be lowered, before the first chunk"
+        );
+        self.max_chunks = limit;
+        self
+    }
+
     fn emit(&mut self, is_final: bool) -> io::Result<()> {
         // A non-final chunk must leave room for the final one.
         let last_allowed = self.max_chunks - 1;

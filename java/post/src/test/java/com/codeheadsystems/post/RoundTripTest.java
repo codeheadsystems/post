@@ -122,6 +122,49 @@ class RoundTripTest {
         }
     }
 
+    // The chunk limit (spec sections 5.8 and 7.2) is 2^32; a test-only hook
+    // lowers it to three chunks so that the overflow branches run.
+
+    @Test
+    void writersStopAtTheChunkLimit() throws Exception {
+        Encryptor enc = Encryptor.builder(keys).recipients(List.of(mlkem.keyId())).chunkSizeExp(12).build();
+        byte[] full = random(3 * 4096);
+        ByteArrayOutputStream sink = new ByteArrayOutputStream();
+        try (OutputStream out = ((EncryptingOutputStream) enc.encrypt(sink)).maxChunks(3)) {
+            out.write(full); // three chunks, the last one full and final
+        }
+        assertArrayEquals(full, decrypt(sink.toByteArray()));
+
+        ByteArrayOutputStream over = new ByteArrayOutputStream();
+        OutputStream out = ((EncryptingOutputStream) enc.encrypt(over)).maxChunks(3);
+        out.write(random(3 * 4096 + 1));
+        java.io.IOException e = assertThrows(java.io.IOException.class, out::close); // a fourth chunk
+        assertFalse(e instanceof PostException);
+        // No final chunk was written, so no reader accepts the output.
+        assertThrows(PostAuthenticationException.class, () -> decrypt(over.toByteArray()));
+    }
+
+    @Test
+    void readersFailAuthenticationAtTheChunkLimit() throws Exception {
+        Encryptor enc = Encryptor.builder(keys).recipients(List.of(mlkem.keyId())).chunkSizeExp(12).build();
+        byte[] three = random(3 * 4096);
+        try (DecryptingInputStream in = Decryptor.builder(keys).build()
+                .decrypt(new ByteArrayInputStream(enc.encrypt(three))).maxChunks(3)) {
+            assertArrayEquals(three, in.readAllBytes());
+            assertTrue(in.isComplete());
+        }
+
+        byte[] four = random(3 * 4096 + 1);
+        try (DecryptingInputStream in = Decryptor.builder(keys).build()
+                .decrypt(new ByteArrayInputStream(enc.encrypt(four))).maxChunks(3)) {
+            // Chunks 0 to 2 verify and are released; chunk index 3 is over the limit.
+            assertArrayEquals(java.util.Arrays.copyOf(four, 3 * 4096), in.readNBytes(3 * 4096));
+            assertThrows(PostAuthenticationException.class, in::read);
+            assertThrows(PostAuthenticationException.class, in::read); // stays failed
+            assertFalse(in.isComplete());
+        }
+    }
+
     @Test
     void corruptChunkIsNeverReleased() throws Exception {
         byte[] pt = random(3 * 4096 + 10);
