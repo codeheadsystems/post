@@ -13,7 +13,8 @@ format 1 is a test-only preview of 1.0 (ADR 0039).
 It uses the Go standard library only (ADR 0033): `crypto/hpke` for wrap
 suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
 PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),
-because `crypto/hpke` has no PSK mode yet (golang/go#75300).
+because `crypto/hpke` has no PSK mode: the package (golang/go#75300, Go 1.26)
+shipped with base mode only, and Go 1.27.4 adds none.
 
 ```go
 keys := post.NewLocalKeyProvider().AddRecipientPublicKey(alicePublic)

@@ -5,7 +5,8 @@
 // MLKEM1024-P384 KEM (0x0051) of draft-ietf-hpke-pq-05, HKDF-SHA384 (0x0002)
 // and AES-256-GCM (0x0002): post's wrap suite W-0x0002 (ADR 0026).
 //
-// Go's crypto/hpke supports this KEM in base mode only (golang/go#75300) and
+// Go's crypto/hpke supports this KEM in base mode only (still so in Go 1.27.4;
+// the package came from golang/go#75300 without PSK mode) and
 // does not expose its KEM or key schedule, so this package builds the suite
 // from standard-library primitives: crypto/mlkem, crypto/ecdh (P-384),
 // crypto/sha3, crypto/hkdf, crypto/sha512, crypto/aes and crypto/cipher. It
