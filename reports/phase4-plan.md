@@ -3,14 +3,14 @@ SPDX-FileCopyrightText: 2026 The post authors
 SPDX-License-Identifier: MIT
 -->
 
-# Phase 4 plan: a usable, reviewable 0.x release
+# Phase 4 plan: a usable, published 0.x release
 
 - **Date:** 2026-12-09
 - **Scope:** the open issues of the Phase 3 report, under the maintainer's
   decision of 2026-12-09 not to freeze 1.0 while the default suites rest on
   Internet-Drafts (ADR 0044). The project plan had Phase 4 lead to the 1.0
   freeze. This plan instead makes post usable from the command line and from
-  all three libraries, ready for external review, and releasable as 0.x.
+  all three libraries, and publishes it as 0.x.
 
 ## Decisions taken with the maintainer
 
@@ -19,21 +19,15 @@ SPDX-License-Identifier: MIT
   test-only preview (ADR 0039). `unstable-format-1` stays.
 - **Upstream is watched by hand.** The README lists every document post
   follows and the checks to run. There is no CI job for it.
-
-## Decisions needed before the items that depend on them
-
-1. **Publishing** (item 6): whether 0.x packages go to Maven Central and
-   crates.io and the Go module gets a tag, or whether 0.x ships only as
-   signed artifacts on GitHub releases. Publishing a package can't be taken
-   back. We prepare everything and publish nothing until the maintainer
-   says so.
-2. **Package names and coordinates:** the Maven group (`com.codeheadsystems`
-   in the code), the crate names (`post-envelope`, `post-cli`) and the Go
-   module path (`github.com/wolpert/post/go`, while the project plan names
-   the codeheadsystems organization). Renaming after a first publish is
-   expensive.
-3. **The external reviewer:** who, the scope, and when. Item 5 prepares the
-   material; engaging a reviewer is the maintainer's call.
+- **0.x releases are published** (decided 2026-12-09): to Maven Central and
+  crates.io, with a tag for the Go module. Each publish still waits for the
+  maintainer's go-ahead on that release.
+- **The project moves to `github.com/codeheadsystems/post`.** The Go module
+  path becomes `github.com/codeheadsystems/post/go` before the first tag, and
+  every repository URL in package metadata points there. The Maven group
+  stays `com.codeheadsystems`.
+- **No external reviewer for now.** Phase 4 keeps the independent internal
+  reviews; the external review brief moves to a later phase.
 
 ## What Phase 4 builds
 
@@ -75,7 +69,7 @@ SPDX-License-Identifier: MIT
      - golang/go#75300 (`crypto/hpke`) is closed. Check whether Go's
        standard library now supports PSK mode for KEM 0x0051. If it does,
        move W-0x0002 to it and retire the code of ADR 0026 (a superseding
-       ADR), which also takes it out of the external review.
+       ADR), which leaves less of our own code to review.
      - Check whether the standard library now allows derandomized
        encapsulation. If it does, add sender-side known-answer checks; if
        not, record that it is still blocked.
@@ -87,13 +81,8 @@ SPDX-License-Identifier: MIT
      `cargo build -p post-cli` binary refuses `--format 1`.
    - **Go interop tool:** move it to its own module so that `go install`
      can't produce a tool that writes format 1.
-5. **External review package** (`reports/review-brief.md`): scope (the spec,
-   the threat model, the three format layers, the upgrade code, the `post`
-   runner and CLI, and Go's W-0x0002 code if it remains), the questions we
-   want answered, the build and test instructions, and how findings will be
-   tracked and published.
-6. **0.x release engineering**, built and tested in CI but published only
-   with the maintainer's approval:
+5. **0.x release engineering**, built and tested in CI, published to Maven
+   Central, crates.io and a Go module tag with the maintainer's go-ahead:
    - versions: spec 0.2 and libraries at 0.2.0, unless a finding in this
      phase changes the format (then spec 0.3, with an ADR);
    - a release workflow that builds the Java jar, the Rust crates and the
@@ -101,8 +90,9 @@ SPDX-License-Identifier: MIT
      chosen in an ADR);
    - release notes that say the format is pre-1.0 and may change
      (ADR 0044);
-   - Maven, crates.io and Go module metadata ready to publish.
-7. **Runner limits** (`rust/post-cli/README.md`): document the limits that
+   - the Go module path changed to `github.com/codeheadsystems/post/go`, and
+     Maven, crates.io and Go module metadata ready to publish.
+6. **Runner limits** (`rust/post-cli/README.md`): document the limits that
    remain: one process, local directories only, each object read twice,
    extended attributes and ACLs not copied, stale-lock detection only on
    Linux and the same host, and the window between the final identity check
@@ -132,9 +122,9 @@ CMS and JWE export, and new suites.
 - **Fuzzing:** the parsers run at least 10 minutes each with no findings,
   including any new JWK parser.
 - **Release:** the release workflow builds signed artifacts and SBOMs from a
-  test tag; nothing is published without the maintainer's approval.
-- **Review:** the review brief is written. An independent internal review
-  of the CLI and the JWK readers has been done, with findings fixed or
-  recorded.
+  test tag, and the publishing steps are ready; the first 0.x publish happens
+  on the maintainer's go-ahead.
+- **Review:** an independent internal review of the CLI, the JWK readers
+  and the release workflow has been done, with findings fixed or recorded.
 - **Report:** what was built, deviations, review outcome, and open issues
   for Phase 5.
