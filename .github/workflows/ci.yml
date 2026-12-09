@@ -104,6 +104,7 @@ jobs:
           go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 30s -fuzzminimizetime 1s .
           go test -run '^$' -fuzz '^FuzzBodyReader$' -fuzztime 30s -fuzzminimizetime 1s .
           go test -run '^$' -fuzz '^FuzzOpenPSK$' -fuzztime 30s -fuzzminimizetime 1s ./internal/hpkepsk
+          go test -run '^$' -fuzz '^FuzzJWK$' -fuzztime 30s -fuzzminimizetime 1s .
 
   rust:
     name: Rust

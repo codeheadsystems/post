@@ -42,6 +42,14 @@ crate's `unstable-format-1` feature. A default build, including one made with
 `go install`, cannot write format 1. W-0x8001 is withdrawn from 0.2 (ADR 0041): only
 `post.UpgradeSourcePolicy()` reads it, and only tests write it, as fixtures.
 
+Keys are read from JWKs and JWK Sets as spec sections 8.4 and 8.5 map them
+(ADR 0048), with a strict JSON reader of the package's own rather than
+`encoding/json` (ADR 0049): `post.ParseRecipientPublicKeyJWK`,
+`post.ParseRecipientPrivateKeyJWK`, `post.ParseSignerPublicKeyJWK`,
+`post.ParseSignerPrivateKeyJWK`, and `post.ParseJWKSet` (public and private
+JWKs) or `post.ParsePublicJWKSet` (public JWKs only); `JWKSet.AddTo` puts a
+set's keys into a `LocalKeyProvider`. Every failure is `post.ErrFormat`.
+
 Every failure to read an object is `post.ErrFormat`, `post.ErrPolicy`,
 `post.ErrKeyUnavailable` or `post.ErrAuthentication` (compare with
 `errors.Is`, or use `post.KindOf`); an I/O error from your own reader is
@@ -80,6 +88,7 @@ minute per new input, so cap it:
 go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 10m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzBodyReader$'   -fuzztime 3m  -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzOpenPSK$'      -fuzztime 3m  -fuzzminimizetime 1s ./internal/hpkepsk
+go test -run '^$' -fuzz '^FuzzJWK$'          -fuzztime 3m  -fuzzminimizetime 1s .
 ```
 
 A failing input is written to `testdata/fuzz/<target>/`; commit it with the
