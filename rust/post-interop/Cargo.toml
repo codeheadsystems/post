@@ -21,6 +21,6 @@ path = "src/main.rs"
 [dependencies]
 # The interop matrix writes format 1, the test-only preview of 1.0 (ADR 0042).
 post-envelope = { path = "../post-envelope", features = ["unstable-format-1"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # SHA-256 of plaintexts for the `digest` command (the version post-envelope pins).
 sha2 = { version = "=0.11.3", default-features = false }

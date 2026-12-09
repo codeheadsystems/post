@@ -38,5 +38,5 @@ fuzzing = []
 unstable-format-1 = []
 
 [dev-dependencies]
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 post-registry-gen = { path = "../post-registry-gen" }
