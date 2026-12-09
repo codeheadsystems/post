@@ -13,15 +13,41 @@ vectors prove that each library reads what Java wrote; the matrix proves that
 each library writes what the others read, with production randomness.
 
 ```sh
-tools/interop/run.py                    # java, go and rust
+tools/interop/run.py                    # java, go, rust and the post tool
 tools/interop/run.py --impls java,go    # a subset of libraries
+tools/interop/run.py --no-cli           # without the post tool
 tools/interop/run.py --operations rewrap,transform   # a subset of operations
 ```
 
 The driver needs Python 3 (standard library only), a JDK 21 or newer, Go and
-Rust. It builds each tool, runs the matrix in `build/interop`, prints two
-tables (encrypt then decrypt; encrypt, re-wrap, then decrypt), writes
-`build/interop/results.json`, and exits with status 1 if any cell fails.
+Rust. It builds each tool, runs the matrix in `build/interop`, prints the
+tables (encrypt then decrypt; for each operation, encrypt, upgrade, then
+decrypt), writes `build/interop/results.json`, and exits with status 1 if any
+cell fails.
+
+## The post command-line tool
+
+Unless `--no-cli` is given, the `post` tool (`rust/post-cli`, ADR 0050) takes
+part as one more writer and reader, `cli` in the tables. It does not
+implement the tool contract below; the driver drives it through its own
+command line:
+
+- **Writer:** `post encrypt` writes `cli/encrypted/<name>.post` for every
+  `encrypt` case (`--recipients` with the public JWK Set of each recipient,
+  `--psks` for PSK recipients, `--sign` with the signer's private JWK Set,
+  `--chunk-size-exp`). Every library then decrypts that corpus with its
+  `decrypt` command, as it does the others.
+- **Reader:** `post decrypt` reads every library's corpus, its own, and every
+  upgrade result, holding the case's `decrypt_with` keys. A case with the
+  `require-signature` policy passes its signers with `--verify`. Each object
+  is read twice: from a file to a file (`--in`, `--out`), then from standard
+  input to standard output. Both must give the plaintext and exit status 0,
+  and for a case with a `signer`, the report must say the signature
+  `verified` by that key.
+
+The keys are those of `vectors/keys.json`, written as one private and one
+public JWK Set per key (spec 8.4) in `build/interop/cli/keys`. `post upgrade`
+is not in the matrix; the upgrade drill (`tools/drill`) covers it.
 
 ## The corpus: `cases.json`
 

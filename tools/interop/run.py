@@ -7,10 +7,14 @@ Every implementation encrypts the corpus in cases.json; every implementation
 decrypts every implementation's corpus; for each upgrade operation (re-wrap,
 header transform, re-encrypt), every implementation applies it to every
 implementation's corpus, and every implementation decrypts every result.
-Standard library only.
+The `post` command-line tool (ADR 0050) takes part as one more writer and
+reader: `post encrypt` writes the corpus, which every implementation
+decrypts, and `post decrypt` reads every corpus and every upgrade result,
+through a file and through standard input and output. Standard library only.
 
-    tools/interop/run.py                       # java, go, rust
+    tools/interop/run.py                       # java, go, rust and the post tool
     tools/interop/run.py --impls java,go       # a subset
+    tools/interop/run.py --no-cli              # without the post tool
     tools/interop/run.py --skip-build          # reuse the last build
     tools/interop/run.py --operations rewrap   # a subset of upgrade operations
 
@@ -18,6 +22,7 @@ Exit status: 0 if every cell passes, 1 otherwise.
 """
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -29,6 +34,15 @@ ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = ("rewrap", "transform", "reencrypt")
 KEYS = ROOT / "vectors" / "keys.json"
 CASES = ROOT / "tools" / "interop" / "cases.json"
+CLI = ROOT / "rust" / "target" / "release" / "post"
+CLI_BUILD = (["cargo", "build", "--release", "--locked", "-p", "post-cli"], ROOT / "rust")
+# The four fixed messages of `post decrypt` (ADR 0031, ADR 0050).
+CLI_ERRORS = {
+    "post: malformed object": "format",
+    "post: object refused by policy": "policy",
+    "post: no usable key": "key-unavailable",
+    "post: authentication failed": "authentication",
+}
 
 
 def java_command(out: Path):
@@ -85,6 +99,150 @@ def check(results, status, expected_names):
     return problems
 
 
+def b64u(hex_value):
+    return base64.urlsafe_b64encode(bytes.fromhex(hex_value)).rstrip(b"=").decode()
+
+
+def plaintext(length):
+    return bytes(i % 251 for i in range(length))
+
+
+class Cli:
+    """The post command-line tool as a writer and a reader of the corpus.
+
+    Each test key of vectors/keys.json becomes a private and a public JWK Set
+    (spec 8.4) in DIR/keys, as `post keygen` writes them.
+    """
+
+    def __init__(self, out, cases):
+        self.dir = out / "cli"
+        self.cases = cases
+        self.keys = {}
+        keys_dir = self.dir / "keys"
+        keys_dir.mkdir(parents=True)
+        data = json.loads(KEYS.read_text())
+        for k in data["recipients"] + data["signers"]:
+            if "wrap_suite" in k:
+                jwk = {"kty": "AKP", "alg": "post-W-" + k["wrap_suite"], "use": "enc"}
+                if k.get("psk_identifier"):
+                    jwk["post_psk_id"] = b64u(k["psk_identifier"])
+            else:
+                jwk = {"kty": "AKP", "alg": "ML-DSA-87", "use": "sig"}
+            jwk.update({"kid": b64u(k["key_id"]), "pub": b64u(k["public_key"])})
+            name = k["name"]
+            (keys_dir / f"{name}.pub.jwks").write_text(json.dumps({"keys": [jwk]}))
+            (keys_dir / f"{name}.priv.jwks").write_text(
+                json.dumps({"keys": [dict(jwk, priv=b64u(k["private_seed"]))]}))
+            self.keys[name] = {"kid": jwk["kid"], "psk": k.get("psk"), "signer": "wrap_suite" not in k}
+        self.lengths = {c["name"]: c["plaintext_length"] for c in cases["encrypt"]}
+        for op in OPERATIONS:
+            for c in cases.get(op, []):
+                self.lengths[c["name"]] = self.lengths[c["source"]]
+        self.runs = 0
+
+    def key_file(self, name, private):
+        return str(self.dir / "keys" / f"{name}.{'priv' if private else 'pub'}.jwks")
+
+    def psk_args(self, names, tag):
+        """--psks with the PSKs of the PSK recipients among `names`, if any."""
+        psks = {self.keys[n]["kid"]: b64u(self.keys[n]["psk"]) for n in names if self.keys[n]["psk"]}
+        if not psks:
+            return []
+        path = self.dir / "psks" / f"{tag}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(psks))
+        return ["--psks", str(path)]
+
+    def encrypt(self, target):
+        """`post encrypt` for every encrypt case into TARGET/<name>.post."""
+        target.mkdir(parents=True)
+        plain = self.dir / "plain"
+        plain.mkdir(exist_ok=True)
+        results, errors = {}, []
+        for case in self.cases["encrypt"]:
+            name = case["name"]
+            source = plain / name
+            source.write_bytes(plaintext(case["plaintext_length"]))
+            args = [str(CLI), "encrypt"]
+            for r in case["recipients"]:
+                args += ["--recipients", self.key_file(r, False)]
+            args += self.psk_args(case["recipients"], f"encrypt-{name}")
+            if case["signer"]:
+                args += ["--sign", self.key_file(case["signer"], True)]
+            args += ["--chunk-size-exp", str(case["chunk_size_exp"]),
+                     "--in", str(source), "--out", str(target / f"{name}.post")]
+            proc = subprocess.run(args, capture_output=True, text=True)
+            results[name] = "ok" if proc.returncode == 0 else "error"
+            if proc.returncode != 0:
+                errors.append(f"{name}: {proc.stderr.strip()}")
+        return results, int(any(r != "ok" for r in results.values())), "\n".join(errors)
+
+    def decrypt(self, set_name, source):
+        """`post decrypt` for every case of SET_NAME in SOURCE, to a file and
+        from standard input to standard output; returns run_tool's triple."""
+        self.runs += 1
+        out_dir = self.dir / "decrypted" / str(self.runs)
+        out_dir.mkdir(parents=True)
+        results, errors = {}, []
+        for case in self.cases[set_name]:
+            name = case["name"]
+            obj = source / f"{name}.post"
+            if not obj.is_file():
+                results[name] = "missing"
+                continue
+            recipients = [n for n in case["decrypt_with"] if not self.keys[n]["signer"]]
+            signers = [n for n in case["decrypt_with"] if self.keys[n]["signer"]]
+            args = [str(CLI), "decrypt"]
+            for n in recipients:
+                args += ["--keys", self.key_file(n, True)]
+            for n in signers:
+                # A required signature must verify with these keys; otherwise
+                # it is verified whenever --keys holds the key.
+                args += ["--verify" if case["policy"] == "require-signature" else "--keys",
+                         self.key_file(n, False)]
+            if case["policy"] not in ("default", "require-signature"):
+                results[name] = "error"
+                errors.append(f"{name}: policy {case['policy']} has no post option")
+                continue
+            args += self.psk_args(recipients, f"{set_name}-{name}")
+            expected = plaintext(self.lengths[name])
+            signer_kid = self.keys[case["signer"]]["kid"] if case.get("signer") else None
+
+            to_file = out_dir / name
+            proc = subprocess.run(args + ["--in", str(obj), "--out", str(to_file)], capture_output=True)
+            result = self.result(proc, proc.stdout, lambda: to_file.read_bytes(), expected, signer_kid)
+            if result == "ok":
+                proc = subprocess.run(args, input=obj.read_bytes(), capture_output=True)
+                result = self.result(proc, proc.stderr, lambda: proc.stdout, expected, signer_kid)
+                result = result if result == "ok" else "stdout: " + result
+            else:
+                result = "file: " + result
+            results[name] = result
+            if result != "ok":
+                errors.append(f"{name}: {proc.stderr.decode(errors='replace').strip()}")
+        return results, int(any(r != "ok" for r in results.values())), "\n".join(errors)
+
+    @staticmethod
+    def result(proc, report_stream, output, expected, signer_kid):
+        if proc.returncode == 1:
+            first = proc.stderr.decode(errors="replace").splitlines()[:1]
+            return CLI_ERRORS.get(first[0] if first else "", "error")
+        if proc.returncode != 0:
+            return "error"
+        if output() != expected:
+            return "mismatch"
+        lines = report_stream.decode(errors="replace").strip().splitlines()
+        try:
+            report = json.loads(lines[-1])
+        except (ValueError, IndexError):
+            return "error"
+        if report.get("result") != "ok":
+            return "error"
+        if signer_kid and (report.get("signature") != "verified" or report.get("signer") != signer_kid):
+            return "signer-mismatch"
+        return "ok"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--impls", default="java,go,rust", help="comma-separated implementations")
@@ -92,6 +250,7 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="do not rebuild the tools")
     parser.add_argument("--operations", default=",".join(OPERATIONS),
                         help="comma-separated upgrade operations (rewrap, transform, reencrypt)")
+    parser.add_argument("--no-cli", action="store_true", help="leave out the post command-line tool")
     args = parser.parse_args()
 
     impls = [i.strip() for i in args.impls.split(",") if i.strip()]
@@ -105,17 +264,23 @@ def main():
     cases = json.loads(CASES.read_text())
     encrypt_names = [c["name"] for c in cases["encrypt"]]
     op_names = {op: [c["name"] for c in cases.get(op, [])] for op in operations}
+    # The post tool writes and reads like an implementation, but does not
+    # upgrade: `post upgrade` works on stores and is covered by the drill.
+    writers = impls + ([] if args.no_cli else ["cli"])
 
     if out.exists():
         shutil.rmtree(out)
     (out / "bin").mkdir(parents=True)
 
     if not args.skip_build:
-        for impl in impls:
-            for command, cwd in IMPLS[impl]["build"](out):
-                print(f"build {impl}: {' '.join(command)}", flush=True)
-                subprocess.run(command, cwd=cwd, check=True)
+        builds = [(impl, b) for impl in impls for b in IMPLS[impl]["build"](out)]
+        if not args.no_cli:
+            builds.append(("cli", CLI_BUILD))
+        for name, (command, cwd) in builds:
+            print(f"build {name}: {' '.join(command)}", flush=True)
+            subprocess.run(command, cwd=cwd, check=True)
     commands = {impl: IMPLS[impl]["command"](out) for impl in impls}
+    cli = None if args.no_cli else Cli(out, cases)
 
     failures = []
     summary = {"encrypt": {}, "decrypt": {}}
@@ -123,8 +288,8 @@ def main():
         summary[op] = {}
         summary["decrypt-" + op] = {}
 
-    def step(kind, key, command, cmd_args, names):
-        results, status, stderr = run_tool(command, cmd_args)
+    def step(kind, key, run, names):
+        results, status, stderr = run()
         problems = check(results, status, names)
         summary[kind][key] = {"passed": len(names) - len([p for p in problems if p[0] in names]),
                               "total": len(names), "problems": problems}
@@ -134,28 +299,36 @@ def main():
             failures.append(f"{kind} {key}: stderr: {stderr.strip()[:2000]}")
         return not problems
 
-    # 1. Every implementation encrypts the corpus.
+    def decrypt(reader, set_name, source):
+        if reader == "cli":
+            return lambda: cli.decrypt(set_name, source)
+        return lambda: run_tool(commands[reader], ["decrypt", "--set", set_name, "--in", str(source)])
+
+    # 1. Every implementation, and the post tool, encrypts the corpus.
     for p in impls:
-        step("encrypt", p, commands[p], ["encrypt", "--out", str(out / p / "encrypted")], encrypt_names)
-    # 2. Every implementation decrypts every corpus.
-    for p in impls:
-        for c in impls:
-            step("decrypt", f"{p}->{c}", commands[c],
-                 ["decrypt", "--set", "encrypt", "--in", str(out / p / "encrypted")], encrypt_names)
+        step("encrypt", p, lambda: run_tool(commands[p], ["encrypt", "--out", str(out / p / "encrypted")]),
+             encrypt_names)
+    if cli:
+        step("encrypt", "cli", lambda: cli.encrypt(out / "cli" / "encrypted"), encrypt_names)
+    # 2. Every implementation, and the post tool, decrypts every corpus.
+    for p in writers:
+        for c in writers:
+            step("decrypt", f"{p}->{c}", decrypt(c, "encrypt", out / p / "encrypted"), encrypt_names)
     # 3. For each upgrade operation, every implementation applies it to every
-    #    corpus, and every implementation decrypts every result.
+    #    implementation's corpus, and every implementation (and the post
+    #    tool) decrypts every result.
     for op in operations:
         names = op_names[op]
         for p in impls:
             for r in impls:
-                step(op, f"{p}->{r}", commands[r],
-                     [op, "--in", str(out / p / "encrypted"), "--out", str(out / p / f"{op}-by-{r}")],
+                step(op, f"{p}->{r}",
+                     lambda: run_tool(commands[r], [op, "--in", str(out / p / "encrypted"),
+                                                    "--out", str(out / p / f"{op}-by-{r}")]),
                      names)
         for p in impls:
             for r in impls:
-                for c in impls:
-                    step("decrypt-" + op, f"{p}->{r}->{c}", commands[c],
-                         ["decrypt", "--set", op, "--in", str(out / p / f"{op}-by-{r}")], names)
+                for c in writers:
+                    step("decrypt-" + op, f"{p}->{r}->{c}", decrypt(c, op, out / p / f"{op}-by-{r}"), names)
 
     (out / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
@@ -163,21 +336,21 @@ def main():
         s = summary[kind][key]
         return f"{s['passed']}/{s['total']}"
 
-    width = max(12, max(len(i) for i in impls) + 2)
+    width = max(12, max(len(i) for i in writers) + 2)
     print()
-    print("Encrypt (row) then decrypt (column):")
-    print("".ljust(width) + "".join(c.ljust(width) for c in impls))
-    for p in impls:
-        print(p.ljust(width) + "".join(cell("decrypt", f"{p}->{c}").ljust(width) for c in impls))
+    print("Encrypt (row) then decrypt (column); cli is the post tool:")
+    print("".ljust(width) + "".join(c.ljust(width) for c in writers))
+    for p in writers:
+        print(p.ljust(width) + "".join(cell("decrypt", f"{p}->{c}").ljust(width) for c in writers))
     print()
     rw = max(width, max(len(p) + len(r) for p in impls for r in impls) + 6)
     for op in operations:
         print(f"Encrypt -> {op} (row) then decrypt (column):")
-        print("".ljust(rw) + "".join(c.ljust(width) for c in impls))
+        print("".ljust(rw) + "".join(c.ljust(width) for c in writers))
         for p in impls:
             for r in impls:
                 print(f"{p} -> {r}".ljust(rw)
-                      + "".join(cell("decrypt-" + op, f"{p}->{r}->{c}").ljust(width) for c in impls))
+                      + "".join(cell("decrypt-" + op, f"{p}->{r}->{c}").ljust(width) for c in writers))
         print()
     print()
     if failures:
@@ -185,9 +358,10 @@ def main():
         for f in failures:
             print("  " + f)
         return 1
-    n = len(impls)
-    ops = "; ".join(f"{op}: {n * n} pairs x {n} decrypters x {len(op_names[op])} cases" for op in operations)
-    print(f"PASSED: {n} encrypters x {n} decrypters x {len(encrypt_names)} cases; {ops}.")
+    n, w = len(impls), len(writers)
+    ops = "; ".join(f"{op}: {n * n} pairs x {w} decrypters x {len(op_names[op])} cases" for op in operations)
+    tool = "" if args.no_cli else " (including the post tool)"
+    print(f"PASSED{tool}: {w} encrypters x {w} decrypters x {len(encrypt_names)} cases; {ops}.")
     return 0
 
 

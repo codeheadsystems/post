@@ -180,7 +180,7 @@ jobs:
           cargo +nightly-2026-10-03 fuzz run -O -s none body_reader -- -max_total_time=60
 
   interop:
-    name: Interop matrix (Java, Go, Rust)
+    name: Interop matrix (Java, Go, Rust, post CLI)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,7 +202,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Run the matrix
+      - name: Run the matrix (with post encrypt and post decrypt, ADR 0050)
         run: python3 tools/interop/run.py
       - name: Keep the results
         if: always()
