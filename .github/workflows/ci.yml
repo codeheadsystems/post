@@ -132,6 +132,28 @@ jobs:
         run: |
           cargo +1.96.0 clippy --all-targets --locked -p post-envelope -p post-cli --features post-cli/unstable-format-1 -- -D warnings
           cargo +1.96.0 test --locked -p post-cli --features unstable-format-1
+      - name: A default post build refuses format 1 (ADR 0042)
+        run: |
+          refuses() {
+            status=0
+            "$1" upgrade plan --store "$RUNNER_TEMP/store" --keys "$RUNNER_TEMP/keys.jwks.json" \
+              --to 00ff --format 1 2> "$RUNNER_TEMP/stderr" || status=$?
+            cat "$RUNNER_TEMP/stderr"
+            test "$status" -eq 2 || { echo "exit status $status, want 2"; exit 1; }
+            grep -q 'this build of post cannot write it' "$RUNNER_TEMP/stderr"
+          }
+          mkdir -p "$RUNNER_TEMP/store"
+          echo '{"keys":[]}' > "$RUNNER_TEMP/keys.jwks.json"
+          # Built alone, post-cli gets post-envelope without unstable-format-1.
+          if cargo +1.96.0 tree --locked -p post-cli -e features -i post-envelope | grep unstable-format-1; then
+            echo "cargo build -p post-cli unifies unstable-format-1 into post-envelope"; exit 1
+          fi
+          cargo +1.96.0 build --locked -p post-cli
+          refuses target/debug/post
+          # In a workspace build post-interop turns the feature on in
+          # post-envelope; post still refuses, by its own feature.
+          cargo +1.96.0 build --locked --workspace --bins
+          refuses target/debug/post
       - name: Minimum supported Rust version
         run: cargo +1.88.0 test --locked -p post-envelope -p post-cli
       - name: Dependency licenses (ADR 0037)

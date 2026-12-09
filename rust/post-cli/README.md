@@ -15,6 +15,11 @@ cargo build --release -p post-cli                                  # target/rele
 cargo build --release -p post-cli --features unstable-format-1     # the drill build
 ```
 
+`post` writes format 1 only when its own `unstable-format-1` feature is on.
+In a workspace build, `post-interop` turns that feature on in `post-envelope`
+(Cargo unifies features), but `post` still refuses `--format 1`; CI checks
+this for `cargo build -p post-cli` and for a workspace build.
+
 ## Commands
 
 Every command prints JSON lines on standard output. Exit status: 0 on
