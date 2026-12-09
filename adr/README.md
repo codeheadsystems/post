@@ -58,3 +58,4 @@ add a line below. Every registry change needs an ADR.
 | [0041](0041-withdraw-w8001-emergency-path.md) | Withdraw W-0x8001 in v0.2 to rehearse the emergency path | Accepted |
 | [0042](0042-upgrade-runner-in-rust.md) | Build the upgrade runner as the `post` command in Rust | Accepted |
 | [0043](0043-refuse-re-signing-unverified-sources.md) | Refuse to re-sign a source whose signature was not verified, unless asked | Accepted |
+| [0044](0044-stay-0x-while-defaults-rest-on-drafts.md) | Stay at 0.x while an Active suite rests on an Internet-Draft | Accepted |
