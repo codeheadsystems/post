@@ -125,6 +125,7 @@ tasks.register<JavaExec>("generateVectors") {
 // Runs a Jazzer fuzz target. Examples:
 //   ./gradlew :post:fuzz -PfuzzSeconds=600                              (header parser)
 //   ./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180  (body reader)
+//   ./gradlew :post:fuzz -PfuzzTarget=JwkFuzzTarget -PfuzzSeconds=120   (JWK reader)
 val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
     description = "Fuzzes with Jazzer (-PfuzzTarget, default HeaderParserFuzzTarget; -PfuzzSeconds, default 60)."
     classpath = fuzz.runtimeClasspath
@@ -139,6 +140,7 @@ val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
     val target = providers.gradleProperty("fuzzTarget").orElse("HeaderParserFuzzTarget")
     val fuzzDir = layout.buildDirectory.dir("fuzz")
     val seeds = layout.projectDirectory.dir("src/fuzz/seeds")
+    val jwkSeeds = layout.projectDirectory.dir("src/fuzz/jwk-seeds")
     doFirst {
         fuzzDir.get().dir("corpus-" + target.get()).asFile.mkdirs()
     }
@@ -153,6 +155,9 @@ val fuzzRun = tasks.register<JavaExec>("fuzzRun") {
         )
         if (target.get() == "HeaderParserFuzzTarget") {
             args.add(seeds.asFile.absolutePath)
+        }
+        if (target.get() == "JwkFuzzTarget") {
+            args.add(jwkSeeds.asFile.absolutePath)
         }
         args
     })

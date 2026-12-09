@@ -62,6 +62,8 @@ jobs:
           git diff --exit-code -- ../vectors post/src/fuzz/seeds post/src/fuzz/jwk-seeds
       - name: Fuzz smoke test (header parser, 60 s)
         run: ./gradlew :post:fuzz -PfuzzSeconds=60
+      - name: Fuzz smoke test (JWK reader, 30 s)
+        run: ./gradlew :post:fuzz -PfuzzTarget=JwkFuzzTarget -PfuzzSeconds=30
 
   go:
     name: Go
