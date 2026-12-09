@@ -22,3 +22,6 @@ Phase reports and the evidence behind them.
   the emergency path, the upgrade runner and the drill).
 - [`phase3-report.md`](phase3-report.md): what Phase 3 built, the gate, the
   reviews and the maintainer's decisions, and open issues for Phase 4.
+- [`phase4-plan.md`](phase4-plan.md): the scope and gate of Phase 4 (a
+  usable, reviewable 0.x release: the CLI, JWK readers, hardening, the review
+  brief and release engineering; no 1.0 freeze, ADR 0044).
