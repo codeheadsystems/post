@@ -200,6 +200,14 @@ cargo +nightly fuzz run -O -s none body_reader -- -max_total_time=180
 
 Every dependency is pinned with `=` and `Cargo.lock` is committed. After a
 dependency change, run `tools/check-licenses.py` (ADR 0037; CI runs it too).
+CI also checks both lockfiles against the RustSec advisory database with
+cargo-audit 0.23.0 (ADR 0046; `.github/workflows/advisories.yml`):
+
+```sh
+cargo install cargo-audit --locked --version 0.23.0
+cargo audit --file Cargo.lock --deny warnings
+cargo audit --file fuzz/Cargo.lock --deny warnings
+```
 
 The `post` command (`rust/post-cli`, ADR 0042) is the upgrade runner:
 `post inspect`, `post upgrade plan` and `post upgrade run`; see

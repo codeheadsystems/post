@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+#
+# Checks the Rust lockfiles against the RustSec advisory database with a
+# pinned cargo-audit (ADR 0046). The database is fetched fresh, so the weekly
+# run reports new advisories without a code change. Actions are pinned to
+# commit SHAs.
+
+name: advisories
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rustsec:
+    name: RustSec advisories (cargo-audit)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain and cargo-audit
+        id: install
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 install cargo-audit --locked --version 0.23.0
+      - name: Workspace lockfile
+        run: cargo +1.96.0 audit --file Cargo.lock --deny warnings
+      - name: Fuzz crate lockfile
+        # Audit the fuzz lockfile even if the workspace one has findings.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: cargo +1.96.0 audit --file fuzz/Cargo.lock --deny warnings
