@@ -27,6 +27,16 @@ public final class SignerPrivateKey implements Destroyable {
         return new SignerPrivateKey(suite, seed);
     }
 
+    /**
+     * Reads a private JWK (spec sections 8.4 and 8.5) of a signature suite:
+     * the seed must give the JWK's public key and key ID. Every failure is a
+     * {@link PostFormatException} that does not say which check failed. The
+     * caller should erase {@code json} afterwards.
+     */
+    public static SignerPrivateKey fromJwk(byte[] json) throws PostFormatException {
+        return Jwk.read(json, SignerPrivateKey.class, Jwk.Expect.PRIVATE);
+    }
+
     /** Generates a new signer key from the platform CSPRNG. */
     public static SignerPrivateKey generate(SignatureSuite suite) {
         byte[] seed = new byte[suite.privateKeyLength()];

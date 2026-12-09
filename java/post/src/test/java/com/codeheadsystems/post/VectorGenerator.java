@@ -33,26 +33,35 @@ public final class VectorGenerator {
 
     private final TestKeys keys = new TestKeys();
     private final Map<String, byte[]> fuzzSeeds = new LinkedHashMap<>();
+    private final JwkVectors jwkVectors = new JwkVectors(keys);
 
     public static void main(String[] args) throws IOException {
         Path vectorsDir = Path.of(args[0]);
         Path seedsDir = Path.of(args[1]);
+        Path jwkSeedsDir = Path.of(args[2]);
         VectorGenerator g = new VectorGenerator();
         Map<String, String> files = g.generate();
         Files.createDirectories(vectorsDir);
         for (Map.Entry<String, String> f : files.entrySet()) {
             Files.writeString(vectorsDir.resolve(f.getKey()), f.getValue(), StandardCharsets.UTF_8);
         }
-        Files.createDirectories(seedsDir);
-        try (Stream<Path> old = Files.list(seedsDir)) {
+        writeSeeds(seedsDir, g.fuzzSeeds());
+        writeSeeds(jwkSeedsDir, g.jwkFuzzSeeds());
+        System.out.println("wrote " + files.keySet() + ", " + g.fuzzSeeds().size() + " header fuzz seeds and "
+                + g.jwkFuzzSeeds().size() + " JWK fuzz seeds");
+    }
+
+    /** Replaces the {@code .bin} files in {@code dir} with {@code seeds}. */
+    private static void writeSeeds(Path dir, Map<String, byte[]> seeds) throws IOException {
+        Files.createDirectories(dir);
+        try (Stream<Path> old = Files.list(dir)) {
             for (Path p : old.filter(p -> p.getFileName().toString().endsWith(".bin")).toList()) {
                 Files.delete(p);
             }
         }
-        for (Map.Entry<String, byte[]> s : g.fuzzSeeds().entrySet()) {
-            Files.write(seedsDir.resolve(s.getKey() + ".bin"), s.getValue());
+        for (Map.Entry<String, byte[]> s : seeds.entrySet()) {
+            Files.write(dir.resolve(s.getKey() + ".bin"), s.getValue());
         }
-        System.out.println("wrote " + files.keySet() + " and " + g.fuzzSeeds().size() + " fuzz seeds");
     }
 
     /** Generates every vector file, keyed by file name. */
@@ -62,11 +71,17 @@ public final class VectorGenerator {
         files.put("kat.json", Json.write(file("post-kat", kats())));
         files.put("negative.json", Json.write(file("post-negative", negatives())));
         files.put("upgrade.json", Json.write(file("post-upgrade", upgrades())));
+        files.put("jwk.json", Json.write(file("post-jwk", jwkVectors.generate())));
         return files;
     }
 
     Map<String, byte[]> fuzzSeeds() {
         return fuzzSeeds;
+    }
+
+    /** Seeds for the JWK fuzz targets: the input of every JWK vector. */
+    Map<String, byte[]> jwkFuzzSeeds() {
+        return jwkVectors.seeds();
     }
 
     // ------------------------------------------------------------------ policies

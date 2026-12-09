@@ -25,6 +25,15 @@ public final class SignerPublicKey {
         return new SignerPublicKey(suite, encoded);
     }
 
+    /**
+     * Reads a public JWK (spec sections 8.4 and 8.5) of a signature suite. A
+     * JWK with a {@code priv} member is rejected. Every failure is a
+     * {@link PostFormatException} that does not say which check failed.
+     */
+    public static SignerPublicKey fromJwk(byte[] json) throws PostFormatException {
+        return Jwk.read(json, SignerPublicKey.class, Jwk.Expect.PUBLIC);
+    }
+
     public SignatureSuite suite() {
         return suite;
     }

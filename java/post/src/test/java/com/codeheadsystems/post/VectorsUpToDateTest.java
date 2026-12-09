@@ -36,5 +36,13 @@ class VectorsUpToDateTest {
         try (Stream<Path> existing = Files.list(seeds)) {
             assertEquals(generator.fuzzSeeds().size(), existing.filter(p -> p.toString().endsWith(".bin")).count());
         }
+        Path jwkSeeds = Path.of(System.getProperty("post.fuzz.jwk.seeds.dir", "src/fuzz/jwk-seeds"));
+        for (Map.Entry<String, byte[]> s : generator.jwkFuzzSeeds().entrySet()) {
+            assertArrayEquals(Files.readAllBytes(jwkSeeds.resolve(s.getKey() + ".bin")), s.getValue(), s.getKey());
+        }
+        try (Stream<Path> existing = Files.list(jwkSeeds)) {
+            assertEquals(generator.jwkFuzzSeeds().size(),
+                    existing.filter(p -> p.toString().endsWith(".bin")).count());
+        }
     }
 }

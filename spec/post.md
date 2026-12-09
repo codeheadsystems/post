@@ -555,7 +555,8 @@ Every failure to read an object maps to exactly one of four error types
 or its timing beyond what is unavoidable, which check failed.
 
 The four types cover reading objects (decryption, inspection and the source
-side of an upgrade). Errors raised by the caller's own input or output stream
+side of an upgrade), and reading JWKs and JWK Sets, which fails only with
+`format` (section 8.5). Errors raised by the caller's own input or output stream
 are returned unchanged, and a writer's configuration errors (an unknown or
 unwritable suite, a recipient the key provider does not hold, a chunk size out
 of range) are usage errors in the implementation's idiom. Neither reveals
@@ -620,7 +621,7 @@ Keys are distributed as JWKs (RFC 7517) of key type `AKP` (RFC 9964):
 | Member | Recipient key (any wrap suite) | Signer key (S-0x0001) |
 | --- | --- | --- |
 | `kty` | `"AKP"` | `"AKP"` |
-| `alg` | `"post-W-0x0001"` (the letter, then the ID in lower-case hex) | `"ML-DSA-87"` (registered by RFC 9964) |
+| `alg` | `"post-W-0x0001"` (`post-W-0x`, then the wrap suite ID as exactly four lower-case hex digits) | The signature suite's registry name: `"ML-DSA-87"` (registered by RFC 9964) |
 | `use` | `"enc"` | `"sig"` |
 | `pub` | base64url (no padding) of the public key | base64url of the public key |
 | `priv` | base64url of the private key seed (private JWKs only) | base64url of the 32-byte seed (private JWKs only) |
@@ -630,6 +631,71 @@ Keys are distributed as JWKs (RFC 7517) of key type `AKP` (RFC 9964):
 The `kid` is post's key ID, not an RFC 7638 thumbprint; a JWKS server MAY
 publish both. Readers MUST recompute the key ID from `alg`, `pub` and
 `post_psk_id` and reject a JWK whose `kid` differs.
+
+A JWK Set (RFC 7517 section 5) is a JSON object whose `keys` member is an
+array of such JWKs.
+
+### 8.5 Reading JWKs
+
+A JWK or JWK Set is read strictly (ADR 0048). A reader MUST reject the input
+if any of the following holds, and the rejection is the `format` error of
+section 7.4, whichever rule failed.
+
+**JSON (ADR 0049).** The input is UTF-8 JSON (RFC 8259) under the I-JSON
+rules (RFC 7493), and also:
+
+- it is longer than 1 MiB (1,048,576 bytes);
+- it is not well-formed UTF-8 (RFC 3629: no overlong forms, no encoded
+  surrogates, nothing above U+10FFFF), or starts with a byte order mark;
+- it is not exactly one JSON value, with only JSON whitespace (space, tab,
+  line feed, carriage return) around it;
+- an object has two members with the same name, compared after escapes are
+  decoded;
+- a `\u` escape is a lone surrogate (a high surrogate not followed by a
+  `\u` low surrogate, or a low surrogate alone);
+- more than 32 arrays and objects are open at once (the outermost value
+  counts as one).
+
+**Members.** Member names and values are compared exactly, case-sensitively,
+after escapes are decoded. `kty`, `alg`, `use`, `pub`, `priv`, `kid` and
+`post_psk_id`, when present, MUST be strings: `null` or any other type is an
+error, not an absent member. Other members are ignored, whatever their type
+(RFC 7517 section 4); they are still subject to the JSON rules above.
+
+- `kty` is missing or is not `"AKP"`.
+- `alg` is missing, or is neither `post-W-0x` followed by four lower-case hex
+  digits naming a wrap suite in the reader's registry snapshot (in any
+  lifecycle state; policy applies when an object is read, not when a key is)
+  nor the registry name of a signature suite.
+- `use` is present and is not `"enc"` (wrap suites) or `"sig"` (signature
+  suites). `use` is optional.
+- `pub`, `kid`, or (for PSK suites) `post_psk_id` is missing; `post_psk_id` is
+  present for a suite that does not use a PSK.
+- A base64url member is not base64url without padding (RFC 4648 section 5)
+  in its only valid form: a character outside the 64-character URL-safe
+  alphabet (including `=`, `+`, `/`, white space and line breaks), a length
+  that is 1 modulo 4, or non-zero unused bits in the last character.
+- `pub` does not have the length of section 8.1 or fails HPKE
+  `DeserializePublicKey` (ML-DSA public keys: the length only);
+  `post_psk_id` is not 1 to 255 bytes.
+- `kid` differs from the key ID (section 8.2) recomputed from `alg`, `pub` and
+  `post_psk_id`.
+- Reading a public key: `priv` is present. Reading a private key: `priv` is
+  missing, does not have the length of section 8.1, is not a valid seed
+  (section 8.1), or derives a public key other than `pub`.
+- The key is of the other kind than the one asked for (a signer JWK where a
+  recipient key is expected, or the reverse).
+
+**JWK Sets.** The input is not an object with a `keys` member that is an
+array of objects; any member of `keys` is not a valid JWK under the rules
+above (a reader does not skip JWKs it cannot use, unlike RFC 7517
+section 5's advice); or two JWKs have the same `kid`. A set read as public
+keys rejects any JWK with `priv`; a set read as key material may mix public
+and private JWKs. Other members of the set are ignored. An empty `keys` array
+is a valid, empty set.
+
+Readers MUST erase decoded private seeds, and the decoded text of `priv`,
+after use where the language allows (section 6.8).
 
 ## 9. Key provider interface
 
@@ -980,6 +1046,18 @@ numbers, and an absent value is `null`. Every file has the top-level members
     suites, and format 1 (ADR 0041). A
     library that cannot derandomize every input SHOULD check that the header
     MAC and the body it computes from `dek` and `object_id` match.
+- `jwk.json`: JWKs and JWK Sets (sections 8.4 and 8.5). Every vector has
+  `read_as`, `input`, `expected_error` and `keys`. `input` is the bytes to
+  read, in hex (so that invalid UTF-8 can be expressed). `read_as` is one of
+  `recipient-public`, `recipient-private`, `signer-public`, `signer-private`
+  (one JWK, which must give that kind of key), `set-public` (a JWK Set of
+  public keys only) or `set` (a JWK Set whose JWKs may be public or private).
+  If `expected_error` is `null`, the input MUST be read, giving exactly the
+  keys in `keys`, each with `name` (informative), `kind` (`recipient` or
+  `signer`), `suite`, `key_id`, `public_key`, `private_seed` (`null` for a
+  public key) and `psk_identifier` (`null` except for PSK suites); keys are
+  matched by `key_id`. Otherwise `keys` is `null` and reading MUST fail with
+  that error type (always `format` in this version).
 - `negative.json`: each vector has `decrypt_with`, `policy`, `expected_error`
   (`format`, `policy`, `key-unavailable` or `authentication`) and `object`. A
   conforming library MUST fail with exactly that error type, also when the
@@ -1034,7 +1112,8 @@ same in every language:
 
 A library conforms to this specification version if it passes every vector
 in `/vectors` for this version (decrypting every known-answer and upgrade
-vector, failing every negative vector with the expected error type) and
+vector, failing every negative vector with the expected error type, and, if
+it reads JWKs, reading every `jwk.json` vector as specified) and
 interoperates in the cross-language matrix (every library decrypts every other
 library's corpus). Each library declares the specification version and
 registry snapshot it implements.
@@ -1049,6 +1128,7 @@ registry snapshot it implements.
 | Chunk size | 0011 |
 | Deprecation window and emergency path | 0012 |
 | Keys, key IDs and JWK mapping | 0013, 0028 |
+| Reading JWKs and their JSON | 0048, 0049 |
 | Magic bytes | 0018 |
 | Registry format | 0019 |
 | Limits | 0020 |
@@ -1106,3 +1186,9 @@ regeneration.
 - **0.2, re-signing (2026-12-06):** an upgrade with a new signer refuses a
   source whose declared signature it cannot verify, unless the caller opts in
   (12.2 to 12.4; ADR 0043). No wire-format or vector change.
+- **0.2, JWK reading (2026-12-09):** how JWKs and JWK Sets are read (8.4,
+  8.5; ADR 0048, ADR 0049): a strict JSON profile with size and nesting
+  limits, known members as strings only, `use` optional, a signature suite's
+  `alg` as its registry name, keys of every registered suite, a JWK Set
+  rejected as a whole for one bad JWK or a repeated `kid`, and every failure
+  a `format` error. New vector file `jwk.json` (15.1). No wire-format change.

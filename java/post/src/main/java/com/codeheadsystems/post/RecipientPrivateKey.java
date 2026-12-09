@@ -45,6 +45,16 @@ public final class RecipientPrivateKey implements Destroyable {
         return new RecipientPrivateKey(suite, seed, pskIdentifier);
     }
 
+    /**
+     * Reads a private JWK (spec sections 8.4 and 8.5) of a wrap suite: the
+     * seed must give the JWK's public key and key ID. Every failure is a
+     * {@link PostFormatException} that does not say which check failed. The
+     * caller should erase {@code json} afterwards.
+     */
+    public static RecipientPrivateKey fromJwk(byte[] json) throws PostFormatException {
+        return Jwk.read(json, RecipientPrivateKey.class, Jwk.Expect.PRIVATE);
+    }
+
     /** Generates a new base-mode key pair from the platform CSPRNG. */
     public static RecipientPrivateKey generate(WrapSuite suite) {
         byte[] seed = new byte[suite.privateKeyLength()];

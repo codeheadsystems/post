@@ -96,6 +96,8 @@ tasks.test {
     systemProperty("post.registry.file", registry.asFile.absolutePath)
     val fuzzSeeds = layout.projectDirectory.dir("src/fuzz/seeds")
     systemProperty("post.fuzz.seeds.dir", fuzzSeeds.asFile.absolutePath)
+    val jwkFuzzSeeds = layout.projectDirectory.dir("src/fuzz/jwk-seeds")
+    systemProperty("post.fuzz.jwk.seeds.dir", jwkFuzzSeeds.asFile.absolutePath)
     val providerVectors = rootProject.layout.projectDirectory.dir("../tools/provider-vectors/data")
     systemProperty("post.provider.vectors.dir", providerVectors.asFile.absolutePath)
     inputs.dir(vectors)
@@ -104,8 +106,9 @@ tasks.test {
     maxHeapSize = "1g"
 }
 
-// Writes the shared vectors to ../vectors, and the fuzz seed headers to
-// src/fuzz/seeds, with the test-only randomness source (ADR 0023).
+// Writes the shared vectors to ../vectors, the fuzz seed headers to
+// src/fuzz/seeds and the JWK fuzz seeds to src/fuzz/jwk-seeds, with the
+// test-only randomness source (ADR 0023).
 // Regenerating must give byte-identical files.
 tasks.register<JavaExec>("generateVectors") {
     description = "Regenerates the JSON vectors in ../vectors."
@@ -113,8 +116,9 @@ tasks.register<JavaExec>("generateVectors") {
     mainClass = "com.codeheadsystems.post.VectorGenerator"
     val vectors = vectorsDir
     val seeds = layout.projectDirectory.dir("src/fuzz/seeds")
+    val jwkSeeds = layout.projectDirectory.dir("src/fuzz/jwk-seeds")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(vectors.asFile.absolutePath, seeds.asFile.absolutePath)
+        listOf(vectors.asFile.absolutePath, seeds.asFile.absolutePath, jwkSeeds.asFile.absolutePath)
     })
 }
 

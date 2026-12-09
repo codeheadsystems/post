@@ -59,7 +59,7 @@ jobs:
       - name: Vectors regenerate byte for byte in a fresh JVM
         run: |
           ./gradlew :post:generateVectors
-          git diff --exit-code -- ../vectors post/src/fuzz/seeds
+          git diff --exit-code -- ../vectors post/src/fuzz/seeds post/src/fuzz/jwk-seeds
       - name: Fuzz smoke test (header parser, 60 s)
         run: ./gradlew :post:fuzz -PfuzzSeconds=60
 

@@ -45,6 +45,15 @@ public final class RecipientPublicKey {
         return new RecipientPublicKey(suite, encoded, pskIdentifier);
     }
 
+    /**
+     * Reads a public JWK (spec sections 8.4 and 8.5) of a wrap suite. A JWK
+     * with a {@code priv} member is rejected. Every failure is a
+     * {@link PostFormatException} that does not say which check failed.
+     */
+    public static RecipientPublicKey fromJwk(byte[] json) throws PostFormatException {
+        return Jwk.read(json, RecipientPublicKey.class, Jwk.Expect.PUBLIC);
+    }
+
     static void checkPskIdentifier(byte[] pskIdentifier) {
         if (pskIdentifier == null || pskIdentifier.length < 1 || pskIdentifier.length > Wire.MAX_PSK_IDENTIFIER_LENGTH) {
             throw new IllegalArgumentException("a PSK identifier is 1 to 255 bytes");
