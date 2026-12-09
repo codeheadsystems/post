@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: 2026 The post authors
 // SPDX-License-Identifier: MIT
 
-//! `post`: the command-line tool and upgrade runner (ADR 0042, spec section
-//! 12.6). See `README.md` for the commands, the key files and the store
-//! layout. Pre-1.0: do not protect real data with it.
+//! `post`: the command-line tool (ADR 0050) and upgrade runner (ADR 0042,
+//! spec section 12.6). See `README.md` for the commands, the key files and
+//! the store layout. Pre-1.0: do not protect real data with it.
 
 #![forbid(unsafe_code)]
 
 mod b64;
+mod decrypt;
+mod encrypt;
+mod keygen;
 mod keys;
+mod output;
 mod plan;
 mod runner;
 
@@ -23,7 +27,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: post inspect FILE...
+usage: post keygen  --suite SUITE --private FILE --public FILE [--psk-id TEXT]
+       post encrypt --recipients JWKS... [--psks FILE] [--sign JWKS] [--chunk-size-exp N]
+                    [--format N] [--in FILE] [--out FILE] [--force]
+       post decrypt --keys JWKS... [--psks FILE] [--verify JWKS...] [--policy NAME]
+                    [--in FILE] [--out FILE] [--force]
+       post inspect FILE...
        post upgrade plan --store DIR --keys JWKS [--psks FILE] --to KID[,KID...]
                          [--format N] [--content-suite 0xNNNN] [--chunk-size-exp N]
                          [--signer KID] [--drop-signatures] [--reencrypt]
@@ -34,9 +43,11 @@ fn usage() -> ExitCode {
     ExitCode::from(2)
 }
 
-/// `--name value` options and `--flag` switches.
-struct Args {
+/// `--name value` options, repeatable `--name value` options and `--flag`
+/// switches.
+pub struct Args {
     values: BTreeMap<String, String>,
+    lists: BTreeMap<String, Vec<String>>,
     flags: BTreeSet<String>,
 }
 
@@ -57,14 +68,16 @@ const RUN_VALUES: [&str; 3] = ["audit-log", "operator", "test-stop"];
 const RUN_FLAGS: [&str; 3] = ["test-corrupt", "test-substitute", "test-touch-source"];
 
 /// Parses options against the subcommand's lists. An unknown option, a
-/// repeated one, or a missing value is an error (exit status 2) before any
-/// object is touched.
-fn parse_args(
+/// repeated one (other than those in `lists_allowed`), or a missing value is
+/// an error (exit status 2) before anything is read or written.
+pub fn parse_options(
     args: &[String],
     values_allowed: &[&str],
+    lists_allowed: &[&str],
     flags_allowed: &[&str],
 ) -> Result<Args, String> {
     let mut values = BTreeMap::new();
+    let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut flags = BTreeSet::new();
     let mut i = 0;
     while i < args.len() {
@@ -76,31 +89,80 @@ fn parse_args(
                 return Err(format!("--{name} given twice"));
             }
             i += 1;
-        } else if values_allowed.contains(&name) {
-            let value = args
-                .get(i + 1)
-                .filter(|v| !v.starts_with("--"))
-                .ok_or_else(|| format!("--{name} needs a value"))?;
-            if values.insert(name.to_string(), value.clone()).is_some() {
-                return Err(format!("--{name} given twice"));
-            }
-            i += 2;
-        } else {
+            continue;
+        }
+        if !values_allowed.contains(&name) && !lists_allowed.contains(&name) {
             return Err(format!("unknown option --{name}"));
         }
+        let value = args
+            .get(i + 1)
+            .filter(|v| !v.starts_with("--"))
+            .ok_or_else(|| format!("--{name} needs a value"))?;
+        if lists_allowed.contains(&name) {
+            lists
+                .entry(name.to_string())
+                .or_default()
+                .push(value.clone());
+        } else if values.insert(name.to_string(), value.clone()).is_some() {
+            return Err(format!("--{name} given twice"));
+        }
+        i += 2;
     }
-    Ok(Args { values, flags })
+    Ok(Args {
+        values,
+        lists,
+        flags,
+    })
+}
+
+fn parse_args(
+    args: &[String],
+    values_allowed: &[&str],
+    flags_allowed: &[&str],
+) -> Result<Args, String> {
+    parse_options(args, values_allowed, &[], flags_allowed)
 }
 
 impl Args {
-    fn get(&self, name: &str) -> Option<&str> {
+    pub fn get(&self, name: &str) -> Option<&str> {
         self.values.get(name).map(String::as_str)
     }
 
-    fn require(&self, name: &str) -> Result<&str, String> {
+    pub fn require(&self, name: &str) -> Result<&str, String> {
         self.get(name)
             .ok_or_else(|| format!("--{name} is required"))
     }
+
+    /// The values of a repeatable option, in the order given.
+    pub fn list(&self, name: &str) -> &[String] {
+        self.lists.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn flag(&self, name: &str) -> bool {
+        self.flags.contains(name)
+    }
+}
+
+/// `--format`: a registry format version that this build of post may write.
+/// `post` decides by its own feature, whatever features Cargo unifies into
+/// post-envelope for other crates of the build (ADR 0042).
+pub fn parse_format(args: &Args) -> Result<FormatVersion, String> {
+    let format = match args.get("format") {
+        None => FormatVersion::DEFAULT,
+        Some(s) => s
+            .parse::<u16>()
+            .ok()
+            .and_then(FormatVersion::from_major)
+            .ok_or_else(|| format!("--format {s}: not a registry format version"))?,
+    };
+    if format.is_test_only() && !cfg!(feature = "unstable-format-1") {
+        return Err(format!(
+            "format {} is test-only until 1.0 (ADR 0039); this build of post cannot write it \
+             (build with --features unstable-format-1 for the drill)",
+            format.major()
+        ));
+    }
+    Ok(format)
 }
 
 fn inspect(files: &[String]) -> ExitCode {
@@ -152,23 +214,7 @@ fn setup(args: &Args) -> Result<(KeyRing, Target), String> {
         .filter(|s| !s.is_empty())
         .map(KeyRing::parse_key_id)
         .collect::<Result<_, _>>()?;
-    let format = match args.get("format") {
-        None => FormatVersion::DEFAULT,
-        Some(s) => s
-            .parse::<u16>()
-            .ok()
-            .and_then(FormatVersion::from_major)
-            .ok_or_else(|| format!("--format {s}: not a registry format version"))?,
-    };
-    // `post` decides by its own feature, whatever features Cargo unifies into
-    // post-envelope for other crates of the build (ADR 0042).
-    if format.is_test_only() && !cfg!(feature = "unstable-format-1") {
-        return Err(format!(
-            "format {} is test-only until 1.0 (ADR 0039); this build of post cannot write it \
-             (build with --features unstable-format-1 for the drill)",
-            format.major()
-        ));
-    }
+    let format = parse_format(args)?;
     let content_suite = match args.get("content-suite") {
         None => ContentSuite::Aes256GcmStream,
         Some(s) => u16::from_str_radix(s.trim_start_matches("0x"), 16)
@@ -345,17 +391,26 @@ fn upgrade(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::from(runner::run(&ring, &target, &opts)?))
 }
 
+/// A command's exit status, or a usage or setup error: one line on standard
+/// error and exit status 2.
+fn or_setup_error(result: Result<ExitCode, String>) -> ExitCode {
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("post: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("keygen") => or_setup_error(keygen::run(&args[1..])),
+        Some("encrypt") => or_setup_error(encrypt::run(&args[1..])),
+        Some("decrypt") => or_setup_error(decrypt::run(&args[1..])),
         Some("inspect") => inspect(&args[1..]),
-        Some("upgrade") => match upgrade(&args[1..]) {
-            Ok(code) => code,
-            Err(e) => {
-                eprintln!("post: {e}");
-                ExitCode::from(2)
-            }
-        },
+        Some("upgrade") => or_setup_error(upgrade(&args[1..])),
         Some("--version") => {
             println!(
                 "post {} (spec {}, registry {})",

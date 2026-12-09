@@ -5,9 +5,20 @@ SPDX-License-Identifier: MIT
 
 # post: the command-line tool and upgrade runner
 
-`post` is the reference upgrade runner of spec section 12.6 (ADR 0042), built
-on the Rust library `post-envelope`. It is unpublished and pre-1.0: do not
-protect real data with it.
+`post` makes keys, encrypts and decrypts post objects, and is the reference
+upgrade runner of spec section 12.6 (ADR 0042, ADR 0050), built on the Rust
+library `post-envelope`. It is unpublished and pre-1.0: do not protect real
+data with it.
+
+> **`post decrypt` to standard output: trust the output only if the exit
+> status is 0.** Without `--out FILE`, `post decrypt` writes each chunk as
+> soon as its tag verifies. If the object turns out to be truncated or
+> tampered with, or its signature fails, the command exits with a non-zero
+> status *after* part of the plaintext has already been written. That part is
+> authentic but incomplete, and not yet covered by the signature. Discard the
+> output on any non-zero exit status, for example with `set -o pipefail` in a
+> shell. With `--out FILE`, nothing appears under `FILE` unless the whole
+> object verified.
 
 ```sh
 cd rust
@@ -20,13 +31,147 @@ In a workspace build, `post-interop` turns that feature on in `post-envelope`
 (Cargo unifies features), but `post` still refuses `--format 1`; CI checks
 this for `cargo build -p post-cli` and for a workspace build.
 
+```sh
+post keygen --private alice.priv.jwks --public alice.pub.jwks       # W-0x0001
+post keygen --suite S-0x0001 --private sam.priv.jwks --public sam.pub.jwks
+post encrypt --recipients alice.pub.jwks --sign sam.priv.jwks --in report.pdf --out report.pdf.post
+post decrypt --keys alice.priv.jwks --verify sam.pub.jwks --in report.pdf.post --out report.pdf
+```
+
 ## Commands
 
-Every command prints JSON lines on standard output. Exit status: 0 on
-success, 1 if an object failed, was blocked or is unreadable, 2 on a usage or
-setup error (including an unknown option, a repeated option, a missing value,
-or a store locked by another run), 3 when a test stop ended the run.
-Options are checked before any object is read or written.
+Options are checked before any key is made or any object is read or written:
+an unknown option, an option given twice (other than those marked `...`,
+which may be repeated), a missing value or a stray argument is a usage
+error. Exit status:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Success. For `decrypt`, the object was complete and authentic. |
+| 1 | An object failed: `decrypt` could not read it (one of the four error types), or `upgrade` found an object that failed, was blocked or is unreadable. |
+| 2 | A usage or setup error: options, key files, a writer configuration the library refuses, an existing output file, an I/O error on an input or output, or a store locked by another run. |
+| 3 | A test stop ended an upgrade run (hidden option). |
+
+Errors are one line on standard error starting `post: `. A failure to read
+an object is always one of four fixed messages, whatever check failed
+(ADR 0031):
+
+| Error type | Message |
+| --- | --- |
+| `format` | `post: malformed object` |
+| `policy` | `post: object refused by policy` |
+| `key-unavailable` | `post: no usable key` |
+| `authentication` | `post: authentication failed` |
+
+When `decrypt` fails after writing plaintext to standard output, a second
+line follows: `post: the plaintext already written to standard output is not
+a complete, authentic object; discard it`.
+
+### `post keygen`
+
+```text
+post keygen [--suite SUITE] --private FILE --public FILE [--psk-id TEXT]
+```
+
+Makes a new key from the operating system's CSPRNG and writes it as two JWK
+Sets of one JWK each (spec section 8.4): `--private` with the seed (`priv`),
+`--public` without. Both files can be given directly to the options below.
+
+- `--suite`: `W-0x0001` (MLKEM1024-P384, the default), `W-0x0002` (its PSK
+  variant), `W-0x0003` (ML-KEM-1024, the CNSA 2.0 profile) or `S-0x0001`
+  (ML-DSA-87, for signing). Only Active, standard suites (ADR 0036).
+- `--psk-id`: the PSK identifier of a W-0x0002 key (spec section 8.3), 1 to
+  255 bytes of text, for example a KMS key name. Required for W-0x0002 and
+  refused for the others. It is part of the key ID.
+
+keygen never replaces a file: if either file exists, nothing is written. The
+private file is created with mode 0600, the public one with the default mode.
+It prints `{"suite":...,"alg":...,"kid":...,"private":...,"public":...}`.
+
+keygen does not make PSKs. Whoever provisions a W-0x0002 recipient's PSK (at
+least 32 bytes, 48 recommended) puts it in a PSK file (below), for example:
+
+```sh
+kid=$(jq -r '.keys[0].kid' carol.pub.jwks)
+psk=$(head -c 48 /dev/urandom | basenc --base64url | tr -d '=\n')
+umask 077; printf '{"%s": "%s"}\n' "$kid" "$psk" > carol.psks.json
+```
+
+### `post encrypt`
+
+```text
+post encrypt --recipients JWKS... [--psks FILE] [--sign JWKS] [--chunk-size-exp N]
+             [--format N] [--in FILE] [--out FILE] [--force]
+```
+
+- `--recipients` (repeatable): every recipient key in these JWK Sets is a
+  recipient; signer keys in them are ignored. Public keys are enough. Up to
+  64 recipients, all of the same security class.
+- `--psks`: the PSKs of W-0x0002 recipients.
+- `--sign`: a JWK Set holding exactly one ML-DSA-87 private key, which signs
+  the object.
+- `--chunk-size-exp`: 12 to 20 (default 16, chunks of 64 KiB).
+- `--format`: the format version (default 0). Format 1 is test-only until
+  1.0 (ADR 0039); only a build with the `unstable-format-1` feature writes it.
+- `--in`: the plaintext (default, or `-`: standard input).
+- `--out`: the object (default, or `-`: standard output).
+- `--force`: replace `--out` if it exists.
+
+Only Active suites are written (ADR 0036). The report,
+`{"result":"ok","format_major":...,"content_suite":...,"chunk_size_exp":...,"recipients":[...],"signer":...}`,
+goes to standard output when the object goes to a file, and to standard
+error when the object goes to standard output.
+
+### `post decrypt`
+
+```text
+post decrypt --keys JWKS... [--psks FILE] [--verify JWKS...] [--policy NAME]
+             [--in FILE] [--out FILE] [--force]
+```
+
+- `--keys` (repeatable): JWK Sets holding recipient private keys, and
+  optionally signer public keys.
+- `--psks`: the PSKs of W-0x0002 recipients.
+- `--verify` (repeatable): JWK Sets of signer public keys. With `--verify`,
+  the object must be signed, by one of these keys, and the signature must
+  verify; signer keys in `--keys` are then not used. Without it, a signature
+  is verified when `--keys` holds the signer's public key, and not required.
+- `--policy`: `default` (Active and Deprecated suites, security class 5, no
+  experimental suites; ADR 0032), `strict` (Active suites only) or `cnsa`
+  (W-0x0003, C-0x0001 and S-0x0001 only). Objects with Retired or Withdrawn
+  suites are for `post upgrade`.
+- `--in`: the object (default, or `-`: standard input).
+- `--out`: the plaintext (default, or `-`: standard output).
+- `--force`: replace `--out` if it exists.
+
+No plaintext is written before the header MAC has verified, and no chunk is
+written before its tag has verified; the final chunk is held back until the
+signature, if verified, has verified.
+
+- **To a file:** the plaintext goes to a private temporary file (mode 0600)
+  next to `--out`. It gets its name only after the final chunk and the
+  signature have verified; on any failure it is removed and `--out` is left
+  as it was.
+- **To standard output:** chunks are written as they verify; see the warning
+  at the top. Only exit status 0 means the object was complete and authentic.
+
+The report, `{"result":"ok","signature":...,"signer":...}`, goes to standard
+output when the plaintext goes to a file, and to standard error otherwise.
+`signature` is `verified`, `not verified` (signed, but no verification key
+was given) or `none` (unsigned); `signer` is the declared signer's `kid`.
+
+### Output files
+
+`keygen`, and `encrypt` and `decrypt` with `--out FILE`, write a new
+temporary file next to the destination, named `.NAME.post-tmp-PID-N` and
+created exclusively. Once it is complete and synced it gets its name with a
+hard link, which fails if the name exists, so an existing file is never
+replaced, even by another process racing `post`. With `--force` it is
+renamed over the name instead (atomic on one file system), and the new file
+keeps its own mode. A file system without hard links needs `--force`. A
+process killed by a signal leaves its temporary file behind; it never has the
+destination's name, and when decrypting it is private and holds only
+verified chunks.
 
 ### `post inspect FILE...`
 
@@ -139,8 +284,9 @@ rename.
 
 ## Key files
 
-**`--keys`**: a JWK Set, `{"keys": [...]}`, with keys as spec section 8.4
-maps them:
+**`--keys`, `--recipients`, `--sign`, `--verify`**: JWK Sets,
+`{"keys": [...]}`, with keys as spec section 8.4 maps them (`post keygen`
+writes them):
 
 | Member | Recipient key | Signer key |
 | --- | --- | --- |
@@ -154,7 +300,8 @@ maps them:
 
 `post` recomputes every key ID from `alg`, `pub` and `post_psk_id` and rejects
 a JWK whose `kid` differs, and rejects a `priv` that does not match `pub`.
-Upgrades need the private key of a source recipient, the public keys of the
+Keys from several files given to one command are merged, and a `kid` may
+appear in only one of them. Upgrades need the private key of a source recipient, the public keys of the
 target recipients, the private key of one target recipient (to verify), and
 the signer's private key when signing.
 
@@ -165,9 +312,11 @@ base64url:
 { "Gr5x...": "WlpaWlpa..." }
 ```
 
-The PSK file must not name a `kid` twice. Decoded private seeds and PSKs,
-and the text of both files, are erased from memory after use (the JSON
-parser's own copy of the JWK Set's strings is not).
+The PSK file must not name a `kid` twice, and every `kid` it names must be a
+PSK-suite recipient in the key files given with it. Decoded private seeds
+and PSKs, the text of both files, the private JWK text that `keygen` writes,
+and plaintext passing through `encrypt` and `decrypt` are erased from memory
+after use (the JSON parser's own copy of the JWK Set's strings is not).
 
 Both are formats for local keys; KMS adapters come later.
 

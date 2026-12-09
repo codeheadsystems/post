@@ -209,10 +209,13 @@ cargo audit --file Cargo.lock --deny warnings
 cargo audit --file fuzz/Cargo.lock --deny warnings
 ```
 
-The `post` command (`rust/post-cli`, ADR 0042) is the upgrade runner:
+The `post` command (`rust/post-cli`, ADR 0042, ADR 0050) is the command-line
+tool and the upgrade runner: `post keygen`, `post encrypt`, `post decrypt`,
 `post inspect`, `post upgrade plan` and `post upgrade run`; see
-`rust/post-cli/README.md`. The `unstable-format-1` feature lets it write the
-test-only format 1 for the drill; it goes away at 1.0.
+`rust/post-cli/README.md`. `post decrypt` to standard output streams verified
+chunks, so only exit status 0 means the object was complete and authentic.
+The `unstable-format-1` feature lets it write the test-only format 1 for the
+drill; it goes away at 1.0.
 
 ### Interop matrix and upgrade drill
 

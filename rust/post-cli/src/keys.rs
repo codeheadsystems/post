@@ -153,27 +153,32 @@ impl KeyRing {
             ring.add_jwk(jwk, i)?;
         }
         if let Some(p) = psks {
-            let text = Zeroizing::new(text_of(p)?);
-            for (kid, psk) in parse_psk_file(&text)? {
-                let id = b64::decode(&kid)
-                    .and_then(|b| KeyId::from_bytes(&b).ok())
-                    .ok_or_else(|| format!("PSK file: `{kid}` is not a kid"))?;
-                let psk = Zeroizing::new(
-                    b64::decode(&psk)
-                        .ok_or_else(|| format!("PSK file: the PSK for {kid} is not base64url"))?,
-                );
-                let psk = PreSharedKey::new(&psk).map_err(|e| format!("PSK file: {kid}: {e}"))?;
-                let r = ring
-                    .recipients
-                    .get_mut(&id)
-                    .ok_or_else(|| format!("PSK file: no recipient key with kid {kid}"))?;
-                if !r.public.suite().uses_psk() {
-                    return Err(format!("PSK file: {kid} is not a PSK-suite recipient"));
-                }
-                r.psk = Some(psk);
-            }
+            ring.add_psk_file(&Zeroizing::new(text_of(p)?))?;
         }
         Ok(ring)
+    }
+
+    /// Gives each PSK-suite recipient named in a PSK file its PSK.
+    fn add_psk_file(&mut self, text: &str) -> Result<(), String> {
+        for (kid, psk) in parse_psk_file(text)? {
+            let id = b64::decode(&kid)
+                .and_then(|b| KeyId::from_bytes(&b).ok())
+                .ok_or_else(|| format!("PSK file: `{kid}` is not a kid"))?;
+            let psk = Zeroizing::new(
+                b64::decode(&psk)
+                    .ok_or_else(|| format!("PSK file: the PSK for {kid} is not base64url"))?,
+            );
+            let psk = PreSharedKey::new(&psk).map_err(|e| format!("PSK file: {kid}: {e}"))?;
+            let r = self
+                .recipients
+                .get_mut(&id)
+                .ok_or_else(|| format!("PSK file: no recipient key with kid {kid}"))?;
+            if !r.public.suite().uses_psk() {
+                return Err(format!("PSK file: {kid} is not a PSK-suite recipient"));
+            }
+            r.psk = Some(psk);
+        }
+        Ok(())
     }
 
     fn add_jwk(&mut self, jwk: &Value, i: usize) -> Result<(), String> {
@@ -329,6 +334,52 @@ impl KeyRing {
         };
         raw.and_then(|b| KeyId::from_bytes(&b).ok())
             .ok_or_else(|| format!("`{text}` is not a kid or a hex key ID"))
+    }
+}
+
+// Key files of `post encrypt` and `post decrypt` (ADR 0050): several JWK
+// Sets merged into one ring, sharing one PSK file.
+impl KeyRing {
+    /// Loads every JWK Set in `sets` into one ring (a `kid` may appear in
+    /// only one of them), then the PSK file, if any, for all of them.
+    pub fn load_sets(sets: &[String], psks: Option<&Path>) -> Result<KeyRing, String> {
+        let mut ring = KeyRing::default();
+        for path in sets {
+            let path = Path::new(path);
+            let one = KeyRing::load(path, None).map_err(|e| {
+                if e.starts_with("JWK ") {
+                    format!("{}: {e}", path.display())
+                } else {
+                    e
+                }
+            })?;
+            let twice = || {
+                format!(
+                    "{}: a kid of this file is also in another key file",
+                    path.display()
+                )
+            };
+            for (id, r) in one.recipients {
+                if ring.recipients.contains_key(&id) || ring.signers.contains_key(&id) {
+                    return Err(twice());
+                }
+                ring.recipients.insert(id, r);
+            }
+            for (id, s) in one.signers {
+                if ring.recipients.contains_key(&id) || ring.signers.contains_key(&id) {
+                    return Err(twice());
+                }
+                ring.signers.insert(id, s);
+            }
+        }
+        if let Some(p) = psks {
+            let text = Zeroizing::new(
+                std::fs::read_to_string(p)
+                    .map_err(|e| format!("cannot read {}: {e}", p.display()))?,
+            );
+            ring.add_psk_file(&text)?;
+        }
+        Ok(ring)
     }
 }
 
