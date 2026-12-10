@@ -134,9 +134,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     match pending {
         Some(p) => {
             p.commit(force)?;
-            println!("{report}");
+            output::say(report);
         }
-        None => eprintln!("{report}"),
+        None => output::say_err(report),
     }
     Ok(ExitCode::SUCCESS)
 }

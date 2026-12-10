@@ -116,9 +116,9 @@ fn object_failed(e: &io::Error, wrote_to_stdout: bool) -> Result<ExitCode, Strin
         }
         return Err(message);
     };
-    eprintln!("{error}");
+    output::say_err(error);
     if wrote_to_stdout {
-        eprintln!("{DISCARD}");
+        output::say_err(DISCARD);
     }
     Ok(ExitCode::from(OBJECT_FAILED))
 }
@@ -195,9 +195,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         Some(p) => {
             // Named only now: the final chunk (and signature) verified.
             p.commit(force)?;
-            println!("{report}");
+            output::say(report);
         }
-        None => eprintln!("{report}"),
+        None => output::say_err(report),
     }
     Ok(ExitCode::SUCCESS)
 }

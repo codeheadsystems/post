@@ -20,6 +20,18 @@ pub const TEMP_MARKER: &str = ".post-tmp-";
 /// How many temporary names to try before giving up.
 const TEMP_ATTEMPTS: u32 = 100;
 
+/// Prints a line on standard output, ignoring a failure (a closed pipe):
+/// what the line reports is already done, and the exit status (0, 1 or 2,
+/// never a panic's 101) is what says whether it succeeded.
+pub fn say(line: impl std::fmt::Display) {
+    let _ = writeln!(io::stdout(), "{line}");
+}
+
+/// [`say`] on standard error.
+pub fn say_err(line: impl std::fmt::Display) {
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
 /// `--in` or `--out`: a file, or `-` (or absent) for the standard stream.
 pub fn file_arg(value: Option<&str>) -> Option<&Path> {
     value.filter(|v| *v != "-").map(Path::new)

@@ -28,6 +28,7 @@
 //! finished objects are skipped and the rest redone.
 
 use crate::keys::KeyRing;
+use crate::output::say;
 use crate::plan::{
     Entry, Kind, Op, STATE_DIR, Target, assess, describe, is_temporary, kid, refusal,
     temporary_name,
@@ -669,7 +670,7 @@ fn upgrade_one(
 pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String> {
     let (lock, note) = acquire_lock(opts.store)?;
     if let Some(note) = note {
-        println!("{}", json!({ "note": note }));
+        say(json!({ "note": note }));
     }
     let open_before = interrupted(opts.store);
     let removed = remove_stray_temporaries(opts.store, "")
@@ -677,7 +678,7 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for path in &removed {
         *counts.entry("removed-temporary").or_default() += 1;
-        println!("{}", json!({ "path": path, "result": "removed-temporary" }));
+        say(json!({ "path": path, "result": "removed-temporary" }));
     }
     let mut journal = Log::open(&journal_path(opts.store))?;
     let mut audit = Log::open(&opts.audit_log)?;
@@ -700,25 +701,19 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
                     "time": now(), "operator": opts.operator, "path": entry.name,
                     "result": format!("unreadable: {reason}"),
                 }))?;
-                println!(
-                    "{}",
-                    json!({ "path": entry.name, "result": "unreadable", "reason": reason })
-                );
+                say(json!({ "path": entry.name, "result": "unreadable", "reason": reason }));
                 continue;
             }
             (Kind::CliTemporary, _) => {
                 // Possibly still being written by `post encrypt` or `decrypt`,
                 // which take no lock: never read or removed here.
                 *counts.entry("skipped-temporary").or_default() += 1;
-                println!(
-                    "{}",
-                    json!({ "path": entry.name, "result": "skipped-temporary" })
-                );
+                say(json!({ "path": entry.name, "result": "skipped-temporary" }));
                 continue;
             }
             _ => {
                 *counts.entry("not_post").or_default() += 1;
-                println!("{}", json!({ "path": entry.name, "result": "not-post" }));
+                say(json!({ "path": entry.name, "result": "not-post" }));
                 continue;
             }
         };
@@ -744,7 +739,7 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
                 "unchanged"
             };
             *counts.entry(result).or_default() += 1;
-            println!("{}", json!({ "path": entry.name, "result": result }));
+            say(json!({ "path": entry.name, "result": result }));
             continue;
         }
         let ops: Vec<&str> = a.ops.iter().map(|o| o.name()).collect();
@@ -756,10 +751,7 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
             line["operations"] = json!(ops);
             line["result"] = Value::from(format!("blocked: {why}"));
             audit.append(&line)?;
-            println!(
-                "{}",
-                json!({ "path": entry.name, "result": "blocked", "reason": why })
-            );
+            say(json!({ "path": entry.name, "result": "blocked", "reason": why }));
             continue;
         }
         let mut start = base.clone();
@@ -802,7 +794,7 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
                 journal.append(&json!({ "time": now(), "path": entry.name, "event": "end", "result": "upgraded" }))?;
                 *counts.entry("upgraded").or_default() += 1;
                 upgraded += 1;
-                println!("{out}");
+                say(&out);
                 if hooks_stop_after(opts, upgraded) {
                     // A crash after N objects: leave the lock behind.
                     std::mem::forget(lock);
@@ -815,14 +807,13 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
                 audit.append(&line)?;
                 journal.append(&json!({ "time": now(), "path": entry.name, "event": "end", "result": "failed" }))?;
                 *counts.entry("failed").or_default() += 1;
-                println!(
-                    "{}",
-                    json!({ "path": entry.name, "result": "failed", "operations": ops, "reason": why })
+                say(
+                    json!({ "path": entry.name, "result": "failed", "operations": ops, "reason": why }),
                 );
             }
         }
     }
-    println!("{}", json!({ "summary": counts }));
+    say(json!({ "summary": counts }));
     drop(lock);
     Ok(u8::from(failed))
 }

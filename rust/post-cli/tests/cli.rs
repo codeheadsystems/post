@@ -186,15 +186,8 @@ impl Fixture {
     /// Runs `post` with `args`, where a `@name` argument is the path of
     /// `name` in the fixture, feeding `stdin`.
     fn post(&self, args: &[&str], stdin: &[u8]) -> Output {
-        let args: Vec<String> = args
-            .iter()
-            .map(|a| match a.strip_prefix('@') {
-                Some(name) => self.path(name),
-                None => (*a).to_string(),
-            })
-            .collect();
         let mut child = Command::new(env!("CARGO_BIN_EXE_post"))
-            .args(&args)
+            .args(self.resolve(args))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -209,6 +202,33 @@ impl Fixture {
         let out = child.wait_with_output().expect("waits");
         feeder.join().expect("feeder");
         out
+    }
+
+    /// `args` with each `@name` replaced by the path of `name`.
+    fn resolve(&self, args: &[&str]) -> Vec<String> {
+        args.iter()
+            .map(|a| match a.strip_prefix('@') {
+                Some(name) => self.path(name),
+                None => (*a).to_string(),
+            })
+            .collect()
+    }
+
+    /// Runs `post` with standard output a pipe whose reading end is already
+    /// closed, so that every write to it fails (EPIPE), as when the reader of
+    /// a pipeline has exited.
+    fn post_to_closed_stdout(&self, args: &[&str]) -> Output {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_post"))
+            .args(self.resolve(args))
+            .stdin(Stdio::null())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("runs post")
+            .wait_with_output()
+            .expect("waits")
     }
 
     /// A provider holding every private key, PSK and signing key.
@@ -1296,4 +1316,45 @@ fn messages_do_not_depend_on_which_check_failed() {
     }
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(f.out_entries().is_empty());
+}
+
+#[test]
+fn a_closed_standard_output_does_not_undo_a_committed_result() {
+    // The work is committed before the report line is printed; failing to
+    // print it is no reason for any exit status but 0 (ADR 0050).
+    let f = Fixture::new();
+    let out = f.post_to_closed_stdout(&[
+        "keygen",
+        "--private",
+        "@out/k.priv",
+        "--public",
+        "@out/k.pub",
+    ]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(keys_of(&f.root.join("out/k.pub")).len(), 1);
+
+    let pt = plaintext(5000);
+    let input = f.put("plain", &pt);
+    let out = f.post_to_closed_stdout(&[
+        "encrypt",
+        "--recipients",
+        "@alice.pub",
+        "--in",
+        &input,
+        "--out",
+        "@out/obj.post",
+    ]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+
+    let out = f.post_to_closed_stdout(&[
+        "decrypt",
+        "--keys",
+        "@alice.priv",
+        "--in",
+        "@out/obj.post",
+        "--out",
+        "@out/plain",
+    ]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(std::fs::read(f.root.join("out/plain")).expect("read"), pt);
 }

@@ -11,7 +11,7 @@ use post_envelope::{
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -164,6 +164,10 @@ impl Fixture {
     }
 
     fn post(&self, sub: &str, extra: &[&str]) -> Output {
+        self.command(sub, extra).output().expect("runs post")
+    }
+
+    fn command(&self, sub: &str, extra: &[&str]) -> Command {
         let mut args = vec![
             "upgrade",
             sub,
@@ -175,11 +179,9 @@ impl Fixture {
             self.psks.to_str().expect("utf-8"),
         ];
         args.extend_from_slice(extra);
-        Command::new(env!("CARGO_BIN_EXE_post"))
-            .args(&args)
-            .env("USER", "tester")
-            .output()
-            .expect("runs post")
+        let mut command = Command::new(env!("CARGO_BIN_EXE_post"));
+        command.args(&args).env("USER", "tester");
+        command
     }
 
     fn audit(&self) -> Vec<Value> {
@@ -905,6 +907,37 @@ fn command_line_temporaries_are_skipped_and_kept() {
             .any(|e| e["path"] == truncated || e["path"] == complete),
         "temporaries are not objects and have no audit entries"
     );
+}
+
+#[test]
+fn a_closed_standard_output_does_not_stop_a_run() {
+    // Standard output only mirrors the audit log; a reader that went away
+    // must not stop the run between objects or change its exit status.
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = f
+        .command("run", &["--to", &kid(keys.bob.key_id())])
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output()
+        .expect("runs post");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in ["a.post", "nested/b.post", "c.post", "d.post"] {
+        assert_eq!(
+            recipients_of(&f.get(name)),
+            vec![keys.bob.key_id().clone()],
+            "{name}"
+        );
+    }
+    assert_eq!(f.audit().len(), 4);
 }
 
 #[test]

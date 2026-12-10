@@ -6,7 +6,7 @@
 //! 8.4). Seeds come from the operating system's CSPRNG through
 //! `post-envelope`'s key generation.
 
-use crate::output::PendingFile;
+use crate::output::{self, PendingFile};
 use crate::{Args, b64, parse_options};
 use post_envelope::{RecipientPrivateKey, SignatureSuite, SignerPrivateKey, SuiteState, WrapSuite};
 use serde_json::json;
@@ -211,16 +211,13 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         Suite::Wrap(w) => format!("W-0x{:04x}", w.id()),
         Suite::Signature(s) => format!("S-0x{:04x}", s.id()),
     };
-    println!(
-        "{}",
-        json!({
-            "suite": suite_name,
-            "alg": key.alg,
-            "kid": key.kid,
-            "private": private.display().to_string(),
-            "public": public.display().to_string(),
-        })
-    );
+    output::say(json!({
+        "suite": suite_name,
+        "alg": key.alg,
+        "kid": key.kid,
+        "private": private.display().to_string(),
+        "public": public.display().to_string(),
+    }));
     Ok(ExitCode::SUCCESS)
 }
 
