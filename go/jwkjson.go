@@ -58,7 +58,7 @@ type jsonParser struct {
 	strings [][]byte
 }
 
-// parseJSON parses the whole input as one JSON value. The caller must call
+// parse parses the whole input as one JSON value. The caller must call
 // erase on the parser when done with the value, also after an error.
 func (p *jsonParser) parse() (*jsonValue, bool) {
 	if len(p.in) > maxJWKInputLength {

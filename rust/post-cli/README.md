@@ -106,8 +106,10 @@ post encrypt --recipients JWKS... [--psks FILE] [--sign JWKS] [--chunk-size-exp 
 ```
 
 - `--recipients` (repeatable): every recipient key in these JWK Sets is a
-  recipient; signer keys in them are ignored. Public keys are enough. Up to
-  64 recipients, all of the same security class.
+  recipient; signer keys in them are ignored. Public keys are enough. The
+  sets may also hold private JWKs, whose public parts are used, so a private
+  set works as a recipient file; this is deliberate. Up to 64 recipients, all
+  of the same security class.
 - `--psks`: the PSKs of W-0x0002 recipients. As with `post upgrade`, the
   file may name only PSK-suite recipients present in the `--recipients`
   files; any other `kid` is an error.
@@ -137,7 +139,8 @@ post decrypt --keys JWKS... [--psks FILE] [--verify JWKS...] [--policy NAME]
 - `--psks`: the PSKs of W-0x0002 recipients. As with `post upgrade`, the
   file may name only PSK-suite recipients present in the `--keys` files;
   any other `kid` is an error.
-- `--verify` (repeatable): JWK Sets of signer public keys. With `--verify`,
+- `--verify` (repeatable): JWK Sets of signer public keys (private JWKs are
+  accepted too, and their public parts used). With `--verify`,
   the object must be signed, by one of these keys, and the signature must
   verify; signer keys in `--keys` are then not used. Without it, a signature
   is verified when `--keys` holds the signer's public key, and not required.
