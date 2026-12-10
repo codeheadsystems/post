@@ -399,13 +399,7 @@ impl KeyRing {
         let mut ring = KeyRing::default();
         for path in sets {
             let path = Path::new(path);
-            let one = KeyRing::load(path, None).map_err(|e| {
-                if e.starts_with("JWK ") {
-                    format!("{}: {e}", path.display())
-                } else {
-                    e
-                }
-            })?;
+            let one = KeyRing::load(path, None)?;
             let twice = || {
                 format!(
                     "{}: a kid of this file is also in another key file",
