@@ -10,6 +10,7 @@
 mod b64;
 mod decrypt;
 mod encrypt;
+mod json;
 mod keygen;
 mod keys;
 mod output;

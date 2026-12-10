@@ -100,6 +100,23 @@ struct NewKey {
     seed: Zeroizing<String>,
 }
 
+/// The public and the private JWK Set of a new key (spec section 8.4).
+fn jwk_texts(key: &NewKey) -> (Zeroizing<String>, Zeroizing<String>) {
+    let mut members: Vec<(&str, &str)> = vec![
+        ("kty", "AKP"),
+        ("alg", &key.alg),
+        ("use", key.use_),
+        ("kid", &key.kid),
+        ("pub", &key.public),
+    ];
+    if let Some(id) = &key.psk_id {
+        members.push(("post_psk_id", id));
+    }
+    let public_text = jwk_set(&members);
+    members.push(("priv", &key.seed));
+    (public_text, jwk_set(&members))
+}
+
 fn generate(suite: Suite, psk_id: Option<&str>) -> Result<NewKey, String> {
     match suite {
         Suite::Wrap(w) => {
@@ -178,19 +195,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
 
     let key = generate(suite, psk_id)?;
-    let mut members: Vec<(&str, &str)> = vec![
-        ("kty", "AKP"),
-        ("alg", &key.alg),
-        ("use", key.use_),
-        ("kid", &key.kid),
-        ("pub", &key.public),
-    ];
-    if let Some(id) = &key.psk_id {
-        members.push(("post_psk_id", id));
-    }
-    let public_text = jwk_set(&members);
-    members.push(("priv", &key.seed));
-    let private_text = jwk_set(&members);
+    let (public_text, private_text) = jwk_texts(&key);
 
     let private_file = write(private, &private_text, true)?;
     let public_file = write(public, &public_text, false)?;
@@ -253,6 +258,41 @@ mod tests {
             "",
         ] {
             assert!(parse_suite(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// What keygen writes is read back by the strict reader (spec section
+    /// 8.5): the public file as public keys only, the private file with its
+    /// seed, both with the same key ID.
+    #[test]
+    fn keygen_output_round_trips_through_the_reader() {
+        use crate::keys::KeyRing;
+        for (suite, psk_id) in [
+            (Suite::Wrap(WrapSuite::Mlkem1024P384Base), None),
+            (Suite::Wrap(WrapSuite::Mlkem1024P384Psk), Some("kms/carol")),
+            (Suite::Wrap(WrapSuite::Mlkem1024Base), None),
+            (Suite::Signature(SignatureSuite::MlDsa87), None),
+        ] {
+            let key = generate(suite, psk_id).expect("generates");
+            let (public_text, private_text) = jwk_texts(&key);
+            let public = KeyRing::from_jwk_set(public_text.as_bytes(), true).expect("public");
+            let private = KeyRing::from_jwk_set(private_text.as_bytes(), false).expect("private");
+            assert!(KeyRing::from_jwk_set(private_text.as_bytes(), true).is_err());
+            let kid = KeyRing::parse_key_id(&key.kid).expect("kid");
+            match suite {
+                Suite::Wrap(_) => {
+                    assert!(public.recipients[&kid].private.is_none());
+                    assert!(private.recipients[&kid].private.is_some());
+                    assert_eq!(
+                        private.recipients[&kid].public.psk_identifier(),
+                        psk_id.map(str::as_bytes)
+                    );
+                }
+                Suite::Signature(_) => {
+                    assert!(public.signers[&kid].private.is_none());
+                    assert!(private.signers[&kid].private.is_some());
+                }
+            }
         }
     }
 

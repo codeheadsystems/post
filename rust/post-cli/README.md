@@ -331,8 +331,12 @@ writes them):
 | `kid` | base64url of the post key ID | base64url of the post key ID |
 | `post_psk_id` | base64url of the PSK identifier (PSK suites only) | absent |
 
-`post` recomputes every key ID from `alg`, `pub` and `post_psk_id` and rejects
-a JWK whose `kid` differs, and rejects a `priv` that does not match `pub`.
+`post` reads each set as strictly as spec section 8.5 requires (ADR 0048):
+one bad JWK, or a `kid` that appears twice, rejects the whole set; known
+members must be strings (`null` is not "absent"); duplicate JSON members,
+input over 1 MiB and more than 32 levels of nesting are rejected. It
+recomputes every key ID from `alg`, `pub` and `post_psk_id` and rejects a JWK
+whose `kid` differs, and rejects a `priv` that does not match `pub`.
 Keys from several files given to one command are merged, and a `kid` may
 appear in only one of them. Upgrades need the private key of a source recipient, the public keys of the
 target recipients, the private key of one target recipient (to verify), and
@@ -347,9 +351,9 @@ base64url:
 
 The PSK file must not name a `kid` twice, and every `kid` it names must be a
 PSK-suite recipient in the key files given with it. Decoded private seeds
-and PSKs, the text of both files, the private JWK text that `keygen` writes,
-and plaintext passing through `encrypt` and `decrypt` are erased from memory
-after use (the JSON parser's own copy of the JWK Set's strings is not).
+and PSKs, the text of both files, the JWK Set parser's copies of its strings
+(ADR 0049), the private JWK text that `keygen` writes, and plaintext passing
+through `encrypt` and `decrypt` are erased from memory after use.
 
 Both are formats for local keys; KMS adapters come later.
 

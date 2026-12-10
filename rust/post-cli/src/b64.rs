@@ -31,13 +31,14 @@ fn value(c: u8) -> Option<u32> {
 }
 
 /// Decodes strictly: no padding, no other characters, and unused bits zero
-/// (one valid encoding per byte string).
+/// (one valid encoding per byte string). The output is never reallocated, and
+/// a partial output is erased on failure, as the input may be a private seed.
 pub fn decode(s: &str) -> Option<Vec<u8>> {
     let bytes = s.as_bytes();
     if bytes.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(bytes.len() * 3 / 4));
     for chunk in bytes.chunks(4) {
         let mut n = 0u32;
         for (i, &c) in chunk.iter().enumerate() {
@@ -56,7 +57,8 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
             out.push(((n >> (16 - 8 * i)) & 0xff) as u8);
         }
     }
-    Some(out)
+    // Moves the buffer out; the empty Vec left behind has nothing to erase.
+    Some(std::mem::take(&mut *out))
 }
 
 #[cfg(test)]

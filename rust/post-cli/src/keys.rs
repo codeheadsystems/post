@@ -5,10 +5,12 @@
 //! JWKs, and a PSK file. Both are local key formats (ADR 0042).
 
 use crate::b64;
+use crate::json::{self, Json};
 use post_envelope::{
     KeyId, LocalKeyProvider, PreSharedKey, RecipientPrivateKey, RecipientPublicKey, SignatureSuite,
     SignerPrivateKey, SignerPublicKey, WrapSuite,
 };
+#[cfg(test)]
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -36,23 +38,36 @@ pub struct KeyRing {
     pub signers: BTreeMap<KeyId, Signer>,
 }
 
-fn text<'a>(jwk: &'a Value, member: &str, which: usize) -> Result<&'a str, String> {
-    jwk[member]
-        .as_str()
-        .ok_or_else(|| format!("JWK {which}: `{member}` is missing or not a string"))
+/// A member that must be a string when present (spec section 8.5): `null`
+/// or any other type is an error, not an absent member.
+fn optional_text<'a>(jwk: &'a Json, member: &str, which: usize) -> Result<Option<&'a str>, String> {
+    match jwk.member(member) {
+        None => Ok(None),
+        // The parser checked that the input is UTF-8.
+        Some(Json::String(s)) => std::str::from_utf8(s)
+            .map(Some)
+            .map_err(|_| format!("JWK {which}: `{member}` is not UTF-8")),
+        Some(_) => Err(format!("JWK {which}: `{member}` is not a string")),
+    }
 }
 
-fn bytes(jwk: &Value, member: &str, which: usize) -> Result<Vec<u8>, String> {
-    b64::decode(text(jwk, member, which)?)
+fn text<'a>(jwk: &'a Json, member: &str, which: usize) -> Result<&'a str, String> {
+    optional_text(jwk, member, which)?.ok_or_else(|| format!("JWK {which}: `{member}` is missing"))
+}
+
+fn decode(text: &str, member: &str, which: usize) -> Result<Vec<u8>, String> {
+    b64::decode(text)
         .ok_or_else(|| format!("JWK {which}: `{member}` is not base64url without padding"))
 }
 
-fn optional_bytes(jwk: &Value, member: &str, which: usize) -> Result<Option<Vec<u8>>, String> {
-    if jwk[member].is_null() {
-        Ok(None)
-    } else {
-        bytes(jwk, member, which).map(Some)
-    }
+fn bytes(jwk: &Json, member: &str, which: usize) -> Result<Vec<u8>, String> {
+    decode(text(jwk, member, which)?, member, which)
+}
+
+fn optional_bytes(jwk: &Json, member: &str, which: usize) -> Result<Option<Vec<u8>>, String> {
+    optional_text(jwk, member, which)?
+        .map(|t| decode(t, member, which))
+        .transpose()
 }
 
 /// Parses the PSK file: one JSON object whose members are strings. Unlike a
@@ -133,27 +148,30 @@ fn wrap_suite_of(alg: &str) -> Option<WrapSuite> {
     WrapSuite::from_id(u16::from_str_radix(hex, 16).ok()?)
 }
 
+/// `alg` of a signer JWK: the signature suite's registry name (`ML-DSA-87`,
+/// RFC 9964; spec section 8.4).
+fn signature_suite_of(alg: &str) -> Option<SignatureSuite> {
+    SignatureSuite::ALL
+        .iter()
+        .copied()
+        .find(|s| s.name() == alg)
+}
+
 impl KeyRing {
     /// Loads a JWK Set, and optionally a PSK file, checking every key the way
-    /// spec section 8.4 requires: the `kid` must equal the key ID recomputed
-    /// from `alg`, `pub` and `post_psk_id`, and a private key must match its
-    /// public key.
+    /// spec sections 8.4 and 8.5 require. JWKs may be public or private.
     pub fn load(jwks: &Path, psks: Option<&Path>) -> Result<KeyRing, String> {
-        let text_of = |p: &Path| {
-            std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))
-        };
-        let set_text = Zeroizing::new(text_of(jwks)?);
-        let set: Value = serde_json::from_str(&set_text)
-            .map_err(|e| format!("{}: not JSON: {e}", jwks.display()))?;
-        let keys = set["keys"]
-            .as_array()
-            .ok_or_else(|| format!("{}: not a JWK Set (no `keys` array)", jwks.display()))?;
-        let mut ring = KeyRing::default();
-        for (i, jwk) in keys.iter().enumerate() {
-            ring.add_jwk(jwk, i)?;
-        }
+        let set = Zeroizing::new(
+            std::fs::read(jwks).map_err(|e| format!("cannot read {}: {e}", jwks.display()))?,
+        );
+        let mut ring =
+            KeyRing::from_jwk_set(&set, false).map_err(|e| format!("{}: {e}", jwks.display()))?;
         if let Some(p) = psks {
-            ring.add_psk_file(&Zeroizing::new(text_of(p)?))?;
+            let text = Zeroizing::new(
+                std::fs::read_to_string(p)
+                    .map_err(|e| format!("cannot read {}: {e}", p.display()))?,
+            );
+            ring.add_psk_file(&text)?;
         }
         Ok(ring)
     }
@@ -181,18 +199,41 @@ impl KeyRing {
         Ok(())
     }
 
-    fn add_jwk(&mut self, jwk: &Value, i: usize) -> Result<(), String> {
+    /// Reads a JWK Set (spec section 8.5). One bad JWK, or a `kid` that
+    /// appears twice, rejects the whole set; with `public_only`, so does a
+    /// JWK with `priv`.
+    pub fn from_jwk_set(data: &[u8], public_only: bool) -> Result<KeyRing, String> {
+        let set = json::parse(data).map_err(|e| format!("not a strict JSON JWK Set: {e}"))?;
+        let Some(Json::Array(keys)) = set.member("keys") else {
+            return Err("not a JWK Set (no `keys` array)".into());
+        };
+        let mut ring = KeyRing::default();
+        for (i, jwk) in keys.iter().enumerate() {
+            ring.add_jwk(jwk, i, public_only)?;
+        }
+        Ok(ring)
+    }
+
+    fn add_jwk(&mut self, jwk: &Json, i: usize, public_only: bool) -> Result<(), String> {
+        if !matches!(jwk, Json::Object(_)) {
+            return Err(format!("JWK {i}: not a JSON object"));
+        }
         if text(jwk, "kty", i)? != "AKP" {
             return Err(format!("JWK {i}: `kty` must be \"AKP\""));
         }
         let alg = text(jwk, "alg", i)?;
         let public = bytes(jwk, "pub", i)?;
         let private = optional_bytes(jwk, "priv", i)?.map(Zeroizing::new);
+        if public_only && private.is_some() {
+            return Err(format!(
+                "JWK {i}: a private key where public keys are expected"
+            ));
+        }
         let kid = KeyId::from_bytes(&bytes(jwk, "kid", i)?)
             .map_err(|e| format!("JWK {i}: `kid`: {e}"))?;
         let mismatch = || format!("JWK {i}: `kid` does not match the key ID of the key");
         if let Some(suite) = wrap_suite_of(alg) {
-            if !matches!(jwk["use"].as_str(), None | Some("enc")) {
+            if !matches!(optional_text(jwk, "use", i)?, None | Some("enc")) {
                 return Err(format!("JWK {i}: a recipient key has `use` \"enc\""));
             }
             let psk_id = optional_bytes(jwk, "post_psk_id", i)?;
@@ -238,14 +279,13 @@ impl KeyRing {
             );
             return Ok(());
         }
-        if alg == "ML-DSA-87" {
-            if !matches!(jwk["use"].as_str(), None | Some("sig")) {
+        if let Some(suite) = signature_suite_of(alg) {
+            if !matches!(optional_text(jwk, "use", i)?, None | Some("sig")) {
                 return Err(format!("JWK {i}: a signer key has `use` \"sig\""));
             }
-            if !jwk["post_psk_id"].is_null() {
+            if jwk.member("post_psk_id").is_some() {
                 return Err(format!("JWK {i}: signer keys have no `post_psk_id`"));
             }
-            let suite = SignatureSuite::MlDsa87;
             let public_key = SignerPublicKey::from_bytes(suite, &public)
                 .map_err(|e| format!("JWK {i}: `pub`: {e}"))?;
             if *public_key.key_id() != kid {
@@ -503,6 +543,126 @@ mod tests {
             "{\"a\": \"x\"",
         ] {
             assert!(parse_psk_file(bad).is_err(), "{bad}");
+        }
+    }
+}
+
+/// The shared JWK vectors (`vectors/jwk.json`, spec section 15.1).
+#[cfg(test)]
+mod jwk_vectors {
+    use super::*;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+            .collect()
+    }
+
+    /// Reads `input` as `read_as` says. The tool reads JWK Sets; a single JWK
+    /// goes through the same per-JWK reader, and the test then checks that it
+    /// gave the kind of key asked for, with or without its private key.
+    fn read_as(read_as: &str, input: &[u8]) -> Result<KeyRing, String> {
+        let (signer, private) = match read_as {
+            "set" => return KeyRing::from_jwk_set(input, false),
+            "set-public" => return KeyRing::from_jwk_set(input, true),
+            "recipient-public" => (false, false),
+            "recipient-private" => (false, true),
+            "signer-public" => (true, false),
+            "signer-private" => (true, true),
+            other => panic!("unknown read_as {other}"),
+        };
+        let jwk = json::parse(input).map_err(String::from)?;
+        let mut ring = KeyRing::default();
+        ring.add_jwk(&jwk, 0, !private)?;
+        let right_kind = if signer {
+            ring.recipients.is_empty()
+                && ring
+                    .signers
+                    .values()
+                    .all(|s| s.private.is_some() == private)
+        } else {
+            ring.signers.is_empty()
+                && ring
+                    .recipients
+                    .values()
+                    .all(|r| r.private.is_some() == private)
+        };
+        if right_kind {
+            Ok(ring)
+        } else {
+            Err("not the kind of key asked for".into())
+        }
+    }
+
+    /// Every key of a ring in the vectors' terms (without `name`), by key ID.
+    fn describe(ring: &KeyRing) -> BTreeMap<String, Value> {
+        let mut out = BTreeMap::new();
+        for (id, r) in &ring.recipients {
+            out.insert(
+                id.to_hex(),
+                serde_json::json!({
+                    "kind": "recipient",
+                    "suite": format!("0x{:04x}", r.public.suite().id()),
+                    "key_id": id.to_hex(),
+                    "public_key": hex(r.public.encoded()),
+                    "private_seed": r.private.as_ref().map(|k| hex(k.seed())),
+                    "psk_identifier": r.public.psk_identifier().map(hex),
+                }),
+            );
+        }
+        for (id, s) in &ring.signers {
+            out.insert(
+                id.to_hex(),
+                serde_json::json!({
+                    "kind": "signer",
+                    "suite": format!("0x{:04x}", s.public.suite().id()),
+                    "key_id": id.to_hex(),
+                    "public_key": hex(s.public.encoded()),
+                    "private_seed": s.private.as_ref().map(|k| hex(k.seed())),
+                    "psk_identifier": null,
+                }),
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn shared_jwk_vectors() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/jwk.json");
+        let file: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("jwk.json")).expect("JSON");
+        assert_eq!(file["format"], "post-jwk");
+        assert_eq!(file["spec_version"], post_envelope::SPEC_VERSION);
+        let vectors = file["vectors"].as_array().expect("vectors");
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let id = v["id"].as_str().expect("id");
+            let got = read_as(
+                v["read_as"].as_str().expect("read_as"),
+                &unhex(v["input"].as_str().expect("input")),
+            );
+            if let Some(error) = v["expected_error"].as_str() {
+                assert_eq!(error, "format", "{id}");
+                assert!(got.is_err(), "{id}: accepted, want {error}");
+                continue;
+            }
+            let ring = got.unwrap_or_else(|e| panic!("{id}: rejected: {e}"));
+            let want: BTreeMap<String, Value> = v["keys"]
+                .as_array()
+                .expect("keys")
+                .iter()
+                .map(|k| {
+                    let mut k = k.clone();
+                    k.as_object_mut().expect("key").remove("name");
+                    (k["key_id"].as_str().expect("key_id").to_owned(), k)
+                })
+                .collect();
+            assert_eq!(describe(&ring), want, "{id}");
         }
     }
 }
