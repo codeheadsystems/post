@@ -168,7 +168,10 @@ created exclusively. Once it is complete and synced it gets its name with a
 hard link, which fails if the name exists, so an existing file is never
 replaced, even by another process racing `post`. With `--force` it is
 renamed over the name instead (atomic on one file system), and the new file
-keeps its own mode. On a file system without hard links, `encrypt` and
+keeps its own mode. An existing `--out` that is neither a regular file nor a
+symbolic link (a directory, device, FIFO or socket, such as `/dev/null`) is
+refused, even with `--force`: omit `--out` to write to standard output. A
+symbolic link is not followed; with `--force` the link itself is replaced. On a file system without hard links, `encrypt` and
 `decrypt` need `--force`; `keygen`, which never replaces a file, cannot
 write there, so write the keys to another file system. A
 process killed by a signal leaves its temporary file behind; it never has the

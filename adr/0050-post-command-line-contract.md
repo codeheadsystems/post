@@ -180,3 +180,9 @@ These record behaviour settled after the review; the decision above stands.
   own temporaries. `encrypt` and `decrypt` should not write into a store
   while `post upgrade run` works on it; leftover temporaries are removed by
   hand.
+- **Only files are replaced.** An existing destination that is neither a
+  regular file nor a symbolic link (a directory, device, FIFO or socket, such
+  as `--out /dev/null`) is refused as a usage error, even with `--force`;
+  the message says to omit `--out` to write to standard output. A symbolic
+  link at the destination is not followed to decide this: `--force` replaces
+  the link itself, as before.

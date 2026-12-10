@@ -1320,6 +1320,71 @@ fn messages_do_not_depend_on_which_check_failed() {
 
 #[cfg(unix)]
 #[test]
+fn a_destination_that_is_not_a_regular_file_is_refused() {
+    let f = Fixture::new();
+    let pt = plaintext(3000);
+    let input = f.put("plain", &pt);
+    let object = f.put("obj.post", &{
+        let out = f.post(
+            &["encrypt", "--recipients", "@alice.pub", "--in", &input],
+            b"",
+        );
+        assert_eq!(status(&out), 0, "{}", stderr(&out));
+        out.stdout
+    });
+    let socket = f.root.join("out/socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    std::fs::create_dir(f.root.join("out/dir")).expect("dir");
+    for dest in [
+        "/dev/null".to_string(),
+        f.path("out/socket"),
+        f.path("out/dir"),
+    ] {
+        for force in [false, true] {
+            let mut encrypt = vec![
+                "encrypt",
+                "--recipients",
+                "@alice.pub",
+                "--in",
+                &input,
+                "--out",
+                &dest,
+            ];
+            let mut decrypt = vec![
+                "decrypt",
+                "--keys",
+                "@alice.priv",
+                "--in",
+                &object,
+                "--out",
+                &dest,
+            ];
+            if force {
+                encrypt.push("--force");
+                decrypt.push("--force");
+            }
+            for args in [encrypt, decrypt] {
+                let out = f.post(&args, b"");
+                assert_eq!(status(&out), 2, "{args:?}: {}", stderr(&out));
+                assert!(
+                    stderr(&out).contains("is not a regular file")
+                        && stderr(&out).contains("omit --out"),
+                    "{args:?}: {}",
+                    stderr(&out)
+                );
+                assert!(out.stdout.is_empty(), "{args:?}");
+            }
+        }
+    }
+    assert_eq!(
+        f.out_entries(),
+        vec!["dir".to_string(), "socket".to_string()],
+        "nothing written next to them"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_non_unicode_argument_is_a_usage_error() {
     use std::os::unix::ffi::OsStrExt;
     let f = Fixture::new();

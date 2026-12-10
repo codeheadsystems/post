@@ -38,11 +38,17 @@ pub fn file_arg(value: Option<&str>) -> Option<&Path> {
 }
 
 /// Fails if `dest` exists (as anything, including a dangling symbolic link)
-/// and replacing it was not asked for. Checked before any work is done; the
-/// final link re-checks atomically.
+/// and replacing it was not asked for, and, even with `force`, if it is not a
+/// regular file or a symbolic link (a directory, device, FIFO or socket such
+/// as `/dev/null`): it could not be replaced by a file. A symbolic link is
+/// judged by itself, not followed. Checked before any work is done; the final
+/// link re-checks atomically.
 pub fn check_free(dest: &Path, force: bool) -> Result<(), String> {
     match std::fs::symlink_metadata(dest) {
-        Ok(meta) if meta.is_dir() => Err(format!("{} is a directory", dest.display())),
+        Ok(meta) if !meta.is_file() && !meta.is_symlink() => Err(format!(
+            "{} is not a regular file; omit --out to write to standard output",
+            dest.display()
+        )),
         Ok(_) if !force => Err(format!(
             "{} exists; it is never replaced without --force",
             dest.display()
@@ -306,6 +312,26 @@ mod tests {
         p.file().write_all(b"new").expect("write");
         assert!(p.commit(false).is_err());
         assert!(!target.exists(), "the link's target was not written");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_or_a_symbolic_link_is_replaced() {
+        let d = temp_dir("special");
+        let socket = d.join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+        for dest in [Path::new("/dev/null"), &socket, &d] {
+            for force in [false, true] {
+                let e = check_free(dest, force).expect_err("refused");
+                assert!(e.contains("omit --out"), "{e}");
+            }
+        }
+        // A symbolic link is judged by itself, not by its target.
+        let link = d.join("link");
+        std::os::unix::fs::symlink("/dev/null", &link).expect("symlink");
+        assert!(check_free(&link, false).is_err());
+        assert!(check_free(&link, true).is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 
