@@ -164,3 +164,19 @@ Withdrawn suites are read by `post upgrade`, which replaces them.
   dependency in the tool; a PSK file is one line of JSON.
 - **Offer the upgrade source policy on decrypt:** it reads withdrawn suites;
   those objects belong to `post upgrade`, which replaces them.
+
+## Amendments
+
+### 2026-12-10: after an internal review
+
+These record behaviour settled after the review; the decision above stands.
+
+- **`post upgrade` skips the commands' temporary files.** A file named
+  exactly `.NAME.post-tmp-PID-N` (the pattern above, checked as strictly as
+  the runner's own `.NAME.post-upgrade-tmp-PID-STEP`) is not an object: `post
+  upgrade plan` and `run` report it as `skipped-temporary` and count it, but
+  never read, upgrade or remove it, since it may belong to a command still
+  running (these commands take no store lock). The runner removes only its
+  own temporaries. `encrypt` and `decrypt` should not write into a store
+  while `post upgrade run` works on it; leftover temporaries are removed by
+  hand.

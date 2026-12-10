@@ -292,6 +292,14 @@ fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
                 );
                 continue;
             }
+            (Kind::CliTemporary, _) => {
+                bump("status", "skipped-temporary".into());
+                println!(
+                    "{}",
+                    json!({ "path": e.name, "status": "skipped-temporary" })
+                );
+                continue;
+            }
             _ => {
                 bump("status", "not-post".into());
                 println!("{}", json!({ "path": e.name, "status": "not-post" }));

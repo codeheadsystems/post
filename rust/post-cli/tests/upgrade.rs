@@ -832,6 +832,82 @@ fn only_the_runner_s_own_temporaries_are_removed() {
 }
 
 #[test]
+fn command_line_temporaries_are_skipped_and_kept() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let objects = populate(&keys, &f);
+    // Left by `post encrypt` killed part-way (truncated) and killed just
+    // before naming its output (complete). Either may also belong to a
+    // `post encrypt` still running, so the runner neither upgrades nor
+    // removes them.
+    let truncated = ".big.post-tmp-1-0";
+    let complete = "nested/.e.post.post-tmp-22-3";
+    let half = &objects[0].1[..objects[0].1.len() / 2];
+    f.put(truncated, half);
+    f.put(complete, &objects[2].1);
+    // Names that only look like one are objects.
+    let lookalikes = ["big.post-tmp-1-0", ".big.post-tmp-1-0.bak"];
+    for name in lookalikes {
+        f.put(name, &objects[3].1);
+    }
+    let to = kid(keys.bob.key_id());
+
+    let out = f.post("plan", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plan = lines(&out);
+    for name in [truncated, complete] {
+        assert_eq!(
+            result_of(&plan, name)["status"],
+            "skipped-temporary",
+            "{name}"
+        );
+    }
+    for name in lookalikes {
+        assert_eq!(result_of(&plan, name)["status"], "upgrade", "{name}");
+    }
+    let summary = &plan.last().expect("summary")["summary"];
+    assert_eq!(summary["status"]["skipped-temporary"], 2);
+
+    for run in 0..2 {
+        let out = f.post("run", &["--to", &to]);
+        assert!(
+            out.status.success(),
+            "run {run}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let l = lines(&out);
+        for name in [truncated, complete] {
+            assert_eq!(result_of(&l, name)["result"], "skipped-temporary", "{name}");
+        }
+        let summary = &l.last().expect("summary")["summary"];
+        assert_eq!(summary["skipped-temporary"], 2, "run {run}");
+        assert!(
+            !l.iter().any(|x| x["result"] == "removed-temporary"),
+            "run {run}: a command-line temporary was removed"
+        );
+    }
+    assert_eq!(f.get(truncated), half);
+    assert_eq!(f.get(complete), objects[2].1);
+    for name in lookalikes {
+        assert_eq!(
+            recipients_of(&f.get(name)),
+            vec![keys.bob.key_id().clone()],
+            "{name}"
+        );
+    }
+    assert!(
+        !f.audit()
+            .iter()
+            .any(|e| e["path"] == truncated || e["path"] == complete),
+        "temporaries are not objects and have no audit entries"
+    );
+}
+
+#[test]
 fn unknown_options_and_missing_values_exit_2_and_change_nothing() {
     let keys = Keys::new();
     let f = Fixture::new(&keys);

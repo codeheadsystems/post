@@ -225,7 +225,8 @@ changes nothing. Objects with a Withdrawn or Retired suite or format version
 are flagged as priority and upgraded first.
 
 `plan` is the dry run: it reads only headers and prints, per object, its
-status (`upgrade`, `at-target`, `blocked`, `unreadable` or `not-post`), the
+status (`upgrade`, `at-target`, `blocked`, `unreadable`, `not-post` or
+`skipped-temporary`), the
 operations, the priority flag and its suites, then a summary with counts by
 status, format version, suite and operation. It writes nothing and takes no
 lock.
@@ -374,6 +375,15 @@ next to their object, so the final rename stays on one file system. Only
 names of exactly this pattern (a leading `.`, a name, the marker, then digits,
 `-` and digits at the end) are treated as temporaries; any other file, even
 one whose name contains the marker, is a candidate object.
+
+Temporary files of `post keygen`, `encrypt` and `decrypt`
+(`.NAME.post-tmp-PID-N`, matched just as strictly) are not objects either.
+`plan` and `run` report each as `skipped-temporary` and count them in the
+summary, but never read, upgrade or remove them: one may belong to a `post
+encrypt` that is still running, and those commands take no store lock. Do
+not let `post encrypt` or `post decrypt` write into a store while `post
+upgrade run` is working on it, and remove leftover `.NAME.post-tmp-PID-N`
+files by hand once no such command is running.
 
 The audit log is append-only JSON lines. Each entry has the time (UTC), the
 operator (`--operator`, else `$USER`), the path, the source's `object_id`,

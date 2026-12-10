@@ -25,16 +25,30 @@ pub fn temporary_name(object_name: &str, pid: u32, step: usize) -> String {
     format!(".{object_name}{TEMP_MARKER}{pid}-{step}")
 }
 
-/// Whether a file name is exactly the runner's temporary pattern (see
-/// [`temporary_name`]). Any other file is a candidate object, even if its
-/// name contains the marker.
-pub fn is_temporary(file_name: &str) -> bool {
+/// Whether a file name is exactly `.`, a name, `marker`, digits, `-` and
+/// digits.
+fn matches_temporary(file_name: &str, marker: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     file_name
         .strip_prefix('.')
-        .and_then(|rest| rest.rsplit_once(TEMP_MARKER))
+        .and_then(|rest| rest.rsplit_once(marker))
         .and_then(|(object, tail)| Some((object, tail.split_once('-')?)))
         .is_some_and(|(object, (pid, step))| !object.is_empty() && digits(pid) && digits(step))
+}
+
+/// Whether a file name is exactly the runner's temporary pattern (see
+/// [`temporary_name`]). Only these are removed as stray temporaries. Any
+/// other file is a candidate object, even if its name contains the marker.
+pub fn is_temporary(file_name: &str) -> bool {
+    matches_temporary(file_name, TEMP_MARKER)
+}
+
+/// Whether a file name is exactly the temporary pattern of `post keygen`,
+/// `encrypt` and `decrypt` (`.NAME.post-tmp-PID-N`, ADR 0050). Such a file is
+/// skipped: it is not an object, and it may belong to a command that is still
+/// running (those commands take no store lock), so it is never removed.
+pub fn is_cli_temporary(file_name: &str) -> bool {
+    matches_temporary(file_name, crate::output::TEMP_MARKER)
 }
 
 /// What every object should look like after the upgrade.
@@ -147,11 +161,17 @@ pub struct Entry {
     pub has_magic: bool,
     /// The number of hard links to the file (1 where the platform cannot tell).
     pub links: u64,
+    /// A temporary file of `post keygen`, `encrypt` or `decrypt`.
+    pub cli_temporary: bool,
 }
 
 /// How the runner sees a file of the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A temporary file of `post keygen`, `encrypt` or `decrypt`
+    /// ([`is_cli_temporary`]): reported and counted, but never read,
+    /// upgraded or removed.
+    CliTemporary,
     Object,
     /// Starts with the post magic but does not parse (damaged, an unknown
     /// suite, a newer format): a failure, never skipped silently.
@@ -161,6 +181,9 @@ pub enum Kind {
 
 impl Entry {
     pub fn kind(&self) -> Kind {
+        if self.cli_temporary {
+            return Kind::CliTemporary;
+        }
         match (&self.info, self.has_magic) {
             (Some(_), _) => Kind::Object,
             (None, true) => Kind::Unreadable,
@@ -192,7 +215,9 @@ pub fn refusal(entry: &Entry) -> Option<String> {
 
 /// Every regular file of the store, in name order, except runner state
 /// directories (at any depth, so a run over a sub-store leaves nothing the
-/// outer store would report) and temporary files. Symbolic links are skipped.
+/// outer store would report) and the runner's temporary files. Symbolic links
+/// are skipped. Temporary files of the other commands are listed as
+/// [`Kind::CliTemporary`] without being read.
 pub fn walk(store: &Path) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     let mut stack = vec![(store.to_path_buf(), String::new())];
@@ -222,12 +247,13 @@ pub fn walk(store: &Path) -> Result<Vec<Entry>, String> {
                     info: None,
                     has_magic: false,
                     links: 1,
+                    cli_temporary: is_cli_temporary(&file_name),
                 });
             }
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    for e in &mut out {
+    for e in out.iter_mut().filter(|e| !e.cli_temporary) {
         e.links = std::fs::metadata(&e.path).map_or(1, |m| link_count(&m));
         let Ok(mut f) = File::open(&e.path) else {
             continue;
@@ -287,5 +313,27 @@ mod tests {
         ] {
             assert!(!is_temporary(name), "{name}");
         }
+    }
+
+    #[test]
+    fn the_command_line_temporary_pattern_is_separate() {
+        assert!(is_cli_temporary(".big.post-tmp-1-0"));
+        assert!(is_cli_temporary(".a.post.post-tmp-123-99"));
+        for name in [
+            "big.post-tmp-1-0",
+            ".big.post-tmp-1",
+            ".big.post-tmp-1-",
+            ".big.post-tmp--0",
+            ".big.post-tmp-1-0a",
+            "..post-tmp-1-0",
+            ".big.post-tmp-1-0.bak",
+            ".x.post-upgrade-tmp-1-2",
+            "a.post",
+        ] {
+            assert!(!is_cli_temporary(name), "{name}");
+        }
+        // The runner removes only its own pattern.
+        assert!(!is_temporary(".big.post-tmp-1-0"));
+        assert!(!is_cli_temporary(&temporary_name("a.post", 1, 0)));
     }
 }

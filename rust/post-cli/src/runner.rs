@@ -706,6 +706,16 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
                 );
                 continue;
             }
+            (Kind::CliTemporary, _) => {
+                // Possibly still being written by `post encrypt` or `decrypt`,
+                // which take no lock: never read or removed here.
+                *counts.entry("skipped-temporary").or_default() += 1;
+                println!(
+                    "{}",
+                    json!({ "path": entry.name, "result": "skipped-temporary" })
+                );
+                continue;
+            }
             _ => {
                 *counts.entry("not_post").or_default() += 1;
                 println!("{}", json!({ "path": entry.name, "result": "not-post" }));

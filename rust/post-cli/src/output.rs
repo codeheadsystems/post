@@ -13,8 +13,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The marker in the names of temporary output files.
-const TEMP_MARKER: &str = ".post-tmp-";
+/// The marker in the names of temporary output files. `post upgrade` skips
+/// files of this pattern (`plan::is_cli_temporary`).
+pub const TEMP_MARKER: &str = ".post-tmp-";
 
 /// How many temporary names to try before giving up.
 const TEMP_ATTEMPTS: u32 = 100;
