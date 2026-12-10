@@ -8,6 +8,8 @@
 //! [`MAX_DEPTH`] nested arrays and objects. `serde_json` is not used here: it
 //! keeps the last of two duplicate members and its strings cannot be erased.
 
+use std::collections::HashSet;
+
 use zeroize::Zeroizing;
 
 /// The largest JWK or JWK Set accepted, in bytes.
@@ -114,6 +116,9 @@ impl Parser<'_> {
     fn object(&mut self) -> Result<Json> {
         self.open()?;
         let mut members: Vec<(String, Json)> = Vec::new();
+        // Member names are never key material, so the set may keep plain
+        // copies of them; it makes the duplicate check linear.
+        let mut names: HashSet<String> = HashSet::new();
         if !self.eat(b'}') {
             loop {
                 if self.peek() != Some(b'"') {
@@ -121,7 +126,7 @@ impl Parser<'_> {
                 }
                 let name = self.string()?;
                 let name = String::from_utf8(name.to_vec()).map_err(|_| SYNTAX)?;
-                if members.iter().any(|(n, _)| *n == name) {
+                if !names.insert(name.clone()) {
                     return Err("a member name appears twice");
                 }
                 self.skip_whitespace();
@@ -294,6 +299,28 @@ mod tests {
         assert!(parse(&big).is_ok());
         big.push(b' ');
         assert!(parse(&big).is_err());
+    }
+
+    /// Many distinct member names must not make the duplicate check
+    /// quadratic: about 105,000 names in 1 MiB took seconds per parse.
+    #[test]
+    fn many_member_names() {
+        let mut input = String::from("{\"keys\":[]");
+        let mut i = 0u32;
+        loop {
+            let member = format!(",\"{i}\":1");
+            if input.len() + member.len() + 1 > MAX_INPUT_LENGTH {
+                break;
+            }
+            input.push_str(&member);
+            i += 1;
+        }
+        input.push('}');
+        assert!(i > 100_000);
+        let start = std::time::Instant::now();
+        assert!(parse(input.as_bytes()).is_ok());
+        let elapsed = start.elapsed();
+        assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
     }
 
     #[test]
