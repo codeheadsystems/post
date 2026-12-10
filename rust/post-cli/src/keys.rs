@@ -13,6 +13,7 @@ use post_envelope::{
 #[cfg(test)]
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -157,13 +158,25 @@ fn signature_suite_of(alg: &str) -> Option<SignatureSuite> {
         .find(|s| s.name() == alg)
 }
 
+/// Reads a JWK Set file, but never more than one byte past the parser's
+/// size limit: the parser then rejects an over-limit file as it would any
+/// over-limit input, without the whole file in memory.
+fn read_limited(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let mut out = Zeroizing::new(Vec::new());
+    std::fs::File::open(path)
+        .map_err(cannot)?
+        .take(json::MAX_INPUT_LENGTH as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(cannot)?;
+    Ok(out)
+}
+
 impl KeyRing {
     /// Loads a JWK Set, and optionally a PSK file, checking every key the way
     /// spec sections 8.4 and 8.5 require. JWKs may be public or private.
     pub fn load(jwks: &Path, psks: Option<&Path>) -> Result<KeyRing, String> {
-        let set = Zeroizing::new(
-            std::fs::read(jwks).map_err(|e| format!("cannot read {}: {e}", jwks.display()))?,
-        );
+        let set = read_limited(jwks)?;
         let mut ring =
             KeyRing::from_jwk_set(&set, false).map_err(|e| format!("{}: {e}", jwks.display()))?;
         if let Some(p) = psks {
@@ -507,6 +520,32 @@ mod tests {
         let p = write(&d, "bad3.jwks", &serde_json::json!({ "keys": [bad] }));
         assert!(KeyRing::load(&p, None).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rejects_an_over_limit_key_file() {
+        let d = temp_dir("limit");
+        let p = d.join("big.jwks");
+        let mut big = b"{\"keys\":[]}".to_vec();
+        big.resize(json::MAX_INPUT_LENGTH + 1, b' ');
+        std::fs::write(&p, &big).expect("write");
+        let e = KeyRing::load(&p, None).err().expect("rejected");
+        assert!(e.contains("over the 1 MiB limit"), "{e}");
+        big.pop();
+        std::fs::write(&p, &big).expect("write");
+        assert!(KeyRing::load(&p, None).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An endless key file (here /dev/zero) is rejected after the limit, not
+    /// read until memory runs out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_reading_an_endless_key_file() {
+        let e = KeyRing::load(Path::new("/dev/zero"), None)
+            .err()
+            .expect("rejected");
+        assert!(e.contains("over the 1 MiB limit"), "{e}");
     }
 
     #[test]
