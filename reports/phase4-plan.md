@@ -26,6 +26,15 @@ SPDX-License-Identifier: MIT
   path becomes `github.com/codeheadsystems/post/go` before the first tag, and
   every repository URL in package metadata points there. The Maven group
   stays `com.codeheadsystems`.
+- **JWK Sets skip keys for unknown post suites** (decided 2026-12-10): a
+  well-formed JWK whose `alg` has the post shape (`post-W-0x` and four hex
+  digits) but names a suite missing from the reader's registry snapshot is
+  skipped; every other defect still rejects the whole set. This replaces
+  ADR 0048's all-or-nothing rule for that case, in a superseding ADR, so that
+  adding a new suite to a shared JWK Set does not lock out older readers.
+- **Release artifacts** (decided 2026-12-10): Sigstore-based GitHub artifact
+  attestations and CycloneDX SBOMs; the Maven Central publication is also
+  PGP-signed, as Central requires.
 - **No external reviewer for now.** Phase 4 keeps the independent internal
   reviews; the external review brief moves to a later phase.
 
