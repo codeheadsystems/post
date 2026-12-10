@@ -39,7 +39,10 @@ command line:
   `decrypt` command, as it does the others.
 - **Reader:** `post decrypt` reads every library's corpus, its own, and every
   upgrade result, holding the case's `decrypt_with` keys. A case with the
-  `require-signature` policy passes its signers with `--verify`. Each object
+  `require-signature` policy passes its signers with `--verify`; the
+  `strict` and `cnsa` policies become `--policy strict` and `--policy cnsa`.
+  `allow-experimental` and `upgrade-source` have no `post` option, so a
+  case using them fails for the tool. Each object
   is read twice: from a file to a file (`--in`, `--out`), then from standard
   input to standard output. Both must give the plaintext and exit status 0,
   and for a case with a `signer`, the report must say the signature

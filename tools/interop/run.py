@@ -43,6 +43,16 @@ CLI_ERRORS = {
     "post: no usable key": "key-unavailable",
     "post: authentication failed": "authentication",
 }
+# The named policies of spec section 15.2 that `post decrypt` offers, as its
+# options (ADR 0050). `require-signature` is the default policy with the
+# case's signers given with --verify. `allow-experimental` and
+# `upgrade-source` have no post option.
+CLI_POLICIES = {
+    "default": [],
+    "require-signature": [],
+    "strict": ["--policy", "strict"],
+    "cnsa": ["--policy", "cnsa"],
+}
 
 
 def java_command(out: Path):
@@ -200,10 +210,11 @@ class Cli:
                 # it is verified whenever --keys holds the key.
                 args += ["--verify" if case["policy"] == "require-signature" else "--keys",
                          self.key_file(n, False)]
-            if case["policy"] not in ("default", "require-signature"):
+            if case["policy"] not in CLI_POLICIES:
                 results[name] = "error"
                 errors.append(f"{name}: policy {case['policy']} has no post option")
                 continue
+            args += CLI_POLICIES[case["policy"]]
             args += self.psk_args(recipients, f"{set_name}-{name}")
             expected = plaintext(self.lengths[name])
             signer_kid = self.keys[case["signer"]]["kid"] if case.get("signer") else None
