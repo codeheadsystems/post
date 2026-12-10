@@ -107,7 +107,9 @@ post encrypt --recipients JWKS... [--psks FILE] [--sign JWKS] [--chunk-size-exp 
 - `--recipients` (repeatable): every recipient key in these JWK Sets is a
   recipient; signer keys in them are ignored. Public keys are enough. Up to
   64 recipients, all of the same security class.
-- `--psks`: the PSKs of W-0x0002 recipients.
+- `--psks`: the PSKs of W-0x0002 recipients. As with `post upgrade`, the
+  file may name only PSK-suite recipients present in the `--recipients`
+  files; any other `kid` is an error.
 - `--sign`: a JWK Set holding exactly one ML-DSA-87 private key, which signs
   the object.
 - `--chunk-size-exp`: 12 to 20 (default 16, chunks of 64 KiB).
@@ -131,7 +133,9 @@ post decrypt --keys JWKS... [--psks FILE] [--verify JWKS...] [--policy NAME]
 
 - `--keys` (repeatable): JWK Sets holding recipient private keys, and
   optionally signer public keys.
-- `--psks`: the PSKs of W-0x0002 recipients.
+- `--psks`: the PSKs of W-0x0002 recipients. As with `post upgrade`, the
+  file may name only PSK-suite recipients present in the `--keys` files;
+  any other `kid` is an error.
 - `--verify` (repeatable): JWK Sets of signer public keys. With `--verify`,
   the object must be signed, by one of these keys, and the signature must
   verify; signer keys in `--keys` are then not used. Without it, a signature
@@ -168,15 +172,22 @@ created exclusively. Once it is complete and synced it gets its name with a
 hard link, which fails if the name exists, so an existing file is never
 replaced, even by another process racing `post`. With `--force` it is
 renamed over the name instead (atomic on one file system), and the new file
-keeps its own mode. An existing `--out` that is neither a regular file nor a
-symbolic link (a directory, device, FIFO or socket, such as `/dev/null`) is
-refused, even with `--force`: omit `--out` to write to standard output. A
-symbolic link is not followed; with `--force` the link itself is replaced. On a file system without hard links, `encrypt` and
+keeps its own mode. On a file system without hard links, `encrypt` and
 `decrypt` need `--force`; `keygen`, which never replaces a file, cannot
-write there, so write the keys to another file system. A
-process killed by a signal leaves its temporary file behind; it never has the
-destination's name, and when decrypting it is private and holds only
-verified chunks.
+write there, so write the keys to another file system.
+
+An existing `--out` that is neither a regular file nor a symbolic link (a
+directory, device, FIFO or socket, such as `/dev/null`) is refused, even
+with `--force`: omit `--out` to write to standard output. A symbolic link
+is not followed; with `--force` the link itself is replaced.
+
+A process killed by a signal (or a machine that crashes) cannot remove its
+temporary file, so a `.NAME.post-tmp-PID-N` file may be left next to the
+destination. It never has the destination's name. A decrypting one is
+private (mode 0600) and holds only plaintext of chunks that verified, but
+not necessarily all of them; a keygen one may hold a private key. Remove it
+once the command is no longer running. `post upgrade` skips such files in a
+store and does not remove them (see "Store layout").
 
 ### `post inspect FILE...`
 
