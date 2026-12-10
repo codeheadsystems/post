@@ -15,16 +15,22 @@ public final class SignerPrivateKey implements Destroyable {
     private final SignerPublicKey publicKey;
     private volatile boolean destroyed;
 
-    private SignerPrivateKey(SignatureSuite suite, byte[] seed) {
+    /** Takes ownership of {@code seed}, and erases it if the seed is not valid. */
+    SignerPrivateKey(SignatureSuite suite, byte[] seed) {
         this.suite = suite;
-        this.seed = seed.clone();
-        MLDSAPrivateKeyParameters sk = MlDsaOps.privateKey(suite, this.seed);
-        this.publicKey = SignerPublicKey.of(suite, sk.getPublicKeyParameters().getEncoded());
+        this.seed = seed;
+        try {
+            MLDSAPrivateKeyParameters sk = MlDsaOps.privateKey(suite, seed);
+            this.publicKey = SignerPublicKey.of(suite, sk.getPublicKeyParameters().getEncoded());
+        } catch (RuntimeException e) {
+            Bytes.zero(seed);
+            throw e;
+        }
     }
 
     /** Recreates a signer key from its seed. */
     public static SignerPrivateKey fromSeed(SignatureSuite suite, byte[] seed) {
-        return new SignerPrivateKey(suite, seed);
+        return new SignerPrivateKey(suite, seed.clone());
     }
 
     /**

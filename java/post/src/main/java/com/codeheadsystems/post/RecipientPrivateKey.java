@@ -18,14 +18,20 @@ public final class RecipientPrivateKey implements Destroyable {
     private final RecipientPublicKey publicKey;
     private volatile boolean destroyed;
 
-    private RecipientPrivateKey(WrapSuite suite, byte[] seed, byte[] pskIdentifier) {
+    /** Takes ownership of {@code seed}, and erases it if the seed is not valid. */
+    RecipientPrivateKey(WrapSuite suite, byte[] seed, byte[] pskIdentifier) {
         this.suite = suite;
-        this.seed = seed.clone();
-        AsymmetricCipherKeyPair kp = HpkeOps.keyPair(suite, this.seed);
-        byte[] pk = HpkeOps.serializePublicKey(suite, kp);
-        this.publicKey = suite.usesPsk()
-                ? RecipientPublicKey.ofPsk(suite, pk, pskIdentifier)
-                : RecipientPublicKey.of(suite, pk);
+        this.seed = seed;
+        try {
+            AsymmetricCipherKeyPair kp = HpkeOps.keyPair(suite, seed);
+            byte[] pk = HpkeOps.serializePublicKey(suite, kp);
+            this.publicKey = suite.usesPsk()
+                    ? RecipientPublicKey.ofPsk(suite, pk, pskIdentifier)
+                    : RecipientPublicKey.of(suite, pk);
+        } catch (RuntimeException e) {
+            Bytes.zero(seed);
+            throw e;
+        }
     }
 
     /** Recreates a base-mode private key from its seed. */
@@ -33,7 +39,7 @@ public final class RecipientPrivateKey implements Destroyable {
         if (suite.usesPsk()) {
             throw new IllegalArgumentException(suite.registryName() + " needs a PSK identifier");
         }
-        return new RecipientPrivateKey(suite, seed, new byte[0]);
+        return new RecipientPrivateKey(suite, seed.clone(), new byte[0]);
     }
 
     /** Recreates a PSK-suite private key from its seed and PSK identifier. */
@@ -42,7 +48,7 @@ public final class RecipientPrivateKey implements Destroyable {
             throw new IllegalArgumentException(suite.registryName() + " does not use a PSK");
         }
         RecipientPublicKey.checkPskIdentifier(pskIdentifier);
-        return new RecipientPrivateKey(suite, seed, pskIdentifier);
+        return new RecipientPrivateKey(suite, seed.clone(), pskIdentifier);
     }
 
     /**
