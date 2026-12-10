@@ -120,7 +120,21 @@ impl PendingFile {
     /// Syncs the file and gives it its name: a hard link that fails if the
     /// name exists, or with `force` a rename over it. The temporary name is
     /// removed either way.
-    pub fn commit(mut self, force: bool) -> Result<(), String> {
+    pub fn commit(self, force: bool) -> Result<(), String> {
+        self.finish(force, "on a file system without hard links, use --force")
+    }
+
+    /// [`commit`](Self::commit) without `force`, for `post keygen`, which
+    /// never replaces a file and so has no `--force` to suggest.
+    pub fn commit_new(self) -> Result<(), String> {
+        self.finish(
+            false,
+            "if this file system does not support hard links, which post keygen needs to \
+             avoid overwriting files, write the keys to another one",
+        )
+    }
+
+    fn finish(mut self, force: bool, no_link_hint: &str) -> Result<(), String> {
         let file = self.file.take().expect("open until committed");
         file.sync_all()
             .map_err(|e| format!("cannot write {}: {}", self.dest.display(), e.kind()))?;
@@ -137,7 +151,7 @@ impl PendingFile {
                     )
                 } else {
                     format!(
-                        "cannot create {} ({}); on a file system without hard links, use --force",
+                        "cannot create {} ({}); {no_link_hint}",
                         self.dest.display(),
                         e.kind()
                     )
@@ -292,6 +306,24 @@ mod tests {
         p.file().write_all(b"new").expect("write");
         assert!(p.commit(false).is_err());
         assert!(!target.exists(), "the link's target was not written");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_link_suggests_force_only_where_there_is_one() {
+        let d = temp_dir("nolink");
+        // The link fails for another reason than an existing name: the
+        // temporary is gone. (A file system without hard links fails here.)
+        let p = PendingFile::create(&d.join("k.priv"), true).expect("create");
+        std::fs::remove_file(&p.temp).expect("remove");
+        let e = p.commit_new().expect_err("no link");
+        assert!(e.contains("post keygen needs"), "{e}");
+        assert!(!e.contains("--force"), "keygen has no --force: {e}");
+
+        let p = PendingFile::create(&d.join("obj.post"), false).expect("create");
+        std::fs::remove_file(&p.temp).expect("remove");
+        let e = p.commit(false).expect_err("no link");
+        assert!(e.contains("--force"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

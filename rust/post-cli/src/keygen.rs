@@ -202,8 +202,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     drop(private_text);
     // The public file first: if the private one then cannot be named, the
     // public file just created is removed, so no half of a pair remains.
-    public_file.commit(false)?;
-    if let Err(e) = private_file.commit(false) {
+    public_file.commit_new()?;
+    if let Err(e) = private_file.commit_new() {
         let _ = std::fs::remove_file(public);
         return Err(e);
     }
