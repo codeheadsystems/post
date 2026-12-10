@@ -26,6 +26,7 @@ type jwkVector struct {
 	ID            string         `json:"id"`
 	ReadAs        string         `json:"read_as"`
 	Input         string         `json:"input"`
+	InputPaddedTo *int           `json:"input_padded_to"`
 	ExpectedError *string        `json:"expected_error"`
 	Keys          []jwkVectorKey `json:"keys"`
 }
@@ -115,7 +116,11 @@ func TestJWKVectors(t *testing.T) {
 	}
 	for _, v := range vectors {
 		t.Run(v.ID, func(t *testing.T) {
-			keys, err := readAs(v.ReadAs, unhex(t, v.Input))
+			input := unhex(t, v.Input)
+			if v.InputPaddedTo != nil {
+				input = padded(input, *v.InputPaddedTo)
+			}
+			keys, err := readAs(v.ReadAs, input)
 			if v.ExpectedError != nil {
 				if err == nil || KindOf(err).String() != *v.ExpectedError {
 					t.Fatalf("got %v, want %s", err, *v.ExpectedError)

@@ -40,7 +40,8 @@ class JwkTest {
 
     private static void check(Map<String, Object> v) throws IOException {
         String readAs = Json.string(v, "read_as");
-        byte[] input = VectorTest.hex(v, "input");
+        Integer paddedTo = v.get("input_padded_to") == null ? null : (int) Json.integer(v, "input_padded_to");
+        byte[] input = JwkVectors.padded(VectorTest.hex(v, "input"), paddedTo);
         Object error = v.get("expected_error");
         if (error != null) {
             PostException e = assertThrows(PostException.class, () -> read(readAs, input));

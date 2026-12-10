@@ -7,9 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Generates {@code vectors/jwk.json} (spec sections 8.4, 8.5 and 15.1): JWKs
@@ -38,6 +40,7 @@ final class JwkVectors {
     private final TestKeys keys;
     private final List<Object> vectors = new ArrayList<>();
     private final Map<String, byte[]> seeds = new LinkedHashMap<>();
+    private final Set<String> ids = new HashSet<>();
 
     JwkVectors(TestKeys keys) {
         this.keys = keys;
@@ -195,16 +198,26 @@ final class JwkVectors {
     }
 
     private void invalid(String id, String description, String readAs, byte[] input) {
-        add(id, description, readAs, input, null);
+        add(id, description, readAs, input, null, null);
     }
 
     private void add(String id, String description, String readAs, byte[] input, List<Map<String, Object>> expect) {
-        if (seeds.containsKey(id) || !READ_AS.contains(readAs)) {
+        add(id, description, readAs, input, null, expect);
+    }
+
+    /**
+     * Adds a vector. If {@code paddedTo} is not null, the input read is
+     * {@code input} followed by spaces up to {@code paddedTo} bytes (spec
+     * section 15.1), so that inputs at the size limit need not be written out.
+     */
+    private void add(String id, String description, String readAs, byte[] input, Integer paddedTo,
+            List<Map<String, Object>> expect) {
+        if (!ids.add(id) || !READ_AS.contains(readAs)) {
             throw new IllegalStateException(id);
         }
         int got;
         try {
-            got = read(readAs, input).size();
+            got = read(readAs, padded(input, paddedTo)).size();
         } catch (PostFormatException e) {
             got = -1;
         }
@@ -217,10 +230,26 @@ final class JwkVectors {
         v.put("description", description);
         v.put("read_as", readAs);
         v.put("input", Bytes.hex(input));
+        v.put("input_padded_to", paddedTo);
         v.put("expected_error", expect == null ? "format" : null);
         v.put("keys", expect);
         vectors.add(v);
-        seeds.put(id, input);
+        if (paddedTo == null) {
+            seeds.put(id, input); // a padded input is too big for a fuzz seed
+        }
+    }
+
+    /** {@code input} followed by spaces up to {@code paddedTo} bytes, or {@code input} if that is null. */
+    static byte[] padded(byte[] input, Integer paddedTo) {
+        if (paddedTo == null) {
+            return input;
+        }
+        if (paddedTo < input.length) {
+            throw new IllegalArgumentException("input_padded_to is shorter than the input");
+        }
+        byte[] out = Arrays.copyOf(input, paddedTo);
+        Arrays.fill(out, input.length, paddedTo, (byte) ' ');
+        return out;
     }
 
     /** Reads {@code input} the way {@code readAs} names, giving every key read. */
@@ -593,6 +622,9 @@ final class JwkVectors {
                 a.copy().raw("\"k\\u0069d\"", quote(b64(alice.kid()))).json());
         invalid("dup-priv", "`priv` twice with the same value.", RS,
                 jwk(alice, true).str("priv", b64(alice.seed())).json());
+        invalid("dup-astral-name", "An unknown member named U+1F600 twice: once as raw UTF-8, once as the"
+                + " escaped surrogate pair \\ud83d\\ude00.", RP,
+                a.copy().raw(quote("\ud83d\ude00"), "1").raw(quote("\\ud83d\\ude00"), "1").json());
         invalid("dup-unknown-member", "An unknown member twice.", RP, a.copy().raw("\"x\"", "1").raw("\"x\"", "1")
                 .json());
         invalid("dup-in-nested-object", "A duplicate name inside an unknown member's object.", RP,
@@ -663,6 +695,11 @@ final class JwkVectors {
         invalid("json-whitespace-only", "Only whitespace.", RP, " \n");
         invalid("json-depth-33", "33 arrays and objects open at once: over the limit.", RP,
                 jwk(alice, false).raw("\"x\"", nested(32)).json());
+        byte[] aliceBytes = a.getBytes(StandardCharsets.UTF_8);
+        add("json-1mib", "alice's public JWK followed by spaces up to 1 MiB (1048576 bytes): the size limit.", RP,
+                aliceBytes, JwkJson.MAX_INPUT_LENGTH, List.of(expected(alice, false)));
+        add("json-over-1mib", "alice's public JWK followed by spaces up to 1048577 bytes: one byte over the size"
+                + " limit.", RP, aliceBytes, JwkJson.MAX_INPUT_LENGTH + 1, null);
     }
 
     /** The JWK with an unknown member first whose string value is the given raw bytes. */

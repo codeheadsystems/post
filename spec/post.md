@@ -1047,8 +1047,11 @@ numbers, and an absent value is `null`. Every file has the top-level members
     library that cannot derandomize every input SHOULD check that the header
     MAC and the body it computes from `dek` and `object_id` match.
 - `jwk.json`: JWKs and JWK Sets (sections 8.4 and 8.5). Every vector has
-  `read_as`, `input`, `expected_error` and `keys`. `input` is the bytes to
-  read, in hex (so that invalid UTF-8 can be expressed). `read_as` is one of
+  `read_as`, `input`, `input_padded_to`, `expected_error` and `keys`. `input`
+  is the bytes to read, in hex (so that invalid UTF-8 can be expressed). If
+  `input_padded_to` is not `null`, the bytes to read are `input` followed by
+  spaces (0x20) up to `input_padded_to` bytes in all; vectors at the size
+  limit use it so that the file need not spell out 1 MiB. `read_as` is one of
   `recipient-public`, `recipient-private`, `signer-public`, `signer-private`
   (one JWK, which must give that kind of key), `set-public` (a JWK Set of
   public keys only) or `set` (a JWK Set whose JWKs may be public or private).

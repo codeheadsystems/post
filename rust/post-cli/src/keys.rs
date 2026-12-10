@@ -738,10 +738,11 @@ mod jwk_vectors {
         assert!(!vectors.is_empty());
         for v in vectors {
             let id = v["id"].as_str().expect("id");
-            let got = read_as(
-                v["read_as"].as_str().expect("read_as"),
-                &unhex(v["input"].as_str().expect("input")),
-            );
+            let mut input = unhex(v["input"].as_str().expect("input"));
+            if let Some(n) = v["input_padded_to"].as_u64() {
+                input.resize(usize::try_from(n).expect("length"), b' ');
+            }
+            let got = read_as(v["read_as"].as_str().expect("read_as"), &input);
             if let Some(error) = v["expected_error"].as_str() {
                 assert_eq!(error, "format", "{id}");
                 assert!(got.is_err(), "{id}: accepted, want {error}");
