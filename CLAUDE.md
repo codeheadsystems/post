@@ -93,6 +93,7 @@ cd java
 ./gradlew :post:generateVectors     # rewrite ../vectors and the fuzz seeds (must be byte-identical)
 ./gradlew :post:fuzz -PfuzzSeconds=600   # Jazzer on the header parser
 ./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180   # body reader
+./gradlew :post:fuzz -PfuzzTarget=JwkFuzzTarget -PfuzzSeconds=600   # JWK and JWK Set reader
 ```
 
 - Registry constants (`WrapSuite`, `ContentSuite`, `SignatureSuite`, ...) are
@@ -172,6 +173,7 @@ go generate ./...         # after a registry change: rewrites registry_gen.go (c
 go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 10m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzBodyReader$' -fuzztime 3m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzOpenPSK$' -fuzztime 3m -fuzzminimizetime 1s ./internal/hpkepsk
+go test -run '^$' -fuzz '^FuzzJWK$' -fuzztime 10m -fuzzminimizetime 1s .
 ```
 
 The `post_unstable_format_1` build tag is Go's counterpart of Rust's
