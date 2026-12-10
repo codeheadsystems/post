@@ -916,10 +916,28 @@ fn a_closed_standard_output_does_not_stop_a_run() {
     let keys = Keys::new();
     let f = Fixture::new(&keys);
     populate(&keys, &f);
-    let (reader, writer) = std::io::pipe().expect("pipe");
-    drop(reader);
+    let to = kid(keys.bob.key_id());
+    let closed = || {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        writer
+    };
+    // The dry run's exit status does not depend on its output either.
     let out = f
-        .command("run", &["--to", &kid(keys.bob.key_id())])
+        .command("plan", &["--to", &to])
+        .stdout(closed())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("runs post");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let writer = closed();
+    let out = f
+        .command("run", &["--to", &to])
         .stdout(writer)
         .stderr(Stdio::piped())
         .output()

@@ -1491,4 +1491,46 @@ fn a_closed_standard_output_does_not_undo_a_committed_result() {
     ]);
     assert_eq!(status(&out), 0, "{}", stderr(&out));
     assert_eq!(std::fs::read(f.root.join("out/plain")).expect("read"), pt);
+
+    // Commands that only print: their exit status is still theirs.
+    let out = f.post_to_closed_stdout(&["inspect", "@out/obj.post"]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    let out = f.post_to_closed_stdout(&["inspect", "@plain"]);
+    assert_eq!(status(&out), 1, "{}", stderr(&out));
+    let out = f.post_to_closed_stdout(&["--version"]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+}
+
+#[test]
+fn a_closed_standard_error_does_not_change_the_exit_status() {
+    let f = Fixture::new();
+    let run = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_post"))
+            .args(f.resolve(args))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(writer)
+            .output()
+            .expect("runs post")
+    };
+    // Usage, a setup error, an object failure and a report on standard error.
+    assert_eq!(status(&run(&[])), 2);
+    assert_eq!(status(&run(&["encrypt", "--bogus"])), 2);
+    let damaged = f.put("damaged.post", b"POST but not an object");
+    assert_eq!(
+        status(&run(&[
+            "decrypt",
+            "--keys",
+            "@alice.priv",
+            "--in",
+            &damaged
+        ])),
+        1
+    );
+    let input = f.put("plain", &plaintext(100));
+    let out = run(&["encrypt", "--recipients", "@alice.pub", "--in", &input]);
+    assert_eq!(status(&out), 0);
+    assert!(!out.stdout.is_empty());
 }

@@ -40,7 +40,7 @@ usage: post keygen  --suite SUITE --private FILE --public FILE [--psk-id TEXT]
        post upgrade run  (the same options) [--audit-log FILE] [--operator NAME]";
 
 fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+    output::say_err(USAGE);
     ExitCode::from(2)
 }
 
@@ -193,7 +193,7 @@ fn inspect(files: &[String]) -> ExitCode {
                 json!({ "file": f, "error": why })
             }
         };
-        println!("{line}");
+        output::say(&line);
     }
     if ok {
         ExitCode::SUCCESS
@@ -285,24 +285,18 @@ fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
             (Kind::Unreadable, _) => {
                 unreadable = true;
                 bump("status", "unreadable".into());
-                println!(
-                    "{}",
-                    json!({ "path": e.name, "status": "unreadable",
-                            "reason": "starts like a post object but its header does not parse" })
-                );
+                output::say(json!({ "path": e.name, "status": "unreadable",
+                            "reason": "starts like a post object but its header does not parse" }));
                 continue;
             }
             (Kind::CliTemporary, _) => {
                 bump("status", "skipped-temporary".into());
-                println!(
-                    "{}",
-                    json!({ "path": e.name, "status": "skipped-temporary" })
-                );
+                output::say(json!({ "path": e.name, "status": "skipped-temporary" }));
                 continue;
             }
             _ => {
                 bump("status", "not-post".into());
-                println!("{}", json!({ "path": e.name, "status": "not-post" }));
+                output::say(json!({ "path": e.name, "status": "not-post" }));
                 continue;
             }
         };
@@ -344,9 +338,9 @@ fn upgrade_plan(store: &Path, target: &Target) -> Result<ExitCode, String> {
         if let Some(why) = reason {
             line["reason"] = Value::from(why);
         }
-        println!("{line}");
+        output::say(&line);
     }
-    println!("{}", json!({ "summary": counts }));
+    output::say(json!({ "summary": counts }));
     Ok(if unreadable {
         ExitCode::FAILURE
     } else {
@@ -406,7 +400,7 @@ fn or_setup_error(result: Result<ExitCode, String>) -> ExitCode {
     match result {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("post: {e}");
+            output::say_err(format_args!("post: {e}"));
             ExitCode::from(2)
         }
     }
@@ -433,12 +427,12 @@ fn main() -> ExitCode {
         Some("inspect") => inspect(&args[1..]),
         Some("upgrade") => or_setup_error(upgrade(&args[1..])),
         Some("--version") => {
-            println!(
+            output::say(format_args!(
                 "post {} (spec {}, registry {})",
                 env!("CARGO_PKG_VERSION"),
                 post_envelope::SPEC_VERSION,
                 post_envelope::REGISTRY_VERSION
-            );
+            ));
             ExitCode::SUCCESS
         }
         _ => usage(),
