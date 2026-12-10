@@ -123,6 +123,27 @@ fn object_failed(e: &io::Error, wrote_to_stdout: bool) -> Result<ExitCode, Strin
     Ok(ExitCode::from(OBJECT_FAILED))
 }
 
+/// Reports a failure to write the plaintext: a setup error (exit status 2).
+/// When the output is standard output and plaintext may already have gone
+/// to it, the reminder to discard it follows (ADR 0050). Printed here rather
+/// than returned, so that a standard error that cannot be written to does
+/// not change the exit status.
+fn output_failed(out: Option<&Path>, e: &io::Error, wrote: bool) -> Result<ExitCode, String> {
+    match out {
+        Some(p) => Err(format!("cannot write {}: {}", p.display(), e.kind())),
+        None => {
+            output::say_err(format!(
+                "post: cannot write to standard output: {}",
+                e.kind()
+            ));
+            if wrote {
+                output::say_err(DISCARD);
+            }
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let args = parse_options(args, &VALUES, &LISTS, &FLAGS)?;
     let out = file_arg(args.get("out"));
@@ -158,11 +179,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         Some(p) => Box::new(p.file()),
         None => output::stdout(),
     };
-    let write_failed = |e: io::Error| match out {
-        Some(p) => format!("cannot write {}: {}", p.display(), e.kind()),
-        None => format!("cannot write to standard output: {}", e.kind()),
-    };
     let mut buf = Zeroizing::new(vec![0u8; BUFFER]);
+    // Whether plaintext may have reached the output: set before each write,
+    // since a write that fails may have written part of its buffer.
     let mut wrote = false;
     loop {
         // Only plaintext of a chunk whose tag verified (spec section 7.2).
@@ -171,14 +190,18 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(n) => n,
             Err(e) => return object_failed(&e, out.is_none() && wrote),
         };
-        sink.write_all(&buf[..n]).map_err(write_failed)?;
         wrote = true;
+        if let Err(e) = sink.write_all(&buf[..n]) {
+            return output_failed(out, &e, wrote);
+        }
     }
     if !reader.is_complete() {
         // End of stream is reported only after the final chunk verifies.
         return object_failed(&Error::Authentication.into(), out.is_none() && wrote);
     }
-    sink.flush().map_err(write_failed)?;
+    if let Err(e) = sink.flush() {
+        return output_failed(out, &e, wrote);
+    }
     drop(sink);
 
     let signature = match (reader.declared_signer(), reader.verified_signer()) {

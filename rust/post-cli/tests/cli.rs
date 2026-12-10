@@ -1318,6 +1318,43 @@ fn messages_do_not_depend_on_which_check_failed() {
     assert!(f.out_entries().is_empty());
 }
 
+#[test]
+fn a_failed_write_to_standard_output_reminds_to_discard() {
+    use std::io::Read;
+    let f = Fixture::new();
+    // Far more than a pipe holds, so post is still writing when the reader
+    // goes away.
+    let pt = plaintext(8 << 20);
+    let object = Encryptor::builder()
+        .recipient(f.alice.key_id().clone())
+        .build(&f.provider())
+        .expect("encryptor")
+        .encrypt(&pt)
+        .expect("encrypts");
+    let input = f.put("big.post", &object);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_post"))
+        .args(f.resolve(&["decrypt", "--keys", "@alice.priv", "--in", &input]))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs post");
+    let mut stdout = child.stdout.take().expect("stdout");
+    let mut first = vec![0u8; 1000];
+    stdout.read_exact(&mut first).expect("some plaintext");
+    assert_eq!(first, pt[..1000]);
+    drop(stdout);
+    let out = child.wait_with_output().expect("waits");
+    assert_eq!(status(&out), 2, "{}", stderr(&out));
+    let lines: Vec<String> = stderr(&out).lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].starts_with("post: cannot write to standard output"),
+        "{lines:?}"
+    );
+    assert_eq!(lines[1], DISCARD);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_destination_that_is_not_a_regular_file_is_refused() {
