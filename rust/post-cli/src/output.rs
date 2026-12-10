@@ -39,13 +39,18 @@ pub fn file_arg(value: Option<&str>) -> Option<&Path> {
 
 /// Fails if `dest` exists (as anything, including a dangling symbolic link)
 /// and replacing it was not asked for, and, even with `force`, if it is not a
-/// regular file or a symbolic link (a directory, device, FIFO or socket such
-/// as `/dev/null`): it could not be replaced by a file. A symbolic link is
-/// judged by itself, not followed. Checked before any work is done; the final
-/// link re-checks atomically.
+/// regular file (a directory, device, FIFO or socket such as `/dev/null`), or
+/// is a symbolic link whose target exists and is not a regular file (such as
+/// `/dev/stdout`): a rename would replace a special name, not a file. A link
+/// to a regular file, or a dangling one, is replaced itself with `force`.
+/// Checked before any work is done; the final link re-checks atomically.
 pub fn check_free(dest: &Path, force: bool) -> Result<(), String> {
+    let special = |meta: &std::fs::Metadata| {
+        !meta.is_file()
+            && (!meta.is_symlink() || std::fs::metadata(dest).is_ok_and(|target| !target.is_file()))
+    };
     match std::fs::symlink_metadata(dest) {
-        Ok(meta) if !meta.is_file() && !meta.is_symlink() => Err(format!(
+        Ok(meta) if special(&meta) => Err(format!(
             "{} is not a regular file; omit --out to write to standard output",
             dest.display()
         )),
@@ -327,11 +332,47 @@ mod tests {
                 assert!(e.contains("omit --out"), "{e}");
             }
         }
-        // A symbolic link is judged by itself, not by its target.
-        let link = d.join("link");
-        std::os::unix::fs::symlink("/dev/null", &link).expect("symlink");
-        assert!(check_free(&link, false).is_err());
-        assert!(check_free(&link, true).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_to_something_other_than_a_file_is_refused() {
+        let d = temp_dir("links");
+        let socket = d.join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+        let file = d.join("file");
+        std::fs::write(&file, b"x").expect("write");
+        let link = |name: &str, target: &Path| {
+            let l = d.join(name);
+            std::os::unix::fs::symlink(target, &l).expect("symlink");
+            l
+        };
+        // `--out /dev/stdout --force` must not rename over /dev/stdout, even
+        // as root: a link whose target exists and is not a regular file.
+        for target in [Path::new("/dev/null"), &socket, &d] {
+            let l = link(
+                &format!("to-{}", target.display()).replace('/', "_"),
+                target,
+            );
+            for force in [false, true] {
+                let e = check_free(&l, force).expect_err("refused");
+                assert!(
+                    e.contains("is not a regular file") && e.contains("omit --out"),
+                    "{e}"
+                );
+            }
+        }
+        if Path::new("/dev/stdout").exists() {
+            assert!(check_free(Path::new("/dev/stdout"), true).is_err());
+        }
+        // A link to a regular file, or a dangling one, is replaced itself
+        // with --force, as before.
+        for l in [link("to-file", &file), link("dangling", &d.join("absent"))] {
+            let e = check_free(&l, false).expect_err("not without --force");
+            assert!(e.contains("--force"), "{e}");
+            assert!(check_free(&l, true).is_ok());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

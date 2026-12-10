@@ -176,10 +176,12 @@ keeps its own mode. On a file system without hard links, `encrypt` and
 `decrypt` need `--force`; `keygen`, which never replaces a file, cannot
 write there, so write the keys to another file system.
 
-An existing `--out` that is neither a regular file nor a symbolic link (a
-directory, device, FIFO or socket, such as `/dev/null`) is refused, even
-with `--force`: omit `--out` to write to standard output. A symbolic link
-is not followed; with `--force` the link itself is replaced.
+An existing `--out` that is not a regular file (a directory, device, FIFO or
+socket, such as `/dev/null`), or is a symbolic link whose target exists and
+is not a regular file (such as `/dev/stdout`), is refused, even with
+`--force`: omit `--out` to write to standard output. A symbolic link to a
+regular file, or a dangling one, is never written through; with `--force`
+the link itself is replaced.
 
 A process killed by a signal (or a machine that crashes) cannot remove its
 temporary file, so a `.NAME.post-tmp-PID-N` file may be left next to the
