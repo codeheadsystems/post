@@ -245,6 +245,16 @@ impl KeyRing {
         let kid = KeyId::from_bytes(&bytes(jwk, "kid", i)?)
             .map_err(|e| format!("JWK {i}: `kid`: {e}"))?;
         let mismatch = || format!("JWK {i}: `kid` does not match the key ID of the key");
+        let check_length = |want: usize| {
+            if public.len() == want {
+                Ok(())
+            } else {
+                Err(format!(
+                    "JWK {i}: `pub` has {} bytes; {alg} public keys have {want}",
+                    public.len()
+                ))
+            }
+        };
         if let Some(suite) = wrap_suite_of(alg) {
             if !matches!(optional_text(jwk, "use", i)?, None | Some("enc")) {
                 return Err(format!("JWK {i}: a recipient key has `use` \"enc\""));
@@ -255,6 +265,15 @@ impl KeyRing {
                     "JWK {i}: `post_psk_id` is required for PSK suites and only for them"
                 ));
             }
+            if let Some(id) = &psk_id
+                && !(1..=255).contains(&id.len())
+            {
+                return Err(format!(
+                    "JWK {i}: `post_psk_id` has {} bytes; PSK identifiers have 1 to 255",
+                    id.len()
+                ));
+            }
+            check_length(suite.public_key_length())?;
             let public_key = match &psk_id {
                 Some(id) => RecipientPublicKey::from_bytes_with_psk_identifier(suite, &public, id),
                 None => RecipientPublicKey::from_bytes(suite, &public),
@@ -299,6 +318,7 @@ impl KeyRing {
             if jwk.member("post_psk_id").is_some() {
                 return Err(format!("JWK {i}: signer keys have no `post_psk_id`"));
             }
+            check_length(suite.public_key_length())?;
             let public_key = SignerPublicKey::from_bytes(suite, &public)
                 .map_err(|e| format!("JWK {i}: `pub`: {e}"))?;
             if *public_key.key_id() != kid {
@@ -514,6 +534,49 @@ mod tests {
         let p = write(&d, "bad3.jwks", &serde_json::json!({ "keys": [bad] }));
         assert!(KeyRing::load(&p, None).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A wrong-length `pub` or `post_psk_id` is reported as such, not as a
+    /// bad encoding or a `kid` mismatch.
+    #[test]
+    fn names_wrong_lengths() {
+        let alice = RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).expect("key");
+        let carol = RecipientPrivateKey::generate_with_psk_identifier(
+            WrapSuite::Mlkem1024P384Psk,
+            b"kms/carol",
+        )
+        .expect("key");
+        let sam = SignerPrivateKey::generate(SignatureSuite::MlDsa87).expect("key");
+        let read = |jwk: Value| {
+            let jwk = json::parse(jwk.to_string().as_bytes()).expect("JSON");
+            KeyRing::default()
+                .add_jwk(&jwk, 0, true)
+                .expect_err("rejected")
+        };
+        let mut short = recipient_jwk(&alice, false);
+        short["pub"] = Value::from(b64::encode(&alice.public_key().encoded()[1..]));
+        assert_eq!(
+            read(short),
+            "JWK 0: `pub` has 1664 bytes; post-W-0x0001 public keys have 1665"
+        );
+        let mut long = serde_json::json!({
+            "kty": "AKP",
+            "alg": "ML-DSA-87",
+            "kid": b64::encode(sam.key_id().as_bytes()),
+            "pub": b64::encode(&[sam.public_key().encoded(), &[0]].concat()),
+        });
+        assert_eq!(
+            read(long.take()),
+            "JWK 0: `pub` has 2593 bytes; ML-DSA-87 public keys have 2592"
+        );
+        for (id, len) in [(vec![], 0), (vec![0xa5; 256], 256)] {
+            let mut jwk = recipient_jwk(&carol, false);
+            jwk["post_psk_id"] = Value::from(b64::encode(&id));
+            assert_eq!(
+                read(jwk),
+                format!("JWK 0: `post_psk_id` has {len} bytes; PSK identifiers have 1 to 255")
+            );
+        }
     }
 
     #[test]
