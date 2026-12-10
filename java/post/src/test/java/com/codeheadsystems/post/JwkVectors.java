@@ -395,17 +395,20 @@ final class JwkVectors {
         String pub = b64(alice.pub());
         invalid("pub-missing", "No `pub`.", RP, a.copy().without("pub").json());
         invalid("pub-null", "`pub` is null.", RP, a.copy().setRaw("pub", "null").json());
-        invalid("pub-empty", "`pub` is empty.", RP, a.copy().set("pub", "").json());
-        invalid("pub-short", "The W-0x0001 public key one byte short.", RP,
-                a.copy().set("pub", b64(Arrays.copyOf(alice.pub(), alice.pub().length - 1))).json());
-        invalid("pub-long", "The W-0x0001 public key one byte long.", RP,
-                a.copy().set("pub", b64(Arrays.copyOf(alice.pub(), alice.pub().length + 1))).json());
-        invalid("pub-w0003-short", "The W-0x0003 public key one byte short.", RP,
-                jwk(dave, false).set("pub", b64(Arrays.copyOf(dave.pub(), dave.pub().length - 1))).json());
-        invalid("pub-s0001-short", "The ML-DSA-87 public key one byte short.", SP,
-                jwk(sam, false).set("pub", b64(Arrays.copyOf(sam.pub(), sam.pub().length - 1))).json());
-        invalid("pub-s0001-long", "The ML-DSA-87 public key one byte long.", SP,
-                jwk(sam, false).set("pub", b64(Arrays.copyOf(sam.pub(), sam.pub().length + 1))).json());
+        byte[] empty = new byte[0];
+        invalid("pub-empty", "`pub` is empty; the `kid` is computed over the empty key.", RP,
+                withRecipientPub(a, 1, empty).json());
+        invalid("pub-short", "The W-0x0001 public key one byte short; the `kid` is computed over these bytes.", RP,
+                withRecipientPub(a, 1, Arrays.copyOf(alice.pub(), alice.pub().length - 1)).json());
+        invalid("pub-long", "The W-0x0001 public key one byte long; the `kid` is computed over these bytes.", RP,
+                withRecipientPub(a, 1, Arrays.copyOf(alice.pub(), alice.pub().length + 1)).json());
+        invalid("pub-w0003-short", "The W-0x0003 public key one byte short; the `kid` is computed over these"
+                + " bytes.", RP, withRecipientPub(jwk(dave, false), 3, Arrays.copyOf(dave.pub(), dave.pub().length - 1))
+                        .json());
+        invalid("pub-s0001-short", "The ML-DSA-87 public key one byte short; the `kid` is computed over these"
+                + " bytes.", SP, withSignerPub(jwk(sam, false), Arrays.copyOf(sam.pub(), sam.pub().length - 1)).json());
+        invalid("pub-s0001-long", "The ML-DSA-87 public key one byte long; the `kid` is computed over these bytes.",
+                SP, withSignerPub(jwk(sam, false), Arrays.copyOf(sam.pub(), sam.pub().length + 1)).json());
         String davePub = b64(dave.pub());
         invalid("pub-padded", "The W-0x0003 public key (1568 bytes) with its base64 padding \"=\".", RP,
                 jwk(dave, false).set("pub", davePub + "=").json());
@@ -437,6 +440,17 @@ final class JwkVectors {
         invalid("pub-w0001-p384-off-curve", "An MLKEM1024-P384 public key whose P-384 point is not on the curve;"
                 + " the `kid` is computed over these bytes.", RP,
                 a.copy().set("pub", b64(offCurve)).set("kid", b64(recipientKid(1, offCurve, new byte[0]))).json());
+    }
+
+    /** A copy of a base-suite recipient JWK with {@code pub} and the `kid` computed over it. */
+    private static Doc withRecipientPub(Doc d, int suiteId, byte[] pub) {
+        return d.copy().set("pub", b64(pub)).set("kid", b64(recipientKid(suiteId, pub, new byte[0])));
+    }
+
+    /** A copy of a signer JWK with {@code pub} and the `kid` computed over it. */
+    private static Doc withSignerPub(Doc d, byte[] pub) {
+        return d.copy().set("pub", b64(pub))
+                .set("kid", b64(KeySchedule.keyId(Wire.KEY_ID_KIND_SIGNER, 1, pub, new byte[0]).bytes()));
     }
 
     /** Sets the first 12-bit coefficient of an ML-KEM encapsulation key to 4095. */
@@ -536,12 +550,15 @@ final class JwkVectors {
         invalid("psk-id-missing", "A W-0x0002 key without `post_psk_id`.", RP, c.copy().without("post_psk_id").json());
         invalid("psk-id-null", "`post_psk_id` is null on a W-0x0002 key.", RP,
                 c.copy().setRaw("post_psk_id", "null").json());
-        invalid("psk-id-empty", "An empty `post_psk_id`: identifiers have 1 to 255 bytes.", RP,
-                c.copy().set("post_psk_id", "").json());
+        invalid("psk-id-empty", "An empty `post_psk_id`: identifiers have 1 to 255 bytes. The `kid` is computed"
+                + " with the empty identifier.", RP, c.copy().set("post_psk_id", "")
+                        .set("kid", b64(recipientKid(2, carol.pub(), new byte[0]))).json());
         byte[] tooLong = new byte[256];
         Arrays.fill(tooLong, (byte) 0xa5);
-        invalid("psk-id-256", "A 256-byte `post_psk_id`: identifiers have 1 to 255 bytes.", RP,
-                c.copy().set("post_psk_id", b64(tooLong)).json());
+        invalid("psk-id-256", "A 256-byte `post_psk_id`: identifiers have 1 to 255 bytes. The `kid` is computed"
+                + " with this identifier and its length byte taken modulo 256.", RP,
+                c.copy().set("post_psk_id", b64(tooLong)).set("kid", b64(recipientKid(2, carol.pub(), tooLong)))
+                        .json());
         invalid("psk-id-padded", "`post_psk_id` with base64 padding.", RP,
                 c.copy().set("post_psk_id", b64(carol.pskId()) + "=").json());
         invalid("psk-id-on-base-suite", "`post_psk_id` on a W-0x0001 key.", RP,
