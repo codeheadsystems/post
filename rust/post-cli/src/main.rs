@@ -413,7 +413,19 @@ fn or_setup_error(result: Result<ExitCode, String>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = match std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect()
+    {
+        Ok(args) => args,
+        Err(bad) => {
+            return or_setup_error(Err(format!(
+                "an argument is not valid Unicode: {}",
+                bad.to_string_lossy()
+            )));
+        }
+    };
     match args.first().map(String::as_str) {
         Some("keygen") => or_setup_error(keygen::run(&args[1..])),
         Some("encrypt") => or_setup_error(encrypt::run(&args[1..])),

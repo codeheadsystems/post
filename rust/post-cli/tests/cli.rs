@@ -1318,6 +1318,38 @@ fn messages_do_not_depend_on_which_check_failed() {
     assert!(f.out_entries().is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_non_unicode_argument_is_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    let bad = std::ffi::OsStr::from_bytes(b"out/\xffbad");
+    for args in [
+        vec![
+            std::ffi::OsStr::new("encrypt"),
+            std::ffi::OsStr::new("--out"),
+            bad,
+        ],
+        vec![std::ffi::OsStr::new("inspect"), bad],
+        vec![bad],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_post"))
+            .args(&args)
+            .current_dir(&f.root)
+            .stdin(Stdio::null())
+            .output()
+            .expect("runs post");
+        assert_eq!(status(&out), 2, "{args:?}: {}", stderr(&out));
+        assert!(
+            stderr(&out).starts_with("post: an argument is not valid Unicode"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(out.stdout.is_empty());
+    }
+    assert!(f.out_entries().is_empty());
+}
+
 #[test]
 fn a_closed_standard_output_does_not_undo_a_committed_result() {
     // The work is committed before the report line is printed; failing to
