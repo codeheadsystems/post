@@ -25,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+DATED_HEADING = re.compile(r"\S+ \((\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\)")
 TAG = re.compile(r"refs/tags/v(" + SEMVER.pattern + r")(-[0-9A-Za-z.-]+)?")
 
 PRE_1_0_NOTICE = """\
@@ -116,8 +117,9 @@ def check(ref, dry_run, repository, notes_path):
     publish = bool(tag_match) and not test_tag and not dry_run
 
     heading, body = changelog_section(read("CHANGELOG.md"), version)
-    if publish and "unreleased" in heading.lower():
-        raise ReleaseError(f"CHANGELOG.md still says '## {heading}': give the release date")
+    if publish and not DATED_HEADING.fullmatch(heading):
+        raise ReleaseError(f"CHANGELOG.md says '## {heading}': a release needs "
+                           f"'## {version} (YYYY-MM-DD)', with the release date")
 
     module = v["go module"]
     tag = ref.removeprefix("refs/tags/") if tag_match else f"v{version}"
@@ -135,10 +137,15 @@ def check(ref, dry_run, repository, notes_path):
         f"- Rust: `post-envelope` {version} (library) and `post-cli` {version} (the `post` command) on crates.io.",
         f"- Go: `go get {module}@v{version}` (tag `go/v{version}`).",
         "- The `post` command for Linux (x86_64, aarch64; static) and macOS (aarch64, x86_64),"
-        " built with default features: it cannot write the format 1 preview.",
+        " built with default features: it cannot write the format 1 preview. The macOS"
+        " binaries are not notarized: macOS quarantines them when downloaded with a browser"
+        " (`xattr -d com.apple.quarantine post` after verifying the attestation).",
         "",
-        "Every file attached here has a build provenance attestation, and each package's"
-        " CycloneDX SBOM (`*.cdx.json`) is attested for it. Check a file with:",
+        "Every file attached here except `SHA256SUMS` has a build provenance attestation."
+        " The Java jar, each `.crate` and each `post` archive also have an attestation of"
+        " their package's CycloneDX SBOM (`*.cdx.json`). The Go module has no file of its own:"
+        " its SBOM has a provenance attestation, and the Go checksum database covers the module."
+        " Check a file with:",
         "",
         "```sh",
         f"gh attestation verify FILE --repo {repository}",

@@ -7,8 +7,9 @@ SPDX-License-Identifier: MIT
 
 One section per release, newest first. The release workflow puts the
 section for the tagged version into the GitHub release notes, after a notice
-that the format is pre-1.0 (ADR 0044, ADR 0051). Replace `Unreleased` with
-the release date before tagging; the workflow refuses to publish without it.
+that the format is pre-1.0 (ADR 0044, ADR 0051). Before tagging, replace
+`Unreleased` with the release date, as in `## 0.2.0 (2026-12-31)`; the
+workflow refuses to publish without a heading of that form.
 
 Versions: the libraries' `MAJOR.MINOR` is the specification version they
 implement (libraries 0.2.x implement specification 0.2).

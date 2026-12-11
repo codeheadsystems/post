@@ -60,11 +60,20 @@ class ReleaseCheckTest(unittest.TestCase):
         notes = self.notes.read_text()
         self.assertTrue(notes.startswith("> **Pre-1.0.**"))
         self.assertIn("gh attestation verify FILE --repo owner/repo", notes)
+        self.assertIn("except `SHA256SUMS`", notes)
+        self.assertIn("not notarized", notes)
         self.assertIn(f"blob/v{self.version}/adr/0044-", notes)
 
     def test_unreleased_changelog_blocks_publishing(self):
         with self.assertRaisesRegex(release.ReleaseError, "release date"):
             self.check(f"refs/tags/v{self.version}")
+
+    def test_release_needs_a_valid_date(self):
+        for heading in ("(2026-12-31", "2026-12-31", "(2026-13-01)", "(26-12-31)", "(2026-12-31) final"):
+            self.edit("CHANGELOG.md", f"## {self.version} (Unreleased)", f"## {self.version} {heading}")
+            with self.assertRaisesRegex(release.ReleaseError, "YYYY-MM-DD", msg=heading):
+                self.check(f"refs/tags/v{self.version}")
+            self.edit("CHANGELOG.md", f"## {self.version} {heading}", f"## {self.version} (Unreleased)")
 
     def test_dry_run_never_publishes(self):
         self.date_changelog()
@@ -104,7 +113,7 @@ class ReleaseCheckTest(unittest.TestCase):
             self.check(f"refs/tags/v{self.version}", dry_run=True)
 
     def test_changelog_section_required(self):
-        self.edit("CHANGELOG.md", f"## {self.version} ", "## 0.0.1 ")
+        self.edit("CHANGELOG.md", f"\n## {self.version} ", "\n## 0.0.1 ")
         with self.assertRaisesRegex(release.ReleaseError, "no '## "):
             self.check(f"refs/tags/v{self.version}", dry_run=True)
 
