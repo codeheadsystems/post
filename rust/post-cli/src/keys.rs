@@ -12,7 +12,7 @@ use post_envelope::{
 };
 #[cfg(test)]
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -103,6 +103,9 @@ fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String
         return Err(bad("expected an object of kid to PSK".into()));
     }
     let mut out: Vec<(String, Zeroizing<String>)> = Vec::new();
+    // kids are not secret, so the set may hold plain copies; the PSKs stay
+    // in their zeroizing buffers.
+    let mut kids: HashSet<String> = HashSet::new();
     skip_ws(&mut chars);
     if chars.peek().map(|&(_, c)| c) == Some('}') {
         chars.next();
@@ -116,7 +119,7 @@ fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String
             }
             skip_ws(&mut chars);
             let value = Zeroizing::new(string(&mut chars).map_err(bad)?);
-            if out.iter().any(|(k, _)| *k == key) {
+            if !kids.insert(key.clone()) {
                 return Err(bad(format!("the kid {key} appears twice")));
             }
             out.push((key, value));
@@ -648,6 +651,27 @@ mod tests {
                 format!("JWK 0: `post_psk_id` has {len} bytes; PSK identifiers have 1 to 255")
             );
         }
+    }
+
+    /// Many distinct kids must not make the duplicate check quadratic.
+    #[test]
+    fn many_psk_file_kids() {
+        let mut text = String::from("{\"x\":\"y\"");
+        let mut i = 0u32;
+        loop {
+            let entry = format!(",\"{i}\":\"y\"");
+            if text.len() + entry.len() + 1 > json::MAX_INPUT_LENGTH {
+                break;
+            }
+            text.push_str(&entry);
+            i += 1;
+        }
+        text.push('}');
+        assert!(i > 80_000);
+        let start = std::time::Instant::now();
+        assert_eq!(parse_psk_file(&text).expect("parses").len(), i as usize + 1);
+        let elapsed = start.elapsed();
+        assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
     }
 
     #[test]
