@@ -218,6 +218,21 @@ fn read_limited(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     Ok(out)
 }
 
+/// Reads a PSK file with the same bound as a JWK Set file: over 1 MiB is an
+/// error, and the text stays in a zeroizing buffer.
+fn read_psk_file(path: &Path) -> Result<Zeroizing<String>, String> {
+    let mut bytes = read_limited(path)?;
+    if bytes.len() > json::MAX_INPUT_LENGTH {
+        return Err(format!("{}: over the 1 MiB limit", path.display()));
+    }
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(format!("cannot read {}: not UTF-8", path.display()));
+    }
+    Ok(Zeroizing::new(
+        String::from_utf8(std::mem::take(&mut *bytes)).expect("checked UTF-8"),
+    ))
+}
+
 impl KeyRing {
     /// Loads a JWK Set, and optionally a PSK file, checking every key the way
     /// spec sections 8.4 and 8.5 require. JWKs may be public or private.
@@ -226,10 +241,7 @@ impl KeyRing {
         let mut ring =
             KeyRing::from_jwk_set(&set, false).map_err(|e| format!("{}: {e}", jwks.display()))?;
         if let Some(p) = psks {
-            let text = Zeroizing::new(
-                std::fs::read_to_string(p)
-                    .map_err(|e| format!("cannot read {}: {e}", p.display()))?,
-            );
+            let text = read_psk_file(p)?;
             ring.add_psk_file(&text)?;
         }
         Ok(ring)
@@ -502,10 +514,7 @@ impl KeyRing {
             }
         }
         if let Some(p) = psks {
-            let text = Zeroizing::new(
-                std::fs::read_to_string(p)
-                    .map_err(|e| format!("cannot read {}: {e}", p.display()))?,
-            );
+            let text = read_psk_file(p)?;
             ring.add_psk_file(&text)?;
         }
         Ok(ring)
@@ -639,6 +648,40 @@ mod tests {
                 format!("JWK 0: `post_psk_id` has {len} bytes; PSK identifiers have 1 to 255")
             );
         }
+    }
+
+    #[test]
+    fn rejects_an_over_limit_psk_file() {
+        let d = temp_dir("psk-limit");
+        let jwks = write(&d, "keys.jwks", &serde_json::json!({ "keys": [] }));
+        let p = d.join("psks.json");
+        let mut big = b"{}".to_vec();
+        big.resize(json::MAX_INPUT_LENGTH + 1, b' ');
+        std::fs::write(&p, &big).expect("write");
+        let e = KeyRing::load(&jwks, Some(&p)).err().expect("rejected");
+        assert!(e.contains("over the 1 MiB limit"), "{e}");
+        let e = KeyRing::load_sets(&[jwks.display().to_string()], Some(&p))
+            .err()
+            .expect("rejected");
+        assert!(e.contains("over the 1 MiB limit"), "{e}");
+        big.pop();
+        std::fs::write(&p, &big).expect("write");
+        assert!(KeyRing::load(&jwks, Some(&p)).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An endless PSK file is rejected after the limit, not read until
+    /// memory runs out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_reading_an_endless_psk_file() {
+        let d = temp_dir("psk-endless");
+        let jwks = write(&d, "keys.jwks", &serde_json::json!({ "keys": [] }));
+        let e = KeyRing::load(&jwks, Some(Path::new("/dev/zero")))
+            .err()
+            .expect("rejected");
+        assert!(e.contains("over the 1 MiB limit"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
