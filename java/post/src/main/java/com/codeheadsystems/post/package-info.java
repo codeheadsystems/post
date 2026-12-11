@@ -7,7 +7,7 @@
  * <p><strong>Pre-1.0: do not protect real data with it.</strong> The format may
  * still change before 1.0. The specification, the registry and the shared test
  * vectors are in the <a href="https://github.com/codeheadsystems/post">post
- * repository</a>.
+ * repository</a>. Maven coordinates: {@code com.codeheadsystems:post}.
  *
  * <p>A fresh data encryption key encrypts the content in authenticated chunks;
  * the key is sealed to each recipient with HPKE and a post-quantum or hybrid

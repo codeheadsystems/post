@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 - **Format versions:** `format_major = 0`; `format_major = 1` as a test-only
   preview of 1.0 (section 5.12)
 - **Registry snapshot:** `registry/post-registry.json` version 0.2.0
-- **Date:** 2026-12-05
+- **Date:** 2026-12-10
 - **License:** MIT
 
 > **Status.** This is a pre-1.0 draft. Objects written under it use
@@ -239,7 +239,7 @@ footer =
     registry gives it.
   - Extension number ranges: `0x0000` reserved; `0x0001`-`0x3fff` standard;
     `0x4000`-`0x7eff` experimental; `0x7f00`-`0x7fff` private use (ADR 0030).
-  - The v0.1 registry defines no extensions.
+  - The v0.2 registry defines no extensions.
 
 ### 5.5 Recipients
 
@@ -253,7 +253,7 @@ footer =
     W-0x0002, 1568 for W-0x0003, 1153 for W-0x8001).
   - `sealed_dek_length` MUST equal the wrap suite's registered sealed DEK
     length: the 32-byte DEK plus the 16-byte tag of its HPKE AEAD, 48 for every
-    v0.1 suite. After opening, a reader MUST also check that the DEK has the
+    v0.2 suite. After opening, a reader MUST also check that the DEK has the
     content suite's DEK length (32 for C-0x0001).
 - Stanzas MUST appear in strictly increasing order of `key_id`, compared as
   unsigned byte strings lexicographically, where a byte string that is a
@@ -1148,7 +1148,7 @@ registry snapshot it implements.
 | Chunk size | 0011 |
 | Deprecation window and emergency path | 0012 |
 | Keys, key IDs and JWK mapping | 0013, 0028 |
-| Reading JWKs and their JSON | 0048, 0049 |
+| Reading JWKs and their JSON | 0048, 0049, 0053 |
 | Magic bytes | 0018 |
 | Registry format | 0019 |
 | Limits | 0020 |
@@ -1212,3 +1212,7 @@ regeneration.
   `alg` as its registry name, keys of every registered suite, a JWK Set
   rejected as a whole for one bad JWK or a repeated `kid`, and every failure
   a `format` error. New vector file `jwk.json` (15.1). No wire-format change.
+- **0.2, unknown wrap suites in JWK Sets (2026-12-10):** a JWK Set member
+  whose `alg` names a wrap suite the reader does not know is skipped, not
+  fatal; every other defect still rejects the set (8.5; ADR 0053). No
+  wire-format change.

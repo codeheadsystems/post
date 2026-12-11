@@ -21,16 +21,22 @@ and as release binaries (ADR 0051).
 > shell. With `--out FILE`, nothing appears under `FILE` unless the whole
 > object verified.
 
+## Install
+
 ```sh
-cd rust
-cargo build --release -p post-cli                                  # target/release/post
-cargo build --release -p post-cli --features unstable-format-1     # the drill build
+cargo install --locked post-cli     # Rust 1.88 or newer
+post --version
 ```
 
-`post` writes format 1 only when its own `unstable-format-1` feature is on.
-In a workspace build, `post-interop` turns that feature on in `post-envelope`
-(Cargo unifies features), but `post` still refuses `--format 1`; CI checks
-this for `cargo build -p post-cli` and for a workspace build.
+Or download a binary for Linux (x86_64, aarch64; static musl builds) or
+macOS (Apple silicon, Intel) from the
+[GitHub releases](https://github.com/codeheadsystems/post/releases), and
+check it as [`SECURITY.md`](../../SECURITY.md#verifying-releases) describes.
+To build from source, see [Building from source](#building-from-source).
+
+## Quick start
+
+A recipient key, a signing key, then a signed object and its decryption:
 
 ```sh
 post keygen --private alice.priv.jwks --public alice.pub.jwks       # W-0x0001
@@ -296,10 +302,9 @@ A run holds `.post-upgrade/lock` for its whole duration. The file is created
 exclusively and holds the run's process ID, host name and start time; it is
 removed when the run ends. A second run on the same store is refused (exit
 status 2) while the lock is held. A lock left behind by a run that crashed is
-**stale**: if it names this host and its process no longer runs (checked
-through `/proc`, so on Linux), the next run takes it over and prints a
-`{"note": ...}` line. Any other lock (another host, a live process, or a
-system without `/proc`) must be removed by hand once no run is active. The
+**stale**: if it names this host and its process no longer runs, the next
+run takes it over and prints a `{"note": ...}` line (see the limits below
+for where this works). The
 lock assumes every writer of the store goes through `post`; the identity
 check of step 5 catches other writers that change an object while it is
 being upgraded, except in the short window between that check and the
@@ -318,7 +323,7 @@ change before 1.0.
 - **Local directories only.** The store is a directory tree on a local file
   system. The lock, the identity check and the atomic rename assume local
   POSIX semantics; network file systems are not supported, and object stores
-  (S3 and the like) have no backend yet.
+  (S3 and the like) are not supported.
 - **Each object is read twice, and its result once.** The source is read in
   full to hash its plaintext (and verify its signature when re-signing),
   then again by the first operation; each further operation reads the
@@ -365,9 +370,12 @@ input over 1 MiB and more than 32 levels of nesting are rejected. It
 recomputes every key ID from `alg`, `pub` and `post_psk_id` and rejects a JWK
 whose `kid` differs, and rejects a `priv` that does not match `pub`.
 Keys from several files given to one command are merged, and a `kid` may
-appear in only one of them. Upgrades need the private key of a source recipient, the public keys of the
-target recipients, the private key of one target recipient (to verify), and
-the signer's private key when signing.
+appear in only one of them.
+
+For `post upgrade`, the key files must hold the private key of a source
+recipient, the public keys of the target recipients, the private key of one
+target recipient (to verify the result), and the signer's private key when
+signing.
 
 **`--psks`**: a JSON object from each PSK recipient's `kid` to its PSK in
 base64url:
@@ -382,7 +390,7 @@ and PSKs, the text of both files, the JWK Set parser's copies of its strings
 (ADR 0049), the private JWK text that `keygen` writes, and plaintext passing
 through `encrypt` and `decrypt` are erased from memory after use.
 
-Both are formats for local keys; KMS adapters come later.
+Both are formats for local keys. There are no KMS adapters.
 
 ## Store layout
 
@@ -418,6 +426,19 @@ upgrades, and the result (`upgraded`, `upgraded (finished after an
 interruption)`, `failed: ...`, `blocked: ...` or `unreadable: ...`), with
 `dropped_signature` and `warning` when they apply. It never contains
 plaintext, plaintext hashes or key material.
+
+## Building from source
+
+```sh
+cd rust
+cargo build --release -p post-cli                                  # target/release/post
+cargo build --release -p post-cli --features unstable-format-1     # the drill build
+```
+
+`post` writes format 1 only when its own `unstable-format-1` feature is on.
+In a workspace build, `post-interop` turns that feature on in `post-envelope`
+(Cargo unifies features), but `post` still refuses `--format 1`; CI checks
+this for `cargo build -p post-cli` and for a workspace build.
 
 ## Test-only switches
 

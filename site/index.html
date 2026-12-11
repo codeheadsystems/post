@@ -213,7 +213,7 @@ try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
 try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
     in.transferTo(sink); // throws on tampering; in.isComplete() after the end
 }</code></pre>
-          <p>More in the <a href="https://github.com/codeheadsystems/post#install-and-use">README</a> and the javadoc of <code>com.codeheadsystems.post</code>.</p>
+          <p>More in <a href="https://github.com/codeheadsystems/post/blob/main/java/README.md">java/README.md</a> and the <a href="https://javadoc.io/doc/com.codeheadsystems/post">javadoc</a>.</p>
         </div>
 
         <div class="panel" id="panel-go" role="tabpanel" aria-labelledby="tab-go">
@@ -330,7 +330,7 @@ post inspect report.pdf.post</code></pre>
           </div>
           <div class="card">
             <h3>Test vectors</h3>
-            <p><a href="https://github.com/codeheadsystems/post/tree/main/vectors">Shared vectors</a>: known-answer, negative and upgrade cases that every library passes.</p>
+            <p><a href="https://github.com/codeheadsystems/post/tree/main/vectors">Shared vectors</a>: known-answer, negative and upgrade cases that every library passes. The <a href="https://github.com/codeheadsystems/post/blob/main/tools/interop/README.md">interop matrix</a> checks that every library reads every other's objects.</p>
           </div>
           <div class="card">
             <h3>Decisions</h3>
@@ -338,11 +338,15 @@ post inspect report.pdf.post</code></pre>
           </div>
           <div class="card">
             <h3>Packages</h3>
-            <p><a href="https://central.sonatype.com/artifact/com.codeheadsystems/post">Maven Central</a>, <a href="https://crates.io/crates/post-envelope">crates.io</a>, <a href="https://pkg.go.dev/github.com/codeheadsystems/post/go">pkg.go.dev</a> and <a href="https://github.com/codeheadsystems/post/releases">GitHub releases</a>, with build provenance and SBOM attestations.</p>
+            <p><a href="https://central.sonatype.com/artifact/com.codeheadsystems/post">Maven Central</a>, <a href="https://crates.io/crates/post-envelope">crates.io</a>, <a href="https://pkg.go.dev/github.com/codeheadsystems/post/go">pkg.go.dev</a> and <a href="https://github.com/codeheadsystems/post/releases">GitHub releases</a>, with build provenance and SBOM attestations. <a href="https://github.com/codeheadsystems/post/blob/main/SECURITY.md#verifying-releases">Verify a release</a>.</p>
           </div>
           <div class="card">
             <h3>Changes</h3>
             <p>The <a href="https://github.com/codeheadsystems/post/blob/main/CHANGELOG.md">changelog</a> lists what each release contains.</p>
+          </div>
+          <div class="card">
+            <h3>Contributing</h3>
+            <p>Read <a href="https://github.com/codeheadsystems/post/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> before sending a change. Contributions need a DCO sign-off.</p>
           </div>
           <div class="card">
             <h3>Security</h3>

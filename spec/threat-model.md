@@ -5,9 +5,10 @@ SPDX-License-Identifier: MIT
 
 # post threat model
 
-- **Version:** 0.1 draft (Phase 0), 2026-12-05
-- **Applies to:** format version `format_major = 0` and the v0.1 registry
-- **Status:** informative. The normative rules live in `post.md` (Phase 1).
+- **Version:** 0.2 draft, 2026-12-11 (first written for 0.1, 2026-12-05;
+  reviewed for 0.2)
+- **Applies to:** format version `format_major = 0` and the v0.2 registry
+- **Status:** informative. The normative rules live in `post.md`.
 
 This document states what post protects, against whom, under which
 assumptions, and what it deliberately leaves to the caller. Every threat
@@ -223,7 +224,7 @@ IDs reveal the configuration (for example, the CNSA profile). The object's
 length reveals the plaintext length exactly. `object_id` is random and links
 nothing.
 
-**Mitigations.** Documented as a non-goal for v0.1. An anonymous-recipient
+**Mitigations.** Documented as a non-goal for 0.x. An anonymous-recipient
 extension (empty or randomised key IDs, with trial decryption) and a padding
 extension can be added later without a format change.
 
@@ -306,7 +307,7 @@ anyway (T8).
 
 ## 7. Threat-to-mitigation summary
 
-| Threat | Main mitigations | Covered by vectors (Phase 1) |
+| Threat | Main mitigations | Covered by vectors |
 | --- | --- | --- |
 | T1 Harvest now, decrypt later | PQ-only Active suites; same-class rule; upgrades | KATs for every Active suite; upgrade vectors |
 | T2 256-bit curve break | No 256-bit curves in Active suites; P-384 hybrid | |

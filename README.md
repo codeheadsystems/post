@@ -9,6 +9,12 @@ post is a post-quantum envelope encryption format: one language-neutral
 specification, one algorithm registry, one set of test vectors, and native
 libraries that prove themselves by passing those vectors.
 
+Use it to encrypt a file or a message for one or more recipients so that it
+stays confidential even against a future quantum computer. An object written
+by any of the Java, Go or Rust libraries, or by the `post` command, reads in
+all of them. Start with [Install and use](#install-and-use), or the project
+site at <https://codeheadsystems.github.io/post/>.
+
 - **Spec-first.** The specification (`/spec`), the registry (`/registry`) and
   the vectors (`/vectors`) are the product. A disagreement between two
   libraries is a spec bug until proven otherwise.
@@ -32,45 +38,24 @@ libraries that prove themselves by passing those vectors.
 
 ## Install and use
 
-Release 0.2.0 is the first published release. Every library reads and
-writes the same objects; each language's page has its own example.
+The quickest way to try it is the `post` command:
+
+```sh
+cargo install --locked post-cli
+post keygen --private alice.priv.jwks --public alice.pub.jwks
+post encrypt --recipients alice.pub.jwks --in report.pdf --out report.pdf.post
+post decrypt --keys alice.priv.jwks --in report.pdf.post --out report.pdf
+```
+
+Current release: 0.2.0. Every library reads and writes the same objects;
+each language's page has an example.
 
 | Language | Install | Docs |
 | --- | --- | --- |
-| Java 21+ | `implementation("com.codeheadsystems:post:0.2.0")` (Maven: `com.codeheadsystems:post:0.2.0`); Bouncy Castle comes with it | Below, and the javadoc of `com.codeheadsystems.post` |
+| Java 21+ | `implementation("com.codeheadsystems:post:0.2.0")` (Maven: `com.codeheadsystems:post:0.2.0`); Bouncy Castle comes with it | [`java/README.md`](java/README.md), [javadoc](https://javadoc.io/doc/com.codeheadsystems/post) |
 | Go 1.27+ | `go get github.com/codeheadsystems/post/go@v0.2.0`; the package is named `post` | [`go/README.md`](go/README.md) |
 | Rust 1.88+ | `cargo add post-envelope@0.2.0` | [`rust/post-envelope/README.md`](rust/post-envelope/README.md) |
 | Command line | `cargo install --locked post-cli` (the `post` binary), or a binary from the GitHub release | [`rust/post-cli/README.md`](rust/post-cli/README.md) |
-
-Java:
-
-```java
-import com.codeheadsystems.post.*;
-
-RecipientPrivateKey alice = RecipientPrivateKey.generate(WrapSuite.MLKEM1024_P384_BASE);
-LocalKeyProvider keys = LocalKeyProvider.builder().recipientPrivateKey(alice).build();
-Encryptor encryptor = Encryptor.builder(keys).recipients(List.of(alice.keyId())).build();
-
-byte[] object = encryptor.encrypt("hello".getBytes(StandardCharsets.UTF_8));
-byte[] plaintext = Decryptor.builder(keys).build().decrypt(object);
-
-// Streaming: close() writes the final chunk (and the signature).
-try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
-    source.transferTo(out);
-}
-try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
-    in.transferTo(sink); // throws on tampering; in.isComplete() after the end
-}
-```
-
-Every read failure is a `PostFormatException`, `PostPolicyException`,
-`PostKeyUnavailableException` or `PostAuthenticationException`, all
-subclasses of the checked `PostException` (an `IOException`). Signing:
-`SignerPrivateKey.generate(SignatureSuite.ML_DSA_87)`, added to the key
-provider with `signerPrivateKey`, then `Encryptor.Builder.signer(keyId)`.
-Keys from JWKs: `RecipientPrivateKey.fromJwk(json)`, or
-`JwkSet.parse(json).addTo(LocalKeyProvider.builder())`. Upgrades:
-`Upgrader.builder(keys).build().rewrap(object, recipients, signerOrNull)`.
 
 **Streaming decryption, in every language.** Each chunk is authenticated
 before its plaintext is released, but the object is complete and authentic
@@ -104,7 +89,7 @@ Rust library does not yet, so Rust programs load keys from their seeds
 
 The specification (`spec/post.md`, section 3) names the documents it builds
 on. This table lists them with their status and the vectors we pin. It was
-last checked on 2026-12-11.
+last checked on 2026-12-11 ([upstream checks](RELEASING.md#upstream-checks)).
 
 | Document | Revision we follow | Status | Used for | Pinned vectors |
 | --- | --- | --- | --- | --- |
@@ -127,39 +112,8 @@ conformance vectors that every library tests against.
 
 ## Upstream checks
 
-No CI job tracks the documents above. Do these checks by hand at least once a
-month, before every release and before any 1.0 decision. Record the result in
-the "last checked" date above.
-
-1. **draft-ietf-hpke-pq:** on its datatracker page, check for a new revision,
-   a working group last call, IESG submission or an RFC number. On
-   [hpkewg/hpke-pq](https://github.com/hpkewg/hpke-pq), check whether
-   `test-vectors.json` has changed since `11b5b954`. If it has, run
-   `reports/phase0-evidence/run.sh` against the new file. Look for changes to
-   KEMs 0x0051 and 0x0042. A behaviour change means new suite IDs, never a
-   redefined one (spec section 3).
-2. **hpke-pq PSK vectors:** pull request
-   [#63](https://github.com/hpkewg/hpke-pq/pull/63) adds PSK-mode vectors for
-   every KEM. Once it merges, add the MLKEM1024-P384 PSK vectors to the
-   provider conformance data. They check W-0x0002 directly, where today we
-   rely on RFC 9180's classical PSK vectors.
-3. **draft-irtf-cfrg-concrete-hybrid-kems:** check for a revision after -04.
-   On [its repository](https://github.com/cfrg/draft-irtf-cfrg-concrete-hybrid-kems),
-   check for changes to the MLKEM1024-P384 construction.
-4. **RFC 9180bis (draft-ietf-hpke-hpke):** when it gets an RFC number, compare
-   its base and PSK modes with RFC 9180. Then decide in an ADR whether the
-   spec cites the new RFC. A behaviour change would also need new suite IDs.
-5. **NIST:** check for revisions or errata to FIPS 203, FIPS 204, FIPS 180-4
-   and SP 800-38D, and for new ML-DSA ACVP vectors.
-6. **1.0 decision:** once draft-ietf-hpke-pq and
-   draft-irtf-cfrg-concrete-hybrid-kems are published as RFCs, revisit the
-   freeze (ADR 0044).
-
-Provider versions are not on this list. Bouncy Castle and the Rust `hpke` and
-RustCrypto crates are pinned (ADR 0022, ADR 0034), and Dependabot proposes
-updates to them. Go uses its standard library (ADR 0033), so it follows the Go
-release. The provider conformance tests check every update, and a Bouncy
-Castle update also fails `ProviderPinTest` until it has been reviewed.
+The maintainer's monthly and pre-release checks of the documents above are in
+[`RELEASING.md`](RELEASING.md#upstream-checks).
 
 ## Repository layout
 
@@ -169,7 +123,7 @@ Castle update also fails `ProviderPinTest` until it has been reviewed.
 | `/registry` | The machine-readable algorithm registry and its code generators |
 | `/vectors`  | Shared test vectors (known-answer, negative, upgrade) |
 | `/adr`      | Architecture decision records |
-| `/java`     | Java reference library (Gradle) |
+| `/java`     | Java reference library (Gradle), published as `com.codeheadsystems:post` |
 | `/go`       | Go library, module `github.com/codeheadsystems/post/go` (ADR 0033) |
 | `/rust`     | Rust library, crate `post-envelope` (ADR 0034), and the `post` command, crate `post-cli` (ADR 0042, ADR 0050) |
 | `/tools`    | The cross-language interop matrix, the upgrade drill, provider-vector extraction, release helpers |

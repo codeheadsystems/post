@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The post authors
 SPDX-License-Identifier: MIT
 -->
 
-# go
+# post for Go
 
 The Go library for post (tier 1): module `github.com/codeheadsystems/post/go`,
 package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
@@ -21,8 +21,8 @@ The package is named `post`; import it as
 It uses the Go standard library only (ADR 0033): `crypto/hpke` for wrap
 suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
 PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),
-because `crypto/hpke` has no PSK mode: the package (golang/go#75300, Go 1.26)
-shipped with base mode only, and Go 1.27.4 adds none.
+because Go's `crypto/hpke` has no PSK mode as of Go 1.27: the package
+(golang/go#75300, Go 1.26) shipped with base mode only.
 
 A key is made from a random seed of the suite's length (the package has no
 `Generate`), and kept by its seed: Go cannot write JWKs yet (`post keygen`
@@ -119,7 +119,7 @@ minute per new input, so cap it:
 go test -run '^$' -fuzz '^FuzzHeaderParser$' -fuzztime 10m -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzBodyReader$'   -fuzztime 3m  -fuzzminimizetime 1s .
 go test -run '^$' -fuzz '^FuzzOpenPSK$'      -fuzztime 3m  -fuzzminimizetime 1s ./internal/hpkepsk
-go test -run '^$' -fuzz '^FuzzJWK$'          -fuzztime 3m  -fuzzminimizetime 1s .
+go test -run '^$' -fuzz '^FuzzJWK$'          -fuzztime 10m -fuzzminimizetime 1s .
 ```
 
 A failing input is written to `testdata/fuzz/<target>/`; commit it with the

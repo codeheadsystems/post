@@ -72,8 +72,9 @@ is not in the matrix; the upgrade drill (`tools/drill`) covers it.
 The corpus uses only suites a production writer may select; the test-only
 suite W-0x8001 is covered by the shared vectors. Format 1 is test-only
 (ADR 0039), so the tools write it through their library's test switch: Java's
-package-private hook, a Go hook reachable only inside the Go module, and
-Rust's `unstable-format-1` feature (ADR 0042).
+package-private hook, a Go hook reachable only inside the Go module and
+switched on by the `post_unstable_format_1` build tag (ADR 0045), and Rust's
+`unstable-format-1` feature (ADR 0042).
 
 ## The tool contract
 

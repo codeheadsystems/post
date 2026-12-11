@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 The post specification and supporting documents.
 
 - [`threat-model.md`](threat-model.md): what post defends against, and what it does not.
-- [`post.md`](post.md): the specification, v0.1: wire format, key schedule,
+- [`post.md`](post.md): the specification, v0.2: wire format, key schedule,
   processing rules, keys, registry and policy, upgrades, conformance.
 
 The specification must be precise enough to build a conforming library without

@@ -14,7 +14,7 @@ preview of 1.0, ADR 0039), and re-wrap, header transform and re-encrypt
 | Path | Contents |
 | --- | --- |
 | `post-envelope/` | The library (published as `post-envelope`, imported as `post_envelope`). |
-| `post-cli/` | The `post` tool: `post inspect` and the upgrade runner `post upgrade plan`/`run` (ADR 0042). Unpublished. See [its README](post-cli/README.md). |
+| `post-cli/` | The `post` command: `keygen`, `encrypt`, `decrypt`, `inspect` and the upgrade runner `post upgrade plan`/`run`, published as `post-cli` (ADR 0042, ADR 0050). See [its README](post-cli/README.md). |
 | `post-registry-gen/` | Generates `post-envelope/src/registry.rs` from `registry/post-registry.json`. Unpublished. |
 | `post-interop/` | The `post-interop` tool of the cross-language matrix (`tools/interop`, ADR 0035). Unpublished; uses the test keys. |
 | `fuzz/` | cargo-fuzz targets, outside the workspace. |

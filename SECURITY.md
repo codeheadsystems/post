@@ -59,6 +59,22 @@ See [`adr/0012-deprecation-window.md`](adr/0012-deprecation-window.md).
 
 ## Supported versions
 
-Releases 0.x, starting with 0.2.0, are pre-1.0: do not protect real data with
-them. Before 1.0 only the latest commit on `main` receives fixes. The support policy
-for released versions will be published with 1.0.
+The latest 0.x release and `main` receive fixes. A fix ships as a new
+release, so upgrade to it. Releases are pre-1.0: do not protect real data
+with them. The support policy for older versions will be published with 1.0.
+
+## Verifying releases
+
+Every release file on GitHub, the Maven Central jars and the crates.io
+crates are built by the release workflow, which attests them with build
+provenance and a CycloneDX SBOM (ADR 0051, ADR 0052). Check a file you
+downloaded with a current `gh`:
+
+```sh
+gh attestation verify post-X.Y.Z.jar --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+The Maven Central publication is also PGP-signed, with the codeheadsystems
+organization's release key (ADR 0054). Go modules are covered by the Go
+checksum database.

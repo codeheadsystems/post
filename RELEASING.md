@@ -18,11 +18,55 @@ Versions: while post is at 0.x, the libraries' `MAJOR.MINOR` is the
 specification version they implement, and all libraries share one version
 (`tools/release/release.py check` enforces both).
 
+## Upstream checks
+
+
+No CI job tracks the documents in the README's "Specifications we follow"
+table. Do these checks by hand at least once a month, before every release
+and before any 1.0 decision. Record the date here and in that table.
+
+Last checked: 2026-12-11.
+
+1. **draft-ietf-hpke-pq:** on its datatracker page, check for a new revision,
+   a working group last call, IESG submission or an RFC number. On
+   [hpkewg/hpke-pq](https://github.com/hpkewg/hpke-pq), check whether
+   `test-vectors.json` has changed since `11b5b954`. If it has, run
+   `reports/phase0-evidence/run.sh` against the new file. Look for changes to
+   KEMs 0x0051 and 0x0042. A behaviour change means new suite IDs, never a
+   redefined one (spec section 3).
+2. **hpke-pq PSK vectors:** pull request
+   [#63](https://github.com/hpkewg/hpke-pq/pull/63) adds PSK-mode vectors for
+   every KEM. Once it merges, add the MLKEM1024-P384 PSK vectors to the
+   provider conformance data. They check W-0x0002 directly, where today we
+   rely on RFC 9180's classical PSK vectors.
+3. **draft-irtf-cfrg-concrete-hybrid-kems:** check for a revision after -04.
+   On [its repository](https://github.com/cfrg/draft-irtf-cfrg-concrete-hybrid-kems),
+   check for changes to the MLKEM1024-P384 construction.
+4. **RFC 9180bis (draft-ietf-hpke-hpke):** when it gets an RFC number, compare
+   its base and PSK modes with RFC 9180. Then decide in an ADR whether the
+   spec cites the new RFC. A behaviour change would also need new suite IDs.
+5. **NIST:** check for revisions or errata to FIPS 203, FIPS 204, FIPS 180-4
+   and SP 800-38D, and for new ML-DSA ACVP vectors.
+6. **Go's `crypto/hpke`:** check whether a new Go release adds PSK mode. If
+   it does, consider replacing `go/internal/hpkepsk` (ADR 0026), and update
+   `go/README.md`, which says there is none as of Go 1.27.
+7. **1.0 decision:** once draft-ietf-hpke-pq and
+   draft-irtf-cfrg-concrete-hybrid-kems are published as RFCs, revisit the
+   freeze (ADR 0044).
+
+Provider versions are not on this list. Bouncy Castle and the Rust `hpke` and
+RustCrypto crates are pinned (ADR 0022, ADR 0034), and Dependabot proposes
+updates to them. Go uses its standard library (ADR 0033), so it follows the Go
+release. The provider conformance tests check every update, and a Bouncy
+Castle update also fails `ProviderPinTest` until it has been reviewed.
+
 ## One-time setup
 
-Do these once, before the first release. Until they are done, tag builds and
-dry runs work, and each publish job stops at its first step naming the
-missing secret.
+Done once, on 2026-12-11; kept as the record of what must exist. If any of
+it is missing, tag builds and dry runs still work, and each publish job
+stops at its first step naming the missing secret. Private vulnerability
+reporting must also stay enabled in the repository's security settings:
+`SECURITY.md` depends on it.
 
 ### 1. The three environments
 
@@ -135,23 +179,26 @@ in the same change.
 4. After the first publish, consider crates.io trusted publishing (OIDC) to
    replace the token (a change to ADR 0051).
 
-### 6. After the move to `github.com/codeheadsystems/post`
+### 6. The repository
 
-The repository moved on 2026-12-11. The Go module path is
-`github.com/codeheadsystems/post/go`, and every URL in the build files and
-READMEs names the new repository; the workflows use `github.repository`. No
-Go tag was published under the old path.
+The repository is `github.com/codeheadsystems/post`, and the Go module is
+`github.com/codeheadsystems/post/go`. No tag was ever published under
+`github.com/wolpert/post`.
 
 ## Each release
 
-1. **Upstream checks.** Run every check in the README's "Upstream checks"
+1. **Upstream checks.** Run every check in ["Upstream checks"](#upstream-checks)
    and update its "last checked" date. Handle or record any change first.
 2. **Versions.** If the version changes, set it in
    `java/post/build.gradle.kts`, `rust/post-envelope/Cargo.toml`,
    `rust/post-cli/Cargo.toml` (its `version` and its `=` requirement on
    `post-envelope`), then `cargo update --workspace` in `rust` and
    `cargo update -p post-envelope` in `rust/fuzz`. A new specification
-   version also means the registry's `spec_version` (with an ADR).
+   version also means the registry's `spec_version` (with an ADR). The
+   install lines name the version too: update `README.md` ("Install and
+   use"), `go/README.md`, `rust/post-envelope/README.md`, `java/README.md`
+   and `site/index.html` (`grep -rn 'X.Y.Z' --include=*.md --include=*.html .`
+   with the old version finds them).
 3. **Changelog.** Write the version's section in `CHANGELOG.md` and replace
    `Unreleased` with the date: `## X.Y.Z (YYYY-MM-DD)`, or the workflow
    refuses to publish. The release notes are that section, after the

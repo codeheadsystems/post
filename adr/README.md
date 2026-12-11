@@ -6,8 +6,9 @@ SPDX-License-Identifier: MIT
 # Architecture decision records
 
 One file per decision, numbered in order. ADRs 0001 to 0017 record the
-decisions settled in the project plan, numbered as in the plan's decision
-table. Later ADRs record decisions made while building post.
+decisions settled before implementation began, numbered as in the original
+project plan (kept, as history, in `/docs`). Later ADRs record decisions
+made while building post. Number 0047 was never used.
 
 An accepted ADR is never edited to change its decision; a new ADR supersedes
 it. To add one, copy [`template.md`](template.md), take the next number, and

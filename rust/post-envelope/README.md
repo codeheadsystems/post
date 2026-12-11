@@ -49,7 +49,6 @@ signature: an object whose writer was dropped without it never decrypts.
 use post_envelope::*;
 use std::io::{Read, Write};
 
-# fn main() -> std::io::Result<()> {
 let alice = RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).unwrap();
 let signer = SignerPrivateKey::generate(SignatureSuite::MlDsa87).unwrap();
 let mut keys = LocalKeyProvider::new();
@@ -61,17 +60,15 @@ let encryptor = Encryptor::builder()
     .signer(signer.key_id().clone())
     .build(&keys)
     .unwrap();
-let mut writer = encryptor.writer(Vec::new())?;
-writer.write_all(b"streamed")?;
-let object = writer.finish()?;
+let mut writer = encryptor.writer(Vec::new()).unwrap();
+writer.write_all(b"streamed").unwrap();
+let object = writer.finish().unwrap();
 
-let mut reader = Decryptor::new(&keys).reader(object.as_slice())?;
+let mut reader = Decryptor::new(&keys).reader(object.as_slice()).unwrap();
 let mut plaintext = Vec::new();
-reader.read_to_end(&mut plaintext)?; // Err on any tampering
+reader.read_to_end(&mut plaintext).unwrap(); // Err on any tampering
 assert!(reader.is_complete());
 assert_eq!(plaintext, b"streamed");
-# Ok(())
-# }
 ```
 
 **Streaming decryption:** each chunk is authenticated before the reader
