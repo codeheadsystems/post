@@ -74,25 +74,25 @@ fn optional_bytes(jwk: &Json, member: &str, which: usize) -> Result<Option<Vec<u
 /// Parses the PSK file: one JSON object whose members are strings. Unlike a
 /// general JSON parser, it rejects a member name that appears twice (a
 /// duplicate `kid` must not silently replace another's PSK). Escapes are not
-/// needed for `kid`s or base64url and are rejected.
-fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String> {
+/// needed for `kid`s or base64url and are rejected. Each PSK is a slice of
+/// `text` (the caller's zeroizing buffer), never a copy.
+fn parse_psk_file(text: &str) -> Result<Vec<(String, &str)>, String> {
     let mut chars = text.char_indices().peekable();
     let skip_ws = |c: &mut std::iter::Peekable<std::str::CharIndices>| {
         while c.peek().is_some_and(|&(_, ch)| ch.is_ascii_whitespace()) {
             c.next();
         }
     };
-    let string = |c: &mut std::iter::Peekable<std::str::CharIndices>| -> Result<String, String> {
-        match c.next() {
-            Some((_, '"')) => {}
+    let string = |c: &mut std::iter::Peekable<std::str::CharIndices>| -> Result<&str, String> {
+        let start = match c.next() {
+            Some((i, '"')) => i + 1,
             _ => return Err("expected a string".into()),
-        }
-        let mut s = String::new();
+        };
         loop {
             match c.next() {
-                Some((_, '"')) => return Ok(s),
+                Some((end, '"')) => return Ok(&text[start..end]),
                 Some((_, '\\')) => return Err("escapes are not supported".into()),
-                Some((_, ch)) if !ch.is_control() => s.push(ch),
+                Some((_, ch)) if !ch.is_control() => {}
                 _ => return Err("unterminated string".into()),
             }
         }
@@ -102,7 +102,7 @@ fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String
     if chars.next().map(|(_, c)| c) != Some('{') {
         return Err(bad("expected an object of kid to PSK".into()));
     }
-    let mut out: Vec<(String, Zeroizing<String>)> = Vec::new();
+    let mut out: Vec<(String, &str)> = Vec::new();
     // kids are not secret, so the set may hold plain copies; the PSKs stay
     // in their zeroizing buffers.
     let mut kids: HashSet<String> = HashSet::new();
@@ -112,13 +112,13 @@ fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String
     } else {
         loop {
             skip_ws(&mut chars);
-            let key = string(&mut chars).map_err(bad)?;
+            let key = string(&mut chars).map_err(bad)?.to_owned();
             skip_ws(&mut chars);
             if chars.next().map(|(_, c)| c) != Some(':') {
                 return Err(bad("expected `:`".into()));
             }
             skip_ws(&mut chars);
-            let value = Zeroizing::new(string(&mut chars).map_err(bad)?);
+            let value = string(&mut chars).map_err(bad)?;
             if !kids.insert(key.clone()) {
                 return Err(bad(format!("the kid {key} appears twice")));
             }
@@ -209,15 +209,23 @@ fn signature_suite_of(alg: &str) -> Option<SignatureSuite> {
 
 /// Reads a JWK Set file, but never more than one byte past the parser's
 /// size limit: the parser then rejects an over-limit file as it would any
-/// over-limit input, without the whole file in memory.
+/// over-limit input, without the whole file in memory. The buffer is
+/// allocated once at its final size and never grows (`read_to_end` would
+/// reallocate, leaving un-erased copies of private keys and PSKs behind).
 fn read_limited(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
     let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
-    let mut out = Zeroizing::new(Vec::new());
-    std::fs::File::open(path)
-        .map_err(cannot)?
-        .take(json::MAX_INPUT_LENGTH as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(cannot)?;
+    let mut file = std::fs::File::open(path).map_err(cannot)?;
+    let mut out = Zeroizing::new(vec![0u8; json::MAX_INPUT_LENGTH + 1]);
+    let mut n = 0;
+    while n < out.len() {
+        match file.read(&mut out[n..]) {
+            Ok(0) => break,
+            Ok(read) => n += read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(cannot(e)),
+        }
+    }
+    out.truncate(n);
     Ok(out)
 }
 
@@ -256,8 +264,10 @@ impl KeyRing {
             let id = b64::decode(&kid)
                 .and_then(|b| KeyId::from_bytes(&b).ok())
                 .ok_or_else(|| format!("PSK file: `{kid}` is not a kid"))?;
+            // b64::decode allocates its output once, at its final capacity,
+            // and erases it on failure; it is wrapped before anything else.
             let psk = Zeroizing::new(
-                b64::decode(&psk)
+                b64::decode(psk)
                     .ok_or_else(|| format!("PSK file: the PSK for {kid} is not base64url"))?,
             );
             let psk = PreSharedKey::new(&psk).map_err(|e| format!("PSK file: {kid}: {e}"))?;
@@ -674,6 +684,18 @@ mod tests {
         assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
     }
 
+    /// The file buffer never grows: its capacity is the one allocation made.
+    #[test]
+    fn key_files_are_read_into_one_allocation() {
+        let d = temp_dir("one-allocation");
+        let p = d.join("psks.json");
+        std::fs::write(&p, "{\"a\":\"QUFB\"}").expect("write");
+        let text = read_limited(&p).expect("reads");
+        assert_eq!(text.as_slice(), b"{\"a\":\"QUFB\"}");
+        assert_eq!(text.capacity(), json::MAX_INPUT_LENGTH + 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn rejects_an_over_limit_psk_file() {
         let d = temp_dir("psk-limit");
@@ -747,14 +769,18 @@ mod tests {
 
     #[test]
     fn the_psk_file_rejects_duplicate_kids() {
-        let parsed = parse_psk_file(" {\n \"a\": \"QUFB\" , \"b\":\"QkJC\" }\n").expect("parses");
+        let text = " {\n \"a\": \"QUFB\" , \"b\":\"QkJC\" }\n";
+        let parsed = parse_psk_file(text).expect("parses");
         assert_eq!(
             parsed
                 .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .map(|(k, v)| (k.as_str(), *v))
                 .collect::<Vec<_>>(),
             vec![("a", "QUFB"), ("b", "QkJC")]
         );
+        // The PSKs are slices of the caller's buffer, not copies.
+        let range = text.as_bytes().as_ptr_range();
+        assert!(parsed.iter().all(|(_, v)| range.contains(&v.as_ptr())));
         assert!(parse_psk_file("{}").expect("empty").is_empty());
         let e = parse_psk_file("{\"a\": \"QUFB\", \"a\": \"QkJC\"}").expect_err("duplicate");
         assert!(e.contains("twice"), "{e}");
