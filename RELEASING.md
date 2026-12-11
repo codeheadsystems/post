@@ -175,10 +175,10 @@ Go tag was published under the old path.
    published, and checks that the public key is on the key servers. Check
    that every job passed, including "Rebuild matches the attested build",
    which rebuilds the jars and crates on a fresh runner, as the publish jobs
-   will, and compares them byte for byte. (The pinned `JAVA_VERSION` in
-   setup-java and the macOS Intel runner have not run before 0.2.0.) Verify
-   a few files as in step 7 (with the test tag as `--source-ref`), then
-   delete the draft and its tag, the release first:
+   will, and compares them byte for byte, and "Verify the attestations".
+   (The pinned `JAVA_VERSION` in setup-java and the macOS Intel runner have
+   not run before 0.2.0.) Check the draft as in step 7, then delete the
+   draft and its tag, the release first:
    `gh release delete vX.Y.Z-test.1 --cleanup-tag --yes && git tag -d vX.Y.Z-test.1`.
 
    The rehearsal cannot exercise the uploads themselves: Central's
@@ -186,18 +186,25 @@ Go tag was published under the old path.
    `go/` tag. That is why step 8 approves Maven Central first.
 6. **Tag** the release commit on `main`:
    `git tag -a vX.Y.Z -m "post X.Y.Z" && git push origin vX.Y.Z`.
-7. **Check the draft.** When the build jobs finish, open the draft release
-   and download a few files. Verify them (`gh attestation` needs a recent
-   `gh`; distribution packages can be too old to have it):
+7. **Check the draft.** When the build jobs finish, check that the job
+   "Verify the attestations" passed. It runs `gh attestation verify` on
+   every release file, as a user would: build provenance from
+   `release.yml`, for this tag (`--source-ref`, so a rehearsal's
+   attestations, which cover the same reproducible digests, do not count),
+   and an SBOM attestation for the jar, the crates and the binaries. The
+   publish jobs wait for it, so no approval is asked for until it passes.
+   Then open the draft release, download a few files and check them:
+   ```sh
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+   That job checks the workflow's work with the workflow's own copy of
+   `gh`. For an independent check, run the same command on your machine
+   with a current `gh` (Ubuntu's package has no `attestation` command; GitHub's
+   own apt repository and its release binaries are current):
    ```sh
    gh attestation verify post-X.Y.Z.jar --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z
    gh attestation verify post-X.Y.Z.jar --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z --predicate-type https://cyclonedx.org/bom
-   gh attestation verify post-X.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z
-   sha256sum -c SHA256SUMS
    ```
-   The jars and crates are reproducible, so a rehearsal's attestations
-   cover the same digests; `--source-ref` checks that this tag's run made
-   them.
 8. **Approve.** Before approving, check that the run is the one you
    expect: its commit (shown on the run page) is the tag you pushed and is
    on `main`, and `git diff RUN_COMMIT main` shows nothing you do not

@@ -49,6 +49,12 @@ a fingerprint. `GPG_KEY_ID` may be either; gpg accepts both.
   it rebuilds the jars and crates on a fresh runner and compares them byte
   for byte with the attested ones, as the publish jobs do. The publish jobs
   need it, so a rehearsal shows that the real run's rebuild will match.
+- A `verify-attestations` job, with read permissions only, runs
+  `gh attestation verify` on every release file before any approval is
+  asked for: build provenance from `release.yml` for the run's tag, and an
+  SBOM attestation for the jar, the crates and the binaries. The
+  maintainer's local check (`RELEASING.md` step 7) becomes optional, since
+  Ubuntu's `gh` package has no `attestation` command.
 - `RELEASING.md` approves `release-maven` first, then `release-crates`, then
   `release-go`: Maven Central's validation is the one step no rehearsal can
   run, and while nothing is published the version can still be re-tagged.

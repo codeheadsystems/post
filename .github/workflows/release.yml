@@ -14,7 +14,8 @@
 #   tag with dry-run off retries a release.
 # - Every run, rehearsals included, rebuilds the jars and crates on a fresh
 #   runner without secrets and compares them with the attested build
-#   (rebuild-check), as the publish jobs will.
+#   (rebuild-check), as the publish jobs will, and checks every release
+#   file's attestations with gh attestation verify (verify-attestations).
 # - A manual run from any v* tag with check-maven-credentials on also checks,
 #   after approval in release-maven, that the organization's signing key
 #   signs and that the Central Portal token is accepted. It publishes
@@ -520,6 +521,54 @@ jobs:
             gh release create "$TAG" "${args[@]}" dist/*
           fi
 
+  # Checks the attestations as a user would, with gh attestation verify, on
+  # every file of the draft release (the run's own artifacts, which the
+  # release job uploads unchanged): each must have build provenance from this
+  # workflow, for this tag, and the jar, the crates and the binaries an SBOM.
+  # Runs before any approval is asked for. It cannot replace an independent
+  # check (RELEASING.md step 7), but it does not need a recent gh locally.
+  verify-attestations:
+    name: Verify the attestations
+    needs: [prepare, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Verify every file
+        working-directory: dist
+        run: |
+          gh --version | head -1
+          common=(--repo "$REPOSITORY" --source-ref "$GITHUB_REF"
+                  --signer-workflow "$REPOSITORY/.github/workflows/release.yml")
+          sbom=("post-$VERSION.jar" "post-envelope-$VERSION.crate" "post-cli-$VERSION.crate" post-"$VERSION"-*.tar.gz)
+          failed=0
+          for f in *; do
+            if gh attestation verify "$f" "${common[@]}" > /dev/null; then
+              echo "provenance ok: $f"
+            else
+              echo "::error::$f has no valid build provenance for $GITHUB_REF"; failed=1
+            fi
+          done
+          for f in "${sbom[@]}"; do
+            test -e "$f" || { echo "::error::$f is missing from the release files"; failed=1; continue; }
+            if gh attestation verify "$f" "${common[@]}" --predicate-type https://cyclonedx.org/bom > /dev/null; then
+              echo "SBOM ok: $f"
+            else
+              echo "::error::$f has no valid SBOM attestation for $GITHUB_REF"; failed=1
+            fi
+          done
+          exit "$failed"
+
   # The publish jobs rebuild on a fresh runner and refuse to publish anything
   # that is not byte for byte the attested build. This job does the same
   # rebuild without any secret, on every run, so a rehearsal (a test tag)
@@ -640,7 +689,7 @@ jobs:
 
   publish-maven:
     name: Publish to Maven Central
-    needs: [prepare, release, rebuild-check]
+    needs: [prepare, release, rebuild-check, verify-attestations]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     environment: release-maven
@@ -758,7 +807,7 @@ jobs:
 
   publish-crates:
     name: Publish to crates.io
-    needs: [prepare, release, rebuild-check]
+    needs: [prepare, release, rebuild-check, verify-attestations]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     environment: release-crates
@@ -820,7 +869,7 @@ jobs:
 
   publish-go:
     name: Tag the Go module
-    needs: [prepare, release, rebuild-check]
+    needs: [prepare, release, rebuild-check, verify-attestations]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     environment: release-go
