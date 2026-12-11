@@ -7,8 +7,9 @@ SPDX-License-Identifier: MIT
 
 `post` makes keys, encrypts and decrypts post objects, and is the reference
 upgrade runner of spec section 12.6 (ADR 0042, ADR 0050), built on the Rust
-library `post-envelope`. It is unpublished and pre-1.0: do not protect real
-data with it.
+library `post-envelope`. It is pre-1.0: do not protect real data with it.
+It is published as the `post-cli` crate (`cargo install --locked post-cli`)
+and as release binaries (ADR 0051).
 
 > **`post decrypt` to standard output: trust the output only if the exit
 > status is 0.** Without `--out FILE`, `post decrypt` writes each chunk as

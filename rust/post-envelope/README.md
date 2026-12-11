@@ -6,9 +6,10 @@ SPDX-License-Identifier: MIT
 # post-envelope
 
 The Rust library for **post**, a post-quantum envelope encryption format:
-specification v0.1, `format_major = 0`, registry 0.1.0.
+specification v0.2, `format_major = 0`, registry 0.2.0.
 
-> **Pre-1.0.** Do not protect real data with v0.1 objects.
+> **Pre-1.0.** The format may still change before 1.0 (ADR 0044). Do not
+> protect real data with it.
 
 A fresh data encryption key (DEK) encrypts the content in authenticated
 AES-256-GCM chunks; the DEK is sealed to each recipient with HPKE and a

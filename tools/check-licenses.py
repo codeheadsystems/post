@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: MIT
 """Checks dependency licenses against ADR 0037. Standard library only.
 
-- Rust: every package that post-envelope ships with or links (its normal and
-  build dependencies, transitively) must offer a permissive, MIT-compatible
-  license. Every other package in the workspace graph (test and tooling
+- Rust: every package that the published crates, post-envelope and post-cli
+  (whose `post` binary is released too, ADR 0051), ship with or link (their
+  normal and build dependencies, transitively) must offer a permissive,
+  MIT-compatible license. Every other package in the workspace graph (test and tooling
   dependencies) may also be weak copyleft. Needs cargo.
 - Go: the module has no dependencies at all (ADR 0033).
 
@@ -23,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"}
 TOOLING = SHIPPED | {"EPL-2.0", "MPL-2.0"}
-LIBRARY = "post-envelope"
+PUBLISHED = ("post-envelope", "post-cli")
 
 
 def parse(expression):
@@ -88,9 +89,11 @@ def check_rust():
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     members = set(meta["workspace_members"])
-    library = next(i for i in members if packages[i]["name"] == LIBRARY)
+    roots = [i for i in members if packages[i]["name"] in PUBLISHED]
+    if len(roots) != len(PUBLISHED):
+        return [f"workspace members missing: expected {', '.join(PUBLISHED)}"]
 
-    shipped, stack = set(), [library]
+    shipped, stack = set(), roots
     while stack:
         current = stack.pop()
         if current in shipped:
@@ -117,11 +120,12 @@ def check_rust():
             problems.append(f"{name}: {e}")
             continue
         if not good:
-            where = "shipped with post-envelope" if pid in shipped else "tooling"
+            where = "shipped" if pid in shipped else "tooling"
             problems.append(f"{name} ({where}): {license_}")
         summary[(license_, pid in shipped)].append(name)
 
-    print(f"Rust: {len(nodes) - len(members)} packages, {len(shipped) - 1} shipped with {LIBRARY}")
+    print(f"Rust: {len(nodes) - len(members)} packages, {len(shipped - members)} shipped with "
+          + " or ".join(PUBLISHED))
     for (license_, is_shipped), names in sorted(summary.items(), key=lambda x: (-len(x[1]), x[0])):
         tag = "shipped" if is_shipped else "tooling"
         listed = "" if len(names) > 4 else ": " + ", ".join(sorted(names))

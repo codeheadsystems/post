@@ -3,7 +3,7 @@
 
 [package]
 name = "post-envelope"
-version = "0.1.0"
+version = "0.2.0"
 description = "post: post-quantum envelope encryption (spec v0.2). Pre-1.0; do not protect real data."
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ repository.workspace = true
 authors.workspace = true
 rust-version = "1.88"
 readme = "README.md"
+documentation = "https://docs.rs/post-envelope"
 keywords = ["cryptography", "encryption", "post-quantum", "hpke", "envelope"]
 categories = ["cryptography"]
 
