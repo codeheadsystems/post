@@ -9,7 +9,10 @@ import java.util.List;
 /**
  * The keys of a JWK Set (RFC 7517 section 5) as spec sections 8.4 and 8.5
  * map them. Reading is strict: one bad JWK rejects the whole set, as does a
- * key ID that appears twice. Every failure is a {@link PostFormatException}
+ * key ID that appears twice. The one exception is a JWK whose {@code alg}
+ * names a wrap suite this library does not know ({@code post-W-0x} and four
+ * lower-case hex digits): if the rules that do not depend on the suite hold,
+ * it is skipped (ADR 0053). Every failure is a {@link PostFormatException}
  * that does not say which check failed.
  *
  * <p>The caller owns the input bytes and should erase them after reading a

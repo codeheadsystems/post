@@ -295,6 +295,7 @@ final class JwkVectors {
         duplicates(alice, bob);
         badJson(alice);
         badSets(alice, sam);
+        unknownSuites(alice, bob, sam);
         return vectors;
     }
 
@@ -702,6 +703,72 @@ final class JwkVectors {
                 + " limit.", RP, aliceBytes, JwkJson.MAX_INPUT_LENGTH + 1, null);
     }
 
+    /** A public JWK of a wrap suite no reader knows: the private-use ID 0xff01, alice's public key bytes. */
+    private static Doc unknownSuite(K alice) {
+        return new Doc().str("kty", "AKP").str("alg", "post-W-0xff01").str("use", "enc")
+                .str("kid", b64(recipientKid(0xff01, alice.pub(), new byte[0]))).str("pub", b64(alice.pub()));
+    }
+
+    /** JWK Sets with JWKs of unknown wrap suites, which are skipped if well-formed (ADR 0053). */
+    private void unknownSuites(K alice, K bob, K sam) {
+        String a = jwk(alice, false).json();
+        String s = jwk(sam, false).json();
+        Doc u = unknownSuite(alice);
+        valid("jwks-unknown-suite-skipped", "A JWK of the unknown wrap suite 0xff01 between alice's and sam's is"
+                + " skipped.", SET_PUBLIC, set(a, u.json(), s), List.of(expected(alice, false), expected(sam, false)));
+        valid("jwks-unknown-suite-only", "A set whose only JWK is of an unknown wrap suite is read as an empty set.",
+                SET_PUBLIC, set(u.json()), List.of());
+        valid("jwks-unknown-suite-standard-range", "A JWK of the unregistered standard-range wrap suite 0x0099 is"
+                + " skipped.", SET_PUBLIC, set(a, u.copy().set("alg", "post-W-0x0099").json()),
+                List.of(expected(alice, false)));
+        valid("jwks-unknown-suite-private", "A private JWK of an unknown wrap suite in a set read as key material.",
+                SET, set(u.copy().str("priv", b64(alice.seed())).json(), jwk(bob, true).json()),
+                List.of(expected(bob, true)));
+        byte[] otherKid = new byte[32];
+        Arrays.fill(otherKid, (byte) 0x5c);
+        valid("jwks-unknown-suite-unchecked", "What depends on the suite is not checked in a skipped JWK: a 3-byte"
+                + " `pub`, a `kid` that is not its key ID, a `post_psk_id`, no `use`, and unknown members.",
+                SET_PUBLIC, set(u.copy().without("use").set("pub", b64(new byte[] {1, 2, 3})).set("kid", b64(otherKid))
+                        .str("post_psk_id", b64(new byte[] {'x'})).raw("\"x\"", "[null]").json(), a),
+                List.of(expected(alice, false)));
+
+        invalid("jwk-unknown-suite-alone", "A JWK of an unknown wrap suite read as a single key.", RP, u.json());
+        invalid("jwks-unknown-suite-dup-kid", "A skipped JWK with alice's `kid` next to alice's JWK.", SET_PUBLIC,
+                set(a, u.copy().set("kid", b64(alice.kid())).json()));
+        invalid("jwks-unknown-suite-dup-kid-skipped", "Two skipped JWKs with the same `kid`.", SET_PUBLIC,
+                set(u.json(), u.copy().set("alg", "post-W-0xff02").json()));
+        invalid("jwks-unknown-suite-upper-hex", "`post-W-0xFF01`: upper-case hex is not the post `alg` shape.",
+                SET_PUBLIC, set(a, u.copy().set("alg", "post-W-0xFF01").json()));
+        invalid("jwks-unknown-suite-reserved", "`post-W-0x0000`: the reserved ID is never a suite.", SET_PUBLIC,
+                set(a, u.copy().set("alg", "post-W-0x0000").json()));
+        invalid("jwks-unknown-suite-other-shape", "`post-W-0x0ff01`: five hex digits.", SET_PUBLIC,
+                set(a, u.copy().set("alg", "post-W-0x0ff01").json()));
+        invalid("jwks-unknown-suite-kty", "A skipped JWK's `kty` must be \"AKP\".", SET_PUBLIC,
+                set(a, u.copy().set("kty", "OKP").json()));
+        invalid("jwks-unknown-suite-use-sig", "A skipped JWK's `use` must be \"enc\" when present.", SET_PUBLIC,
+                set(a, u.copy().set("use", "sig").json()));
+        invalid("jwks-unknown-suite-use-null", "A skipped JWK's known members must be strings when present.",
+                SET_PUBLIC, set(a, u.copy().setRaw("use", "null").json()));
+        invalid("jwks-unknown-suite-pub-missing", "A skipped JWK without `pub`.", SET_PUBLIC,
+                set(a, u.copy().without("pub").json()));
+        invalid("jwks-unknown-suite-kid-missing", "A skipped JWK without `kid`.", SET_PUBLIC,
+                set(a, u.copy().without("kid").json()));
+        invalid("jwks-unknown-suite-pub-padded", "A skipped JWK's `pub` with base64 padding.", SET_PUBLIC,
+                set(a, u.copy().set("pub", b64(new byte[] {1}) + "==").json()));
+        invalid("jwks-unknown-suite-kid-empty", "A skipped JWK's `kid` is empty: key IDs have 1 to 255 bytes.",
+                SET_PUBLIC, set(a, u.copy().set("kid", "").json()));
+        invalid("jwks-unknown-suite-kid-256", "A skipped JWK's `kid` has 256 bytes: key IDs have 1 to 255 bytes.",
+                SET_PUBLIC, set(a, u.copy().set("kid", b64(new byte[256])).json()));
+        invalid("jwks-unknown-suite-psk-id-empty", "A skipped JWK's `post_psk_id` is empty.", SET_PUBLIC,
+                set(a, u.copy().str("post_psk_id", "").json()));
+        invalid("jwks-unknown-suite-psk-id-256", "A skipped JWK's `post_psk_id` has 256 bytes.", SET_PUBLIC,
+                set(a, u.copy().str("post_psk_id", b64(new byte[256])).json()));
+        invalid("jwks-unknown-suite-priv-in-public", "A private JWK of an unknown wrap suite in a set read as"
+                + " public keys.", SET_PUBLIC, set(a, u.copy().str("priv", b64(alice.seed())).json()));
+        invalid("jwks-unknown-suite-priv-bad-base64", "A skipped JWK's `priv` in the standard base64 alphabet.", SET,
+                set(a, u.copy().str("priv", "ab+/").json()));
+    }
+
     /** The JWK with an unknown member first whose string value is the given raw bytes. */
     private static byte[] withRawBytes(String body, int... raw) {
         byte[] r = new byte[raw.length];
@@ -720,8 +787,8 @@ final class JwkVectors {
         invalid("jwks-keys-string", "`keys` is a string.", SET_PUBLIC, "{\"keys\":\"x\"}");
         invalid("jwks-member-string", "A member of `keys` is a string.", SET_PUBLIC, set(a, "\"x\""));
         invalid("jwks-member-array", "A member of `keys` is an array.", SET_PUBLIC, set("[" + a + "]"));
-        invalid("jwks-one-bad-jwk", "One JWK with an unknown `alg` rejects the whole set (no JWK is skipped).",
-                SET_PUBLIC, set(a, jwk(sam, false).set("alg", "ML-DSA-65").json()));
+        invalid("jwks-one-bad-jwk", "One JWK with an unknown signature `alg` rejects the whole set (only unknown"
+                + " wrap suites are skipped).", SET_PUBLIC, set(a, jwk(sam, false).set("alg", "ML-DSA-65").json()));
         invalid("jwks-one-other-kty", "A JWK of another key type rejects the whole set.", SET_PUBLIC,
                 set(a, "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"AA\",\"y\":\"AA\"}"));
         invalid("jwks-private-in-public-set", "A private JWK in a set read as public keys.", SET_PUBLIC,

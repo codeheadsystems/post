@@ -56,11 +56,21 @@ final class Jwk {
             if (!(members instanceof List<?> list)) {
                 throw Fail.format();
             }
-            Set<KeyId> seen = new HashSet<>();
+            Set<String> seen = new HashSet<>();
             for (Object member : list) {
-                Object key = readKey(asObject(member), expect);
+                Map<String, Object> jwk = asObject(member);
+                byte[] skipped = unknownSuiteKid(jwk, expect);
+                if (skipped != null) {
+                    // A JWK of a wrap suite this reader does not know is skipped,
+                    // but its kid still takes part in the duplicate check (ADR 0053).
+                    if (!seen.add(Bytes.hex(skipped))) {
+                        throw Fail.format();
+                    }
+                    continue;
+                }
+                Object key = readKey(jwk, expect);
                 keys.add(key);
-                if (!seen.add(keyId(key))) {
+                if (!seen.add(keyId(key).toHex())) {
                     throw Fail.format();
                 }
             }
@@ -155,6 +165,50 @@ final class Jwk {
         }
     }
 
+    /**
+     * If {@code jwk} has {@code kty} "AKP" and an {@code alg} of the post wrap
+     * suite shape naming a suite ID that is not reserved and not in this
+     * reader's registry snapshot, checks the rules of spec section 8.5 that do
+     * not depend on the suite and returns the decoded {@code kid}: the JWK is
+     * skipped in a set (ADR 0053). Otherwise returns null, and
+     * {@link #readKey} reads or rejects the JWK.
+     */
+    static byte[] unknownSuiteKid(Map<String, Object> jwk, Expect expect) {
+        byte[] kty = optional(jwk, "kty");
+        byte[] alg = optional(jwk, "alg");
+        if (kty == null || alg == null || !equalsAscii(kty, "AKP")) {
+            return null;
+        }
+        int id = wrapSuiteId(new String(alg, StandardCharsets.UTF_8));
+        if (id <= 0 || WrapSuite.fromId(id).isPresent()) {
+            return null;
+        }
+        byte[] use = optional(jwk, "use");
+        if (use != null && !equalsAscii(use, "enc")) {
+            throw Fail.format();
+        }
+        base64Url(required(jwk, "pub"));
+        byte[] kid = base64Url(required(jwk, "kid"));
+        if (kid.length < 1 || kid.length > Wire.MAX_KEY_ID_LENGTH) {
+            throw Fail.format();
+        }
+        byte[] pskIdText = optional(jwk, "post_psk_id");
+        if (pskIdText != null) {
+            int n = base64Url(pskIdText).length;
+            if (n < 1 || n > Wire.MAX_PSK_IDENTIFIER_LENGTH) {
+                throw Fail.format();
+            }
+        }
+        byte[] privText = optional(jwk, "priv");
+        if (privText != null) {
+            if (expect == Expect.PUBLIC) {
+                throw Fail.format();
+            }
+            Bytes.zero(base64Url(privText));
+        }
+        return kid;
+    }
+
     private static void checkKid(KeyId keyId, byte[] kid) {
         if (!Arrays.equals(keyId.raw(), kid)) {
             throw Fail.format();
@@ -163,19 +217,25 @@ final class Jwk {
 
     /** {@code post-W-0x} and exactly four lower-case hex digits naming a registered wrap suite. */
     private static WrapSuite wrapSuite(String alg) {
+        int id = wrapSuiteId(alg);
+        return id < 0 ? null : WrapSuite.fromId(id).orElse(null);
+    }
+
+    /** The suite ID of a {@code post-W-0x} {@code alg} with four lower-case hex digits, or -1. */
+    private static int wrapSuiteId(String alg) {
         if (alg.length() != WRAP_ALG_PREFIX.length() + 4 || !alg.startsWith(WRAP_ALG_PREFIX)) {
-            return null;
+            return -1;
         }
         int id = 0;
         for (int i = WRAP_ALG_PREFIX.length(); i < alg.length(); i++) {
             char c = alg.charAt(i);
             int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
             if (d < 0) {
-                return null;
+                return -1;
             }
             id = (id << 4) | d;
         }
-        return WrapSuite.fromId(id).orElse(null);
+        return id;
     }
 
     /** A signature suite's JWK {@code alg} is its registry name ({@code ML-DSA-87}, RFC 9964). */

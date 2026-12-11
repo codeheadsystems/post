@@ -61,8 +61,9 @@ add a line below. Every registry change needs an ADR.
 | [0044](0044-stay-0x-while-defaults-rest-on-drafts.md) | Stay at 0.x while an Active suite rests on an Internet-Draft | Accepted |
 | [0045](0045-go-format-1-preview-behind-a-build-tag.md) | Put Go's format 1 preview switch behind a build tag | Accepted |
 | [0046](0046-rustsec-advisories-with-cargo-audit.md) | Check Rust lockfiles against RustSec with cargo-audit in CI | Accepted |
-| [0048](0048-read-jwks-strictly.md) | Read JWKs and JWK Sets strictly, with one error type | Accepted |
+| [0048](0048-read-jwks-strictly.md) | Read JWKs and JWK Sets strictly, with one error type | Accepted (set rule superseded by 0053 for unknown wrap suites) |
 | [0049](0049-strict-json-reader-for-jwks.md) | Parse JWK JSON with a small strict reader in each library | Accepted |
 | [0050](0050-post-command-line-contract.md) | Define the `post` command-line contract for keygen, encrypt and decrypt | Accepted |
 | [0051](0051-release-process-and-artifacts.md) | Release 0.x from a tag, attest every artifact, and publish only after approval | Accepted |
 | [0052](0052-cyclonedx-sboms-from-ci-only-tools.md) | Write CycloneDX SBOMs with each ecosystem's CycloneDX tool, run only in the release workflow | Accepted |
+| [0053](0053-skip-unknown-wrap-suites-in-jwk-sets.md) | Skip JWKs of unknown wrap suites in JWK Sets | Accepted |

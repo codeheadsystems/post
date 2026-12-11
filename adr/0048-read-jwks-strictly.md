@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0048. Read JWKs and JWK Sets strictly, with one error type
 
-- **Status:** Accepted
+- **Status:** Accepted; the set rule is superseded by ADR 0053 for JWKs of unknown wrap suites, which are skipped
 - **Date:** 2026-12-09
 - **Related:** ADR 0013, ADR 0020, ADR 0028, ADR 0031, ADR 0049, spec sections 7.4, 8.4, 8.5 and 15.1
 

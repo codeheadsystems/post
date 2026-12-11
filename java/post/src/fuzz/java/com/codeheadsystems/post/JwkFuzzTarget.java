@@ -70,9 +70,16 @@ public final class JwkFuzzTarget {
         if (pub != null) {
             check(mixed != null && keyIds(mixed).equals(keyIds(pub)), "a public set is rejected as mixed");
         }
-        if (mixed != null && mixed.recipientPrivateKeys().isEmpty() && mixed.signerPrivateKeys().isEmpty()) {
+        // A skipped JWK (ADR 0053) with priv is rejected by the public reader only.
+        if (mixed != null && !anyPriv(new JwkJson(data).parse())) {
             check(pub != null, "a set without private keys is rejected as public");
         }
+    }
+
+    /** Whether a parsed set has a JWK with a {@code priv} member, read or skipped. */
+    private static boolean anyPriv(Object set) {
+        Object keys = ((java.util.Map<?, ?>) set).get("keys");
+        return ((List<?>) keys).stream().anyMatch(k -> ((java.util.Map<?, ?>) k).containsKey("priv"));
     }
 
     /** The most arrays and objects open at once in a parsed value. */

@@ -688,11 +688,26 @@ error, not an absent member. Other members are ignored, whatever their type
 
 **JWK Sets.** The input is not an object with a `keys` member that is an
 array of objects; any member of `keys` is not a valid JWK under the rules
-above (a reader does not skip JWKs it cannot use, unlike RFC 7517
-section 5's advice); or two JWKs have the same `kid`. A set read as public
-keys rejects any JWK with `priv`; a set read as key material may mix public
-and private JWKs. Other members of the set are ignored. An empty `keys` array
-is a valid, empty set.
+above, except a JWK of an unknown wrap suite as described below; or two JWKs,
+skipped or not, have the same `kid`. A set read as public keys rejects any
+JWK with `priv`; a set read as key material may mix public and private JWKs.
+Other members of the set are ignored. An empty `keys` array is a valid, empty
+set.
+
+**Unknown wrap suites (ADR 0053).** A member of `keys` is skipped, giving no
+key, if it is an object whose `kty` is `"AKP"` and whose `alg` is exactly
+`post-W-0x` followed by four lower-case hex digits naming a suite ID that is
+not `0x0000` and not in the reader's registry snapshot. A skipped JWK MUST
+still satisfy the rules that do not depend on the suite, or the set is
+rejected: `use`, `pub`, `priv`, `kid` and `post_psk_id` are strings when
+present; `use` is absent or `"enc"`; `pub` and `kid` are present; `pub`,
+`kid`, `priv` and `post_psk_id` are base64url as above; `kid` has 1 to 255
+bytes and `post_psk_id` 1 to 255 bytes; and, in a set read as public keys,
+`priv` is absent. The length and validity of `pub` and `priv`, whether `priv`
+derives `pub`, whether `post_psk_id` is required, and whether `kid` matches
+`pub` are not checked. Readers do not skip JWKs of unknown signature
+algorithms or of any other `alg` shape, and a single JWK (not in a set) of
+an unknown wrap suite is rejected.
 
 Readers MUST erase decoded private seeds, and the decoded text of `priv`,
 after use where the language allows (section 6.8).
@@ -1059,7 +1074,9 @@ numbers, and an absent value is `null`. Every file has the top-level members
   keys in `keys`, each with `name` (informative), `kind` (`recipient` or
   `signer`), `suite`, `key_id`, `public_key`, `private_seed` (`null` for a
   public key) and `psk_identifier` (`null` except for PSK suites); keys are
-  matched by `key_id`. Otherwise `keys` is `null` and reading MUST fail with
+  matched by `key_id`. Skipped JWKs of unknown wrap suites give no entry, and
+  the vectors use the unregistered IDs `0xff01`, `0xff02` and `0x0099` for
+  them. Otherwise `keys` is `null` and reading MUST fail with
   that error type (always `format` in this version).
 - `negative.json`: each vector has `decrypt_with`, `policy`, `expected_error`
   (`format`, `policy`, `key-unavailable` or `authentication`) and `object`. A
