@@ -8,7 +8,7 @@ package post
 import (
 	"testing"
 
-	"github.com/wolpert/post/go/internal/preview"
+	"github.com/codeheadsystems/post/go/internal/preview"
 )
 
 // TestPreviewSwitchIsOff: without the post_unstable_format_1 build tag (ADR

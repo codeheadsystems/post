@@ -34,7 +34,7 @@ assert_eq!(Decryptor::new(&keys).decrypt(&object).unwrap(), b"hello");
 ```
 
 The specification, the registry, the shared test vectors and the decision
-records are in the [post repository](https://github.com/wolpert/post). This
+records are in the [post repository](https://github.com/codeheadsystems/post). This
 crate passes every shared vector and rebuilds every known-answer and upgrade
 vector byte for byte.
 

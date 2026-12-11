@@ -129,15 +129,10 @@ in the same change.
 
 ### 6. After the move to `github.com/codeheadsystems/post`
 
-The repository moved on 2026-12-11, and `java/post/build.gradle.kts`
-(`repositoryUrl`, the POM's URLs) names the new one. The old URL still
-appears in: `rust/Cargo.toml` (`repository`), `go/go.mod` and the Go
-module's own imports (the module path), and links in `README.md`,
-`go/README.md`, `rust/post-envelope/README.md` and
-`rust/post-envelope/src/lib.rs`. The workflows use `github.repository`.
-A Go tag published under the old path stays there for good (ADR 0051): if
-the move is close, reject the `release-go` deployment and release the Go
-module after the move.
+The repository moved on 2026-12-11. The Go module path is
+`github.com/codeheadsystems/post/go`, and every URL in the build files and
+READMEs names the new repository; the workflows use `github.repository`. No
+Go tag was published under the old path.
 
 ## Each release
 

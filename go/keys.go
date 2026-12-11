@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/wolpert/post/go/internal/hpkepsk"
+	"github.com/codeheadsystems/post/go/internal/hpkepsk"
 )
 
 // KeyID identifies a recipient or signer key (spec section 8.2). On the wire

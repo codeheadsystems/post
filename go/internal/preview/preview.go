@@ -3,7 +3,7 @@
 
 // Package preview lets tools inside this module write test-only format
 // versions: format 1 until 1.0 (ADR 0039, tools/interop/README.md). It is an
-// internal package, so nothing outside the module github.com/wolpert/post/go
+// internal package, so nothing outside the module github.com/codeheadsystems/post/go
 // can import it; the published API cannot write format 1.
 //
 // Package post fills these in when it is initialized, and only in builds

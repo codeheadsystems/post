@@ -40,8 +40,8 @@ import (
 	"strconv"
 	"strings"
 
-	post "github.com/wolpert/post/go"
-	"github.com/wolpert/post/go/internal/preview"
+	post "github.com/codeheadsystems/post/go"
+	"github.com/codeheadsystems/post/go/internal/preview"
 )
 
 type keyEntry struct {

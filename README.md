@@ -100,7 +100,7 @@ Castle update also fails `ProviderPinTest` until it has been reviewed.
 | `/vectors`  | Shared test vectors (known-answer, negative, upgrade) |
 | `/adr`      | Architecture decision records |
 | `/java`     | Java reference library (Gradle) |
-| `/go`       | Go library, module `github.com/wolpert/post/go` (ADR 0033) |
+| `/go`       | Go library, module `github.com/codeheadsystems/post/go` (ADR 0033) |
 | `/rust`     | Rust library, crate `post-envelope` (ADR 0034) |
 | `/tools`    | The cross-language interop matrix, provider-vector extraction; later the CLI and upgrade runner |
 | `/reports`  | Phase reports and survey evidence |

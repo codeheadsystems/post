@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/wolpert/post/go/internal/registrygen"
+	"github.com/codeheadsystems/post/go/internal/registrygen"
 )
 
 func main() {

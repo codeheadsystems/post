@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/wolpert/post/go/internal/registrygen"
+	"github.com/codeheadsystems/post/go/internal/registrygen"
 )
 
 // TestRegistryUpToDate fails if registry_gen.go differs from a fresh

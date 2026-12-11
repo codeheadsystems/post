@@ -5,7 +5,7 @@
 
 package post
 
-import "github.com/wolpert/post/go/internal/preview"
+import "github.com/codeheadsystems/post/go/internal/preview"
 
 // The module-internal switch for writing test-only format versions (ADR
 // 0039). It exists only in builds with the post_unstable_format_1 build tag

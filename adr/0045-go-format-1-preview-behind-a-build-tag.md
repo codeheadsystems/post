@@ -26,13 +26,13 @@ has a switch for that:
   the interop tool (`go/internal/cmd/post-interop`) could write format 1.
 
 Go's `internal` rule restricts imports, not builds or installs. Anyone can
-run `go install github.com/wolpert/post/go/internal/cmd/post-interop@<ver>`
+run `go install github.com/codeheadsystems/post/go/internal/cmd/post-interop@<ver>`
 and get a tool that writes format 1 objects, which no real data should be
 in until 1.0 (Phase 3 report, "Open issues").
 
 The Phase 4 plan proposed moving the interop tool to its own module. That
 does not work: a separate module cannot import
-`github.com/wolpert/post/go/internal/preview`, and making the switch
+`github.com/codeheadsystems/post/go/internal/preview`, and making the switch
 importable from another module would put it in the published API, which is
 worse.
 

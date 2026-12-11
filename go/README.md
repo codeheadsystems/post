@@ -5,13 +5,13 @@ SPDX-License-Identifier: MIT
 
 # go
 
-The Go library for post (tier 1): module `github.com/wolpert/post/go`,
+The Go library for post (tier 1): module `github.com/codeheadsystems/post/go`,
 package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
 protect real data with it. It reads format versions 0 and 1 and writes 0;
 format 1 is a test-only preview of 1.0 (ADR 0039).
 
 Releases are tagged `go/vX.Y.Z` (the module lives in `/go`, ADR 0051), so
-`go get github.com/wolpert/post/go@v0.2.0` fetches release 0.2.0 once it is
+`go get github.com/codeheadsystems/post/go@v0.2.0` fetches release 0.2.0 once it is
 tagged. The module path changes when the repository moves to
 `github.com/codeheadsystems/post` (RELEASING.md).
 

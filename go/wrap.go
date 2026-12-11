@@ -11,7 +11,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/wolpert/post/go/internal/hpkepsk"
+	"github.com/codeheadsystems/post/go/internal/hpkepsk"
 )
 
 // hooks are the test-only settings of ADR 0023 and ADR 0033. They live in

@@ -8,7 +8,7 @@ package post
 import (
 	"testing"
 
-	"github.com/wolpert/post/go/internal/preview"
+	"github.com/codeheadsystems/post/go/internal/preview"
 )
 
 // previewEncryptOption and previewUpgrader use the module-internal switch

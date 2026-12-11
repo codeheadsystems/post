@@ -5,7 +5,8 @@ SPDX-License-Identifier: MIT
 
 # 0033. Build the Go library on the standard library alone
 
-- **Status:** Accepted
+- **Status:** Accepted (the module path followed the repository to
+  `github.com/codeheadsystems/post/go` on 2026-12-11, as this ADR requires)
 - **Date:** 2026-12-05
 - **Related:** ADR 0002, ADR 0003, ADR 0004, ADR 0022, ADR 0023, ADR 0026, ADR 0035
 

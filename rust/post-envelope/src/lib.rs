@@ -12,7 +12,7 @@
 //! or hybrid KEM; a MAC keyed from the DEK authenticates the header; an
 //! optional ML-DSA-87 signature authenticates the sender over the header and
 //! the body. The specification, registry and test vectors live in the
-//! [post repository](https://github.com/wolpert/post).
+//! [post repository](https://github.com/codeheadsystems/post).
 //!
 //! The five concepts, as in every post library:
 //!
