@@ -363,8 +363,12 @@ mod tests {
                 );
             }
         }
-        if Path::new("/dev/stdout").exists() {
-            assert!(check_free(Path::new("/dev/stdout"), true).is_err());
+        // /dev/stdout is refused when it leads to a terminal or a pipe. When
+        // the test's own output is redirected to a file it leads to a regular
+        // file, which is (correctly) allowed, so check only the other case.
+        let stdout = Path::new("/dev/stdout");
+        if std::fs::metadata(stdout).is_ok_and(|m| !m.is_file()) {
+            assert!(check_free(stdout, true).is_err());
         }
         // A link to a regular file, or a dangling one, is replaced itself
         // with --force, as before.
