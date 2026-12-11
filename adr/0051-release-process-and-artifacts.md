@@ -80,16 +80,19 @@ specification and the registry are at 0.2 and 0.2.0.
 
 ### Signing and SBOMs
 
-- Every file attached to the GitHub release has a **build provenance
-  attestation** (`actions/attest`, Sigstore, signed with the workflow's OIDC
-  identity), made in the job that built it. Each package's **CycloneDX
-  SBOM** (ADR 0052) is attested for that package's main artifact: the jar,
-  each `.crate`, and each `post` archive (with `post-cli`'s SBOM). The Go
-  module has no file of its own, so its SBOM gets a provenance attestation.
+- Every file attached to the GitHub release except `SHA256SUMS` has a
+  **build provenance attestation** (`actions/attest`, Sigstore, signed with
+  the workflow's OIDC identity), made in the job that built it. Each
+  package's **CycloneDX SBOM** (ADR 0052) is attested for that package's main
+  artifact: the jar, each `.crate` (both by the digest their build job
+  recorded), and each `post` archive (with `post-cli`'s SBOM). The SBOMs are
+  written in jobs that cannot attest, and attested by a job that runs no
+  third-party tool. The Go module has no file of its own, so its SBOM gets a
+  provenance attestation, and the Go checksum database covers the module.
   `actions/attest` does both kinds; `actions/attest-sbom` is deprecated in
   its favour, and `actions/attest-build-provenance` is now a wrapper of it.
 - **PGP** signs the Maven Central publication only, with the key held in the
-  `release` environment's secrets. Release files on GitHub are not
+  `release-maven` environment's secrets. Release files on GitHub are not
   PGP-signed; the attestations cover them.
 - crates.io has no signatures; the `.crate` files on the GitHub release are
   attested, and the publish job checks that what it uploads is byte for byte
@@ -97,11 +100,19 @@ specification and the registry are at 0.2 and 0.2.0.
 
 ### The go-ahead gate
 
-- Every job that publishes (Maven Central, crates.io, the Go tag) runs in the
-  GitHub environment **`release`**, which the maintainer configures with
-  required reviewers, and only for a `vX.Y.Z` tag that is not a dry run and
-  whose `CHANGELOG.md` section has a date. Publishing secrets exist only in
-  that environment.
+- Each job that publishes runs in its own GitHub environment, which the
+  maintainer configures with required reviewers: **`release-maven`** (Maven
+  Central), **`release-crates`** (crates.io) and **`release-go`** (the Go
+  tag). GitHub asks for approval per environment, so each can be approved or
+  rejected on its own. Each environment holds only its own secrets. The jobs
+  run only for a `vX.Y.Z` tag that is not a dry run and whose `CHANGELOG.md`
+  heading has a date (`## X.Y.Z (YYYY-MM-DD)`).
+- The controls on what gets released are a tag ruleset that lets only
+  maintainers create, move or delete `v*` and `go/v*` tags, and the
+  approver, who compares the run's commit and its
+  `.github/workflows/release.yml` with `main` before approving. The
+  workflow's own check that the commit is on `main` is a sanity check only:
+  it runs from the tagged commit's copy of the workflow.
 - Nothing is built before the full CI workflow and the RustSec advisory check
   pass on the tagged commit: the release workflow calls both.
 - The jobs that build and attest never see a publishing secret. The publish
@@ -130,17 +141,19 @@ module's own imports), and links in the READMEs. The workflow uses
 
 ## Consequences
 
-- One tag releases everything, after one approval of three waiting jobs. A
-  failure in one publish job leaves the others published; the maintainer
-  re-runs the failed job, or the whole workflow from the tag.
+- One tag releases everything, after three approvals, one per environment.
+  A failure in one publish job leaves the others published; RELEASING.md
+  gives the recovery for each. The crates.io job skips a crate whose version
+  is already there, and the Go job skips a tag that already points at the
+  commit.
 - Maven Central and crates.io never forget a version. A bad release is fixed
   by a new patch release (and a crates.io yank), not by replacing files.
 - The Go module path changes at the move. A `go/v0.2.0` tag published before
   the move stays under `github.com/wolpert/post/go` for good (the proxy keeps
   it), and later releases start a new module path. If the move comes soon,
-  the maintainer can decline the Go publish job of 0.2.0 and publish the Go
+  the maintainer can reject the `release-go` deployment of 0.2.0 and publish the Go
   module first under the new path.
-- The `release` environment, its secrets, the Central Portal namespace and
+- The three environments, their secrets, the Central Portal namespace and
   the PGP key are set up once by the maintainer (`RELEASING.md`). Until
   then, tag builds and dry runs work and every publish job fails at its
   first step with a message naming the missing secret.
@@ -170,3 +183,15 @@ module's own imports), and links in the READMEs. The workflow uses
 - **Separate version numbers per library:** they would let a Go-only fix
   skip the other libraries, but readers would have to map library versions
   to specification versions. Releases are rare; one version is simpler.
+
+## Amendment (2026-12-10, after the internal review)
+
+The first version put all three publish jobs in one `release` environment.
+GitHub approves per environment, so the Go job could not be rejected on its
+own. They now use `release-maven`, `release-crates` and `release-go`. The
+review also led to: the tag ruleset and the approver's comparison with
+`main` as the controls (the in-workflow check is a sanity check);
+`cargo publish --no-verify`, so nothing compiles while the crates.io token
+is in the environment (`cargo package` has built the crates already); SBOM
+tools moved out of the jobs that can attest (ADR 0052); and a dated
+`CHANGELOG.md` heading checked by `tools/release/release.py`.

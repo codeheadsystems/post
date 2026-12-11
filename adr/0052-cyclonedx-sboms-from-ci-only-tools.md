@@ -42,8 +42,9 @@ Checked on 2026-12-10:
   installed there, outside every build:
   - **Java:** `cyclonedx-maven-plugin` 2.9.3, run by Apache Maven 3.9.16 on
     the POM the Gradle publication writes (`makeBom`, without test and
-    provided scope, with `--strict-checksums`). Maven is downloaded from
-    Maven Central and checked against a SHA-512 pinned in the workflow. When
+    provided scope, with `--strict-checksums`). Maven and the plugin come
+    through Google's Maven Central mirror (`POST_MAVEN_MIRROR`, as in CI),
+    and Maven is checked against a SHA-512 pinned in the workflow. When
     it was pinned, that archive's `.asc` verified with Slawomir Jaranowski's
     key `84789D24DF77A32433CE1F079EB80E92EB2135B1` from the Apache Maven
     `KEYS` file on downloads.apache.org, and the digest matched the one
@@ -68,11 +69,13 @@ Checked on 2026-12-10:
 
 ## Consequences
 
-- The SBOM tools run with the network and full rights in the release
-  workflow's build jobs, which can attest. They are pinned, run after the
-  tests, and their output is checked; a compromised tool could still write
-  a wrong SBOM or tamper with that job's files. They never run where the
-  publishing secrets are.
+- The SBOM tools run in their own jobs, with read-only repository access
+  and no permission to attest (no `id-token`), after the artifacts are built
+  and attested. Their only output is the SBOM, which `release.py` checks
+  again in the job that attests it; that job runs no third-party tool and
+  attests the jar and crates by the digests their build jobs recorded. A
+  compromised tool could still write a wrong SBOM that passes the checks.
+  They never run where the publishing secrets are.
 - A tool upgrade is a manual change to the workflow, reviewed like a
   dependency bump. Dependabot does not see these pins.
 - SBOM timestamps and serial numbers differ between runs; the SBOMs are not
@@ -90,3 +93,10 @@ Checked on 2026-12-10:
   the request was for each ecosystem's own tool, and a hand-written SBOM is
   one more format writer to maintain.
 - **SPDX instead of CycloneDX:** the maintainer chose CycloneDX.
+
+## Amendment (2026-12-10, after the internal review)
+
+The first version ran the SBOM tools in the build jobs, which can attest, and
+fetched Maven from Maven Central directly. The tools now run in jobs
+without attestation rights, a separate job attests their output, and Maven
+and the plugin come through the Maven Central mirror CI already uses.
