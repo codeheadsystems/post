@@ -9,9 +9,10 @@ A release is one `vX.Y.Z` tag. `.github/workflows/release.yml` (ADR 0051)
 then runs CI and the RustSec check on the tagged commit, builds the Java
 jars, the Rust crates and the `post` binaries, writes one CycloneDX SBOM per
 package (ADR 0052), attests every file with Sigstore, and makes a draft
-GitHub release. It then waits in the `release` environment for your
-approval before it publishes to Maven Central and crates.io and tags the Go
-module (`go/vX.Y.Z`). Nothing is published without that approval.
+GitHub release. It then waits for your approval, once per environment:
+`release-maven` (Maven Central), `release-crates` (crates.io) and
+`release-go` (the `go/vX.Y.Z` tag). Nothing is published without the
+approval of its environment, and you can approve one and reject another.
 
 Versions: while post is at 0.x, the libraries' `MAJOR.MINOR` is the
 specification version they implement, and all libraries share one version
@@ -23,31 +24,55 @@ Do these once, before the first release. Until they are done, tag builds and
 dry runs work, and each publish job stops at its first step naming the
 missing secret.
 
-### 1. The `release` environment
+### 1. The three environments
 
-In the repository's **Settings, Environments**, create an environment named
-exactly `release`:
+In the repository's **Settings, Environments**, create three environments
+named exactly `release-maven`, `release-crates` and `release-go`. For each:
 
 - **Required reviewers:** add yourself (and any co-maintainer). Leave
   "Prevent self-review" off if you are the only reviewer.
 - **Deployment branches and tags:** "Selected branches and tags", with one
   tag rule `v*`. Publish jobs then cannot run from a branch.
-- Add the secrets below as **environment secrets** of `release`, not as
-  repository secrets, so only the approved publish jobs can read them.
+- Add only that environment's secrets, as **environment secrets** (never
+  as repository secrets), so each publish job sees only its own:
 
-| Secret | What it holds |
-| --- | --- |
-| `MAVEN_CENTRAL_USERNAME` | The username part of a Central Portal user token |
-| `MAVEN_CENTRAL_PASSWORD` | The password part of that token |
-| `MAVEN_SIGNING_KEY` | The ASCII-armored PGP secret key that signs the Maven publication |
-| `MAVEN_SIGNING_PASSWORD` | Its passphrase |
-| `CARGO_REGISTRY_TOKEN` | A crates.io API token |
+| Environment | Secret | What it holds |
+| --- | --- | --- |
+| `release-maven` | `MAVEN_CENTRAL_USERNAME` | The username part of a Central Portal user token |
+| `release-maven` | `MAVEN_CENTRAL_PASSWORD` | The password part of that token |
+| `release-maven` | `MAVEN_SIGNING_KEY` | The ASCII-armored PGP secret key that signs the Maven publication |
+| `release-maven` | `MAVEN_SIGNING_PASSWORD` | Its passphrase |
+| `release-crates` | `CARGO_REGISTRY_TOKEN` | A crates.io API token |
+| `release-go` | (none) | The job tags with the workflow's own token |
+
+### 2. A tag ruleset
+
+The approval is only as good as the tag it approves, and the workflow's own
+"commit is on `main`" check runs from the tagged commit's copy of the
+workflow, so it is a sanity check, not a control. In **Settings, Rules,
+Rulesets**, add a tag ruleset:
+
+- **Target tags:** `v*` and `go/v*`.
+- **Rules:** restrict creations, restrict updates and restrict deletions.
+- **Bypass list:** the maintainers only (the repository admin role).
+
+Without this, anyone with write access could push a `v*` tag, or a `go/v*`
+tag, which publishes a Go version by itself. The `release-go` job creates
+`go/vX.Y.Z` with the workflow's `GITHUB_TOKEN`. If your plan lets you add
+GitHub Actions to the ruleset's bypass list, do so. Otherwise the job fails
+at "Create the go/ tag" when you approve it; then push the tag yourself on
+the run's commit and re-run the job, which finds the tag at that commit,
+skips creating it and asks the Go proxy to fetch it:
+
+```sh
+git tag go/vX.Y.Z COMMIT && git push origin go/vX.Y.Z
+```
 
 Attestations need nothing: the workflow's jobs ask for `id-token: write` and
 `attestations: write` themselves. (On a private repository they need a paid
 plan, and the Arm Linux runner is not free; post is public.)
 
-### 2. Maven Central (Central Portal)
+### 3. Maven Central (Central Portal)
 
 1. Create an account at <https://central.sonatype.com>.
 2. Under **Namespaces**, add `com.codeheadsystems` and verify it with the DNS
@@ -60,7 +85,7 @@ The workflow uploads with the Portal Publisher API
 validates, Central publishes it. Nothing can be removed from Central
 afterwards.
 
-### 3. The PGP signing key
+### 4. The PGP signing key
 
 Central requires a PGP signature on every file and checks it against a
 public key server.
@@ -79,7 +104,7 @@ revocation certificate and a backup of the secret key offline. To rotate,
 publish the new key the same way and update the secret and `SECURITY.md`
 in the same change.
 
-### 4. crates.io
+### 5. crates.io
 
 1. Log in at <https://crates.io> with the GitHub account that should own the
    crates, and verify an e-mail address.
@@ -90,7 +115,7 @@ in the same change.
 3. After the first publish, consider crates.io trusted publishing (OIDC) to
    replace the token (a change to ADR 0051).
 
-### 5. Before the move to `github.com/codeheadsystems/post`
+### 6. Before the move to `github.com/codeheadsystems/post`
 
 The repository URL appears in: `rust/Cargo.toml` (`repository`),
 `java/post/build.gradle.kts` (`repositoryUrl`), `go/go.mod` and the Go
@@ -98,8 +123,8 @@ module's own imports (the module path), and links in `README.md`,
 `go/README.md`, `rust/post-envelope/README.md` and
 `rust/post-envelope/src/lib.rs`. The workflows use `github.repository`.
 A Go tag published under the old path stays there for good (ADR 0051): if
-the move is close, decline the Go publish job and release the Go module
-after the move.
+the move is close, reject the `release-go` deployment and release the Go
+module after the move.
 
 ## Each release
 
@@ -112,7 +137,8 @@ after the move.
    `cargo update -p post-envelope` in `rust/fuzz`. A new specification
    version also means the registry's `spec_version` (with an ADR).
 3. **Changelog.** Write the version's section in `CHANGELOG.md` and replace
-   `Unreleased` with the date. The release notes are that section, after the
+   `Unreleased` with the date: `## X.Y.Z (YYYY-MM-DD)`, or the workflow
+   refuses to publish. The release notes are that section, after the
    pre-1.0 notice the workflow adds.
 4. **Check locally:**
    ```sh
@@ -121,9 +147,13 @@ after the move.
    (cd rust && cargo publish --dry-run --locked -p post-envelope -p post-cli)
    ```
    Merge to `main` and wait for CI and the advisories check to pass.
-5. **Optional rehearsal:** push a test tag (`git tag vX.Y.Z-test.1 && git push
-   origin vX.Y.Z-test.1`). It builds and attests everything and makes a draft
-   pre-release; it never publishes. Delete the draft and the tag afterwards.
+5. **Rehearsal (required before the first release, and after any change to
+   the release workflow):** push a test tag (`git tag vX.Y.Z-test.1 && git
+   push origin vX.Y.Z-test.1`). It builds and attests everything and makes a
+   draft pre-release; it never publishes. Check that every job passed (the
+   pinned `JAVA_VERSION` in setup-java and the macOS Intel runner have not
+   run before 0.2.0), verify a few files as in step 7, then delete the draft
+   and the tag.
 6. **Tag** the release commit on `main`:
    `git tag -a vX.Y.Z -m "post X.Y.Z" && git push origin vX.Y.Z`.
 7. **Check the draft.** When the build jobs finish, open the draft release
@@ -134,17 +164,46 @@ after the move.
    gh attestation verify post-X.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo OWNER/post
    sha256sum -c SHA256SUMS
    ```
-8. **Approve.** In the workflow run, review the three waiting deployments
-   (Maven Central, crates.io, Go tag) and approve them. Each publish job
-   rebuilds and refuses to publish anything that is not byte for byte the
-   attested build.
+8. **Approve.** Before approving, check that the run is the one you
+   expect: its commit (shown on the run page) is the tag you pushed and is
+   on `main`, and `git diff RUN_COMMIT main -- .github/workflows/` shows nothing
+   you do not expect (the workflow that runs is the tagged commit's copy,
+   not `main`'s). Then review
+   the three waiting deployments, `release-maven`, `release-crates` and
+   `release-go`, and approve each one you want (or reject it). Each publish
+   job rebuilds and refuses to publish anything that is not byte for byte
+   the attested build.
 9. **Confirm** the packages: `com.codeheadsystems:post` on
    <https://central.sonatype.com> (it can take 30 minutes to reach Maven
    Central), `post-envelope` and `post-cli` on crates.io, and
    `go list -m MODULE@vX.Y.Z`.
 10. **Publish the draft release** on GitHub.
 
-If a publish job fails, fix the cause and re-run the failed job, or re-run
-the workflow by hand from the `vX.Y.Z` tag with dry-run off. A version that
-reached Maven Central or crates.io cannot be replaced: release a new patch
-version instead (and yank the crate if it is harmful).
+## When a publish job fails
+
+Fix the cause, then re-run only the failed job ("Re-run failed jobs"); it
+asks for its environment's approval again. A version that reached Maven
+Central or crates.io cannot be replaced: if what was published is wrong,
+release a new patch version (and yank the crate if it is harmful).
+
+- **Maven Central:** before any re-run, open the Portal's **Deployments**
+  page (<https://central.sonatype.com/publishing/deployments>). If a
+  deployment of `com.codeheadsystems:post:X.Y.Z` is there and is
+  validating, publishing or published, do not re-run: wait for it, or
+  publish or drop it there. The Portal rejects a second upload of the same
+  version, so re-run only when the deployment failed and you have dropped
+  it, or none exists (the upload itself failed). The job retries a failing
+  status request up to 10 times in a row, then stops and tells you to check
+  the Portal.
+- **crates.io:** check which crates have version X.Y.Z
+  (`https://crates.io/crates/post-envelope/X.Y.Z` and `.../post-cli/X.Y.Z`).
+  The job asks crates.io first and publishes only the missing ones, so a
+  re-run after `post-envelope` went out publishes `post-cli` alone. By hand,
+  from the tagged commit:
+  `cargo publish --locked --no-verify -p post-cli`.
+- **Go:** a `go/vX.Y.Z` tag that already points at the run's commit is
+  skipped, and the job only asks the proxy to fetch it; a tag on another
+  commit fails the job, and must not be moved (the proxy and checksum
+  database may already have it).
+- **The draft release:** re-running the workflow from the tag with dry-run
+  off replaces the draft's files; a published release is never changed.

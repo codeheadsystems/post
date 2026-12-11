@@ -237,7 +237,8 @@ reads every object back unchanged. CI runs both.
 [`RELEASING.md`](RELEASING.md) has the one-time setup and the per-release
 checklist (ADR 0051, ADR 0052). A `vX.Y.Z` tag runs
 `.github/workflows/release.yml`; nothing publishes without the maintainer's
-approval in the `release` environment. Versions live in
+approval in its environment (`release-maven`, `release-crates`,
+`release-go`). Versions live in
 `java/post/build.gradle.kts`, `rust/post-envelope/Cargo.toml` and
 `rust/post-cli/Cargo.toml` and must agree (`python3 -m unittest discover -s
 tools/release` tests the checker). The SBOM tools run only in that workflow,
