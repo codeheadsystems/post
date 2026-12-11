@@ -17,6 +17,15 @@ post-quantum or hybrid KEM (MLKEM1024-P384, ML-KEM-1024, or MLKEM1024-P384
 in PSK mode); an HMAC-SHA-384 header MAC commits the object to one DEK; an
 optional ML-DSA-87 signature covers the header and the body.
 
+```sh
+cargo add post-envelope@0.2.0
+```
+
+Rust 1.88 or newer. The `post` command (`keygen`, `encrypt`, `decrypt`,
+`inspect`, `upgrade`) is the crate
+[`post-cli`](https://crates.io/crates/post-cli):
+`cargo install --locked post-cli`.
+
 ```rust
 use post_envelope::*;
 
@@ -32,6 +41,52 @@ let object = Encryptor::builder()
     .unwrap();
 assert_eq!(Decryptor::new(&keys).decrypt(&object).unwrap(), b"hello");
 ```
+
+Streaming, with a signature. `finish` writes the final chunk and the
+signature: an object whose writer was dropped without it never decrypts.
+
+```rust
+use post_envelope::*;
+use std::io::{Read, Write};
+
+# fn main() -> std::io::Result<()> {
+let alice = RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).unwrap();
+let signer = SignerPrivateKey::generate(SignatureSuite::MlDsa87).unwrap();
+let mut keys = LocalKeyProvider::new();
+keys.add_recipient_private_key(alice.clone());
+keys.add_signer_private_key(signer.clone());
+
+let encryptor = Encryptor::builder()
+    .recipient(alice.key_id().clone())
+    .signer(signer.key_id().clone())
+    .build(&keys)
+    .unwrap();
+let mut writer = encryptor.writer(Vec::new())?;
+writer.write_all(b"streamed")?;
+let object = writer.finish()?;
+
+let mut reader = Decryptor::new(&keys).reader(object.as_slice())?;
+let mut plaintext = Vec::new();
+reader.read_to_end(&mut plaintext)?; // Err on any tampering
+assert!(reader.is_complete());
+assert_eq!(plaintext, b"streamed");
+# Ok(())
+# }
+```
+
+**Streaming decryption:** each chunk is authenticated before the reader
+returns its plaintext, but the object is complete and authentic only when the
+reader returns `Ok(0)` without an error first (`is_complete()` reports it).
+Until then, do not act on the plaintext; on any error, discard what was read.
+
+Every read failure is one of four `Error` values: `Format`, `Policy`,
+`KeyUnavailable` or `Authentication`. `Decryptor::decrypt` returns it
+directly; the streaming reader returns it inside an `io::Error`, which
+`Error::from_io` recovers. Writer misconfiguration is a `ConfigError`.
+
+This crate does not read JWKs yet (the `post` command and the Java and Go
+libraries do): keep keys by their seeds and load them with
+`RecipientPrivateKey::from_seed` and `SignerPrivateKey::from_seed`.
 
 The specification, the registry, the shared test vectors and the decision
 records are in the [post repository](https://github.com/codeheadsystems/post). This

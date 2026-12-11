@@ -115,3 +115,9 @@ pub mod fuzzing {
 
 #[cfg(test)]
 mod tests;
+
+// Compiles and runs the README's examples as doctests, so the crates.io page
+// cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

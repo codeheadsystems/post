@@ -10,10 +10,13 @@ package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
 protect real data with it. It reads format versions 0 and 1 and writes 0;
 format 1 is a test-only preview of 1.0 (ADR 0039).
 
-Releases are tagged `go/vX.Y.Z` (the module lives in `/go`, ADR 0051), so
-`go get github.com/codeheadsystems/post/go@v0.2.0` fetches release 0.2.0 once it is
-tagged. The module path changes when the repository moves to
-`github.com/codeheadsystems/post` (RELEASING.md).
+```sh
+go get github.com/codeheadsystems/post/go@v0.2.0
+```
+
+Releases are tagged `go/vX.Y.Z`, because the module lives in `/go` (ADR 0051).
+The package is named `post`; import it as
+`post "github.com/codeheadsystems/post/go"`.
 
 It uses the Go standard library only (ADR 0033): `crypto/hpke` for wrap
 suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
@@ -21,16 +24,39 @@ PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),
 because `crypto/hpke` has no PSK mode: the package (golang/go#75300, Go 1.26)
 shipped with base mode only, and Go 1.27.4 adds none.
 
-```go
-keys := post.NewLocalKeyProvider().AddRecipientPublicKey(alicePublic)
-enc, err := post.NewEncryptor(keys, []post.KeyID{alicePublic.KeyID()})
-w, err := enc.Encrypt(dst) // writes the header
-_, err = io.Copy(w, plaintext)
-err = w.Close() // writes the final chunk (and the signature)
+A key is made from a random seed of the suite's length (the package has no
+`Generate`), and kept by its seed: Go cannot write JWKs yet (`post keygen`
+can). Error handling is left out here; `example_test.go` has the full,
+tested example.
 
-r, err := post.NewDecryptor(aliceKeys).Decrypt(src) // authenticates the header
-_, err = io.Copy(out, r) // io.EOF only after the final chunk verifies
+```go
+suite := post.WrapMLKEM1024P384Base
+seed := make([]byte, suite.PrivateKeyLength())
+_, err := rand.Read(seed) // crypto/rand
+alice, err := post.NewRecipientPrivateKey(suite, seed, nil)
+keys := post.NewLocalKeyProvider().AddRecipientPrivateKey(alice)
+
+enc, err := post.NewEncryptor(keys, []post.KeyID{alice.KeyID()})
+object, err := enc.EncryptBytes(plaintext)
+back, err := post.NewDecryptor(keys).DecryptBytes(object)
+
+w, err := enc.Encrypt(dst) // writes the header
+_, err = io.Copy(w, src)
+err = w.Close() // writes the final chunk (and the signature); without it the object never decrypts
+
+r, err := post.NewDecryptor(keys).Decrypt(stored) // authenticates the header
+_, err = io.Copy(out, r) // nil only once the final chunk verifies
 ```
+
+**Streaming decryption:** each chunk is authenticated before `Read` returns
+its plaintext, but the object is complete and authentic only when `Read`
+returns `io.EOF` (`r.Complete()` reports it). Until then, do not act on the
+plaintext; on any error, discard what was read. `Reader.Close` does not close
+the source, and `Read` after `Close` returns `post.ErrClosed`.
+
+To sign, make a key with `post.NewSignerPrivateKey(post.SignatureMLDSA87,
+seed)` (a 32-byte seed), add it with `AddSignerPrivateKey`, and pass
+`post.WithSigner(signer.KeyID())` to `NewEncryptor`.
 
 `post.Upgrader` implements the three upgrade operations of spec section 12:
 `Rewrap` (new recipients), `Transform` (another format version; content

@@ -59,5 +59,6 @@ See [`adr/0012-deprecation-window.md`](adr/0012-deprecation-window.md).
 
 ## Supported versions
 
-Before 1.0 only the latest commit on `main` receives fixes. The support policy
+Releases 0.x, starting with 0.2.0, are pre-1.0: do not protect real data with
+them. Before 1.0 only the latest commit on `main` receives fixes. The support policy
 for released versions will be published with 1.0.

@@ -309,7 +309,7 @@ rename.
 
 The runner is a reference implementation of spec section 12.6, not a bulk
 migration service. Plan around these limits; none of them is planned to
-change in Phase 4.
+change before 1.0.
 
 - **One process.** A run upgrades one object at a time, in one process, and
   the lock admits one run per store. There is no parallelism and no way to

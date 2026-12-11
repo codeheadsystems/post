@@ -30,8 +30,9 @@ Java, Go and Rust libraries with the `post` command.
   `post upgrade` runner (ADR 0042).
 - The `post` command: `keygen`, `encrypt`, `decrypt`, `inspect` and
   `upgrade` (ADR 0050).
-- Strict JWK and JWK Set readers in all three libraries (ADR 0048,
-  ADR 0049).
+- Strict JWK and JWK Set readers in the Java and Go libraries and the
+  `post` command (ADR 0048, ADR 0049). The Rust library does not read JWKs
+  yet; Rust programs load keys from their seeds.
 - Release engineering: packages for Maven Central and crates.io, a Go
   module tag, `post` binaries, CycloneDX SBOMs and build provenance
   attestations (ADR 0051, ADR 0052).

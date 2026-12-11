@@ -30,6 +30,76 @@ libraries that prove themselves by passing those vectors.
 > ([ADR 0044](adr/0044-stay-0x-while-defaults-rest-on-drafts.md)). Do not use
 > post to protect real data yet.
 
+## Install and use
+
+Release 0.2.0 is the first published release. Every library reads and
+writes the same objects; each language's page has its own example.
+
+| Language | Install | Docs |
+| --- | --- | --- |
+| Java 21+ | `implementation("com.codeheadsystems:post:0.2.0")` (Maven: `com.codeheadsystems:post:0.2.0`); Bouncy Castle comes with it | Below, and the javadoc of `com.codeheadsystems.post` |
+| Go 1.27+ | `go get github.com/codeheadsystems/post/go@v0.2.0`; the package is named `post` | [`go/README.md`](go/README.md) |
+| Rust 1.88+ | `cargo add post-envelope@0.2.0` | [`rust/post-envelope/README.md`](rust/post-envelope/README.md) |
+| Command line | `cargo install --locked post-cli` (the `post` binary), or a binary from the GitHub release | [`rust/post-cli/README.md`](rust/post-cli/README.md) |
+
+Java:
+
+```java
+import com.codeheadsystems.post.*;
+
+RecipientPrivateKey alice = RecipientPrivateKey.generate(WrapSuite.MLKEM1024_P384_BASE);
+LocalKeyProvider keys = LocalKeyProvider.builder().recipientPrivateKey(alice).build();
+Encryptor encryptor = Encryptor.builder(keys).recipients(List.of(alice.keyId())).build();
+
+byte[] object = encryptor.encrypt("hello".getBytes(StandardCharsets.UTF_8));
+byte[] plaintext = Decryptor.builder(keys).build().decrypt(object);
+
+// Streaming: close() writes the final chunk (and the signature).
+try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
+    source.transferTo(out);
+}
+try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
+    in.transferTo(sink); // throws on tampering; in.isComplete() after the end
+}
+```
+
+Every read failure is a `PostFormatException`, `PostPolicyException`,
+`PostKeyUnavailableException` or `PostAuthenticationException`, all
+subclasses of the checked `PostException` (an `IOException`). Signing:
+`SignerPrivateKey.generate(SignatureSuite.ML_DSA_87)`, added to the key
+provider with `signerPrivateKey`, then `Encryptor.Builder.signer(keyId)`.
+Keys from JWKs: `RecipientPrivateKey.fromJwk(json)`, or
+`JwkSet.parse(json).addTo(LocalKeyProvider.builder())`. Upgrades:
+`Upgrader.builder(keys).build().rewrap(object, recipients, signerOrNull)`.
+
+**Streaming decryption, in every language.** Each chunk is authenticated
+before its plaintext is released, but the object is complete and authentic
+only when the stream reaches its end without an error: `read` returns -1
+(Java), `Read` returns `io.EOF` (Go), the reader returns `Ok(0)` (Rust), or
+`post decrypt` exits with status 0. Until then, do not act on the plaintext;
+on any error, discard what you received. `isComplete()`, `Complete()` and
+`is_complete()` report it. On the writing side, an object whose stream was
+never closed (`close()`, `Close()`, `finish()`) has no final chunk and never
+decrypts.
+
+The same concepts carry different names in each language:
+
+| Concept | Java | Go | Rust |
+| --- | --- | --- | --- |
+| New key | `RecipientPrivateKey.generate(suite)` | `NewRecipientPrivateKey(suite, seed, nil)` with a random seed | `RecipientPrivateKey::generate(suite)` |
+| Encrypt bytes | `encrypt(byte[])` | `EncryptBytes` | `encrypt(&[u8])` |
+| Encrypt a stream | `encrypt(OutputStream)`, then `close()` | `Encrypt(dst)`, then `Close()` | `writer(sink)`, then `finish()` |
+| Decrypt a stream | `decrypt(InputStream)` | `Decrypt(src)` | `reader(input)` |
+| Stream complete | `isComplete()` | `Complete()` | `is_complete()` |
+| Reader policy | `Policy.defaults()` | `DefaultPolicy()` | `Policy::defaults()` |
+| Re-wrap a stream | `rewrap(source, sink, ...)` | `Rewrap(dst, src, ...)` | `rewrap(source, sink, ...)` |
+| Read errors | `PostException` subclasses | `ErrFormat`, `ErrPolicy`, `ErrKeyUnavailable`, `ErrAuthentication` | `Error` enum |
+| Read JWKs | `fromJwk`, `JwkSet` | `Parse...JWK`, `ParseJWKSet` | the `post` command only |
+
+Only `post keygen` writes JWKs. The Java and Go libraries read them; the
+Rust library does not yet, so Rust programs load keys from their seeds
+(`RecipientPrivateKey::from_seed`).
+
 ## Specifications we follow
 
 The specification (`spec/post.md`, section 3) names the documents it builds
@@ -101,8 +171,8 @@ Castle update also fails `ProviderPinTest` until it has been reviewed.
 | `/adr`      | Architecture decision records |
 | `/java`     | Java reference library (Gradle) |
 | `/go`       | Go library, module `github.com/codeheadsystems/post/go` (ADR 0033) |
-| `/rust`     | Rust library, crate `post-envelope` (ADR 0034) |
-| `/tools`    | The cross-language interop matrix, provider-vector extraction; later the CLI and upgrade runner |
+| `/rust`     | Rust library, crate `post-envelope` (ADR 0034), and the `post` command, crate `post-cli` (ADR 0042, ADR 0050) |
+| `/tools`    | The cross-language interop matrix, the upgrade drill, provider-vector extraction, release helpers |
 | `/reports`  | Phase reports and survey evidence |
 | `/docs`     | The planning documents and the original agent prompt (historical) |
 
