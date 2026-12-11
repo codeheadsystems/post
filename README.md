@@ -34,7 +34,7 @@ libraries that prove themselves by passing those vectors.
 
 The specification (`spec/post.md`, section 3) names the documents it builds
 on. This table lists them with their status and the vectors we pin. It was
-last checked on 2026-12-09.
+last checked on 2026-12-11.
 
 | Document | Revision we follow | Status | Used for | Pinned vectors |
 | --- | --- | --- | --- | --- |
