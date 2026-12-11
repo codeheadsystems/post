@@ -36,11 +36,22 @@ a fingerprint. `GPG_KEY_ID` may be either; gpg accepts both.
 - Gradle signs with the gpg command (`useGpgCmd`), as hofmann-elimination
   does, when `signing.gnupg.keyName` is set. The workflow writes the gpg
   settings to the Gradle user home's `gradle.properties` (not the command
-  line) and removes them and the GnuPG home after the build.
+  line), escaped as `java.util.Properties` reads them
+  (`tools/release/signing-properties.py`), and removes them and the GnuPG
+  home after the build.
 - A manual run of the release workflow from a `v*` tag with
   `check-maven-credentials` on runs a `release-maven` job that imports the
-  key and asks the Central Portal, read-only, whether the version is
-  published. It checks both secrets before a release without publishing.
+  key, checks that the public key is on keyserver.ubuntu.com and
+  keys.openpgp.org and has not expired, and asks the Central Portal,
+  read-only, whether the version is published. It checks both secrets
+  before a release without publishing.
+- A secretless `rebuild-check` job runs on every run, rehearsals included:
+  it rebuilds the jars and crates on a fresh runner and compares them byte
+  for byte with the attested ones, as the publish jobs do. The publish jobs
+  need it, so a rehearsal shows that the real run's rebuild will match.
+- `RELEASING.md` approves `release-maven` first, then `release-crates`, then
+  `release-go`: Maven Central's validation is the one step no rehearsal can
+  run, and while nothing is published the version can still be re-tagged.
 - The rest of ADR 0051 stands: the three environments with required
   reviewers and a `v*` tag rule, the byte-for-byte check against the
   attested build, the one Portal upload.

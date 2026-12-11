@@ -57,6 +57,9 @@ required reviewer and a `v*` tag rule.
 
 ### 2. A tag ruleset
 
+While you are the only person with write access, this can wait until after
+the first release; add it before anyone else can push.
+
 The approval is only as good as the tag it approves, and the workflow's own
 "commit is on `main`" check runs from the tagged commit's copy of the
 workflow, so it is a sanity check, not a control. In **Settings, Rules,
@@ -123,8 +126,13 @@ in the same change.
 2. Create an API token scoped to `publish-new` and `publish-update`. For the
    first release it cannot be limited to crate names that do not exist yet;
    afterwards, replace it with one limited to `post-envelope` and
-   `post-cli`. Store it as `CARGO_REGISTRY_TOKEN`.
-3. After the first publish, consider crates.io trusted publishing (OIDC) to
+   `post-cli`. Store it as `CARGO_REGISTRY_TOKEN`:
+   `gh secret set CARGO_REGISTRY_TOKEN --env release-crates --repo codeheadsystems/post`
+   (it prompts for the value).
+3. The crates belong to the account that published them. After the first
+   publish, add a co-owner (`cargo owner --add github:codeheadsystems:TEAM`
+   or another maintainer) so the crates do not depend on one account.
+4. After the first publish, consider crates.io trusted publishing (OIDC) to
    replace the token (a change to ADR 0051).
 
 ### 6. After the move to `github.com/codeheadsystems/post`
@@ -152,8 +160,9 @@ Go tag was published under the old path.
    ```sh
    python3 tools/release/release.py check --ref refs/tags/vX.Y.Z --notes /tmp/notes.md
    (cd java && ./gradlew build :post:publishMavenPublicationToStagingRepository)
-   (cd rust && cargo publish --dry-run --locked -p post-envelope -p post-cli)
+   (cd rust && cargo +1.96.0 publish --dry-run --locked -p post-envelope -p post-cli)
    ```
+   (1.96.0 is the workflow's `RUST_TOOLCHAIN`.)
    Merge to `main` and wait for CI and the advisories check to pass.
 5. **Rehearsal (required before the first release, and after any change to
    the release workflow):** push a test tag (`git tag vX.Y.Z-test.1 && git
@@ -163,29 +172,51 @@ Go tag was published under the old path.
    `gh workflow run release.yml --ref vX.Y.Z-test.1 -f check-maven-credentials=true`
    and approve `release-maven`: the job imports the signing key, signs a test
    message and asks the Central Portal, read-only, whether the version is
-   published. Check that every job passed (the
-   pinned `JAVA_VERSION` in setup-java and the macOS Intel runner have not
-   run before 0.2.0), verify a few files as in step 7, then delete the draft
-   and the tag.
+   published, and checks that the public key is on the key servers. Check
+   that every job passed, including "Rebuild matches the attested build",
+   which rebuilds the jars and crates on a fresh runner, as the publish jobs
+   will, and compares them byte for byte. (The pinned `JAVA_VERSION` in
+   setup-java and the macOS Intel runner have not run before 0.2.0.) Verify
+   a few files as in step 7 (with the test tag as `--source-ref`), then
+   delete the draft and its tag, the release first:
+   `gh release delete vX.Y.Z-test.1 --cleanup-tag --yes && git tag -d vX.Y.Z-test.1`.
+
+   The rehearsal cannot exercise the uploads themselves: Central's
+   validation of the bundle, `cargo publish`, and the creation of the
+   `go/` tag. That is why step 8 approves Maven Central first.
 6. **Tag** the release commit on `main`:
    `git tag -a vX.Y.Z -m "post X.Y.Z" && git push origin vX.Y.Z`.
 7. **Check the draft.** When the build jobs finish, open the draft release
-   and download a few files. Verify them:
+   and download a few files. Verify them (`gh attestation` needs a recent
+   `gh`; distribution packages can be too old to have it):
    ```sh
-   gh attestation verify post-X.Y.Z.jar --repo OWNER/post
-   gh attestation verify post-X.Y.Z.jar --repo OWNER/post --predicate-type https://cyclonedx.org/bom
-   gh attestation verify post-X.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo OWNER/post
+   gh attestation verify post-X.Y.Z.jar --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z
+   gh attestation verify post-X.Y.Z.jar --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z --predicate-type https://cyclonedx.org/bom
+   gh attestation verify post-X.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo codeheadsystems/post --source-ref refs/tags/vX.Y.Z
    sha256sum -c SHA256SUMS
    ```
+   The jars and crates are reproducible, so a rehearsal's attestations
+   cover the same digests; `--source-ref` checks that this tag's run made
+   them.
 8. **Approve.** Before approving, check that the run is the one you
    expect: its commit (shown on the run page) is the tag you pushed and is
-   on `main`, and `git diff RUN_COMMIT main -- .github/workflows/` shows nothing
-   you do not expect (the workflow that runs is the tagged commit's copy,
-   not `main`'s). Then review
-   the three waiting deployments, `release-maven`, `release-crates` and
-   `release-go`, and approve each one you want (or reject it). Each publish
-   job rebuilds and refuses to publish anything that is not byte for byte
-   the attested build.
+   on `main`, and `git diff RUN_COMMIT main` shows nothing you do not
+   expect. Look at the whole tree, not only `.github/workflows/`: the
+   publish jobs run the tagged commit's workflow, scripts in
+   `tools/release/` and the Gradle build with the signing key in reach
+   (ADR 0054). Each publish job rebuilds and refuses to publish anything
+   that is not byte for byte the attested build.
+
+   Approve in this order, one at a time, because each publish is final:
+   1. **`release-maven`** first, and wait for the job to end with
+      `PUBLISHED` or `PUBLISHING`. If Central rejects the bundle, reject the
+      other two deployments: nothing is published yet, so after the fix you
+      can delete the draft release and the tag and tag the same version again
+      on the fixed commit (`gh release delete vX.Y.Z --cleanup-tag --yes`).
+   2. **`release-crates`**: `post-envelope`, then `post-cli`.
+   3. **`release-go`** last: the `go/vX.Y.Z` tag can never move.
+
+   Once any one of them has published, a fix needs a new patch version.
 9. **Confirm** the packages: `com.codeheadsystems:post` on
    <https://central.sonatype.com> (it can take 30 minutes to reach Maven
    Central), `post-envelope` and `post-cli` on crates.io, and
@@ -220,3 +251,8 @@ release a new patch version (and yank the crate if it is harmful).
   database may already have it).
 - **The draft release:** re-running the workflow from the tag with dry-run
   off replaces the draft's files; a published release is never changed.
+  Runs of one tag share a concurrency group, so such a run waits until the
+  first one ends: cancel the first run, or let it finish, first. The re-run
+  asks for all three approvals again; reject those whose package is
+  already published (approving `release-maven` again would try a second
+  upload, which the Portal rejects).
