@@ -64,3 +64,5 @@ add a line below. Every registry change needs an ADR.
 | [0048](0048-read-jwks-strictly.md) | Read JWKs and JWK Sets strictly, with one error type | Accepted |
 | [0049](0049-strict-json-reader-for-jwks.md) | Parse JWK JSON with a small strict reader in each library | Accepted |
 | [0050](0050-post-command-line-contract.md) | Define the `post` command-line contract for keygen, encrypt and decrypt | Accepted |
+| [0051](0051-release-process-and-artifacts.md) | Release 0.x from a tag, attest every artifact, and publish only after approval | Accepted |
+| [0052](0052-cyclonedx-sboms-from-ci-only-tools.md) | Write CycloneDX SBOMs with each ecosystem's CycloneDX tool, run only in the release workflow | Accepted |
