@@ -15,12 +15,14 @@ on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+  # The release workflow runs this on the tagged commit first (ADR 0051).
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: advisories-${{ github.ref }}
+  group: advisories-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

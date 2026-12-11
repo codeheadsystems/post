@@ -1,0 +1,529 @@
+# SPDX-FileCopyrightText: 2026 The post authors
+# SPDX-License-Identifier: MIT
+#
+# Builds, attests and publishes a release (ADR 0051, ADR 0052, RELEASING.md).
+#
+# - A vX.Y.Z tag runs CI and the RustSec check, builds the Java jars, the
+#   Rust crates and the `post` binaries, writes one CycloneDX SBOM per
+#   package, attests everything, makes a draft GitHub release, and then waits
+#   in the protected `release` environment for the maintainer's approval
+#   before publishing to Maven Central and crates.io and tagging the Go
+#   module (go/vX.Y.Z).
+# - A tag with a suffix (vX.Y.Z-test.1) and a manual run are dry runs: the
+#   same build and attestations, never a publish. A manual run from a vX.Y.Z
+#   tag with dry-run off retries a release.
+#
+# Only the publish jobs see publishing secrets. Actions are pinned to commit
+# SHAs and tools to exact versions.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build, test and attest, but publish nothing (always so unless run from a vX.Y.Z tag)
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.96.0"
+  # An exact JDK (OpenJDK notation), so that the publish job, perhaps days
+  # later, rebuilds byte-identical jars with the same javac and javadoc.
+  JAVA_VERSION: "21.0.13+9"
+  # See ci.yml: Maven Central rate-limits shared runner addresses.
+  POST_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+
+jobs:
+  prepare:
+    name: Check versions and write the notes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      go-tag: ${{ steps.check.outputs.go-tag }}
+      go-module: ${{ steps.check.outputs.go-module }}
+      test-tag: ${{ steps.check.outputs.test-tag }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Test the release helper
+        run: python3 -m unittest discover -s tools/release
+      - name: Versions, tag and CHANGELOG agree
+        id: check
+        env:
+          REF: ${{ github.ref }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          args=(--ref "$REF" --repository "$REPOSITORY" --notes "$RUNNER_TEMP/release-notes.md")
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          python3 tools/release/release.py check "${args[@]}" > "$RUNNER_TEMP/outputs"
+          cat "$RUNNER_TEMP/outputs" "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/outputs" >> "$GITHUB_OUTPUT"
+      - name: A release commit is on main
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          status=$(gh api "repos/$REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "::error::$GITHUB_SHA is not on main (compare status: $status)"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
+  ci:
+    name: CI
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  advisories:
+    name: Advisories
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/advisories.yml
+
+  java:
+    name: Java jars and SBOM
+    needs: [prepare, ci, advisories]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      MAVEN_VERSION: "3.9.16"
+      # apache-maven-3.9.16-bin.tar.gz; checked against Apache's signature and digest when pinned (ADR 0052).
+      MAVEN_SHA512: 831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
+      CYCLONEDX_MAVEN_PLUGIN: org.cyclonedx:cyclonedx-maven-plugin:2.9.3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+      - name: Build the publication (unsigned) into a staging repository
+        working-directory: java
+        run: ./gradlew --no-build-cache :post:publishMavenPublicationToStagingRepository
+      - name: Install Apache Maven (for the SBOM only)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/maven.tar.gz" \
+            "https://repo1.maven.org/maven2/org/apache/maven/apache-maven/$MAVEN_VERSION/apache-maven-$MAVEN_VERSION-bin.tar.gz"
+          echo "$MAVEN_SHA512  $RUNNER_TEMP/maven.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP"
+      - name: SBOM from the published POM (CycloneDX Maven plugin)
+        run: |
+          staged="java/post/build/staging-repo/com/codeheadsystems/post/$VERSION"
+          mkdir -p "$RUNNER_TEMP/sbom" dist
+          cp "$staged/post-$VERSION.pom" "$RUNNER_TEMP/sbom/pom.xml"
+          (cd "$RUNNER_TEMP/sbom" && "$RUNNER_TEMP/apache-maven-$MAVEN_VERSION/bin/mvn" -B -ntp -C \
+            -Dmaven.repo.local="$RUNNER_TEMP/m2" "$CYCLONEDX_MAVEN_PLUGIN:makeBom" \
+            -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
+            -DincludeTestScope=false -DincludeProvidedScope=false -DincludeSystemScope=false)
+          cp "$RUNNER_TEMP/sbom/target/sbom.json" "dist/post-java-$VERSION.cdx.json"
+          python3 tools/release/release.py check-sbom --ecosystem maven \
+            --name com.codeheadsystems:post --version "$VERSION" "dist/post-java-$VERSION.cdx.json"
+          for f in "post-$VERSION.jar" "post-$VERSION-sources.jar" "post-$VERSION-javadoc.jar" \
+                   "post-$VERSION.pom" "post-$VERSION.module"; do
+            cp "$staged/$f" dist/
+          done
+          ls -l dist
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the SBOM for the jar
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/post-${{ env.VERSION }}.jar
+          sbom-path: dist/post-java-${{ env.VERSION }}.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-java
+          path: dist/
+          if-no-files-found: error
+
+  rust-crates:
+    name: Rust crates and SBOMs
+    needs: [prepare, ci, advisories]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain and cargo-cyclonedx
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo "+$RUST_TOOLCHAIN" install cargo-cyclonedx --locked --version 0.5.10
+      - name: Package the published crates
+        run: cargo "+$RUST_TOOLCHAIN" package --locked -p post-envelope -p post-cli
+      - name: SBOMs (cargo-cyclonedx)
+        run: |
+          mkdir -p ../dist
+          # One run writes <crate>/<crate>.cdx.json for every workspace member.
+          cargo "+$RUST_TOOLCHAIN" cyclonedx --format json --spec-version 1.6 --target all
+          for crate in post-envelope post-cli; do
+            mv "$crate/$crate.cdx.json" "../dist/$crate-$VERSION.cdx.json"
+            python3 ../tools/release/release.py check-sbom --ecosystem cargo \
+              --name "$crate" --version "$VERSION" "../dist/$crate-$VERSION.cdx.json"
+            cp "target/package/$crate-$VERSION.crate" ../dist/
+          done
+          # cargo-cyclonedx writes an SBOM for every workspace member; keep none of the others.
+          find . -name '*.cdx.json' -not -path './target/*' -delete
+          ls -l ../dist
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the SBOM for post-envelope
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/post-envelope-${{ env.VERSION }}.crate
+          sbom-path: dist/post-envelope-${{ env.VERSION }}.cdx.json
+      - name: Attest the SBOM for post-cli
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/post-cli-${{ env.VERSION }}.crate
+          sbom-path: dist/post-cli-${{ env.VERSION }}.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-crates
+          path: dist/
+          if-no-files-found: error
+
+  binaries:
+    name: post binary (${{ matrix.target }})
+    needs: [prepare, rust-crates]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, native: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, native: true }
+          - { target: aarch64-apple-darwin, os: macos-15, native: true }
+          - { target: x86_64-apple-darwin, os: macos-15, native: false }
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$TARGET"
+      - name: Build post (default features)
+        working-directory: rust
+        run: cargo "+$RUST_TOOLCHAIN" build --release --locked -p post-cli --target "$TARGET"
+      - name: Smoke test, and the binary refuses format 1 (ADR 0042)
+        if: matrix.native
+        working-directory: rust
+        run: |
+          post="target/$TARGET/release/post"
+          "$post" --version | grep -qx "post $VERSION (spec .*)"
+          mkdir -p "$RUNNER_TEMP/store"
+          echo '{"keys":[]}' > "$RUNNER_TEMP/keys.jwks.json"
+          status=0
+          "$post" upgrade plan --store "$RUNNER_TEMP/store" --keys "$RUNNER_TEMP/keys.jwks.json" \
+            --to 00ff --format 1 2> "$RUNNER_TEMP/stderr" || status=$?
+          cat "$RUNNER_TEMP/stderr"
+          test "$status" -eq 2 || { echo "exit status $status, want 2"; exit 1; }
+          grep -q 'this build of post cannot write it' "$RUNNER_TEMP/stderr"
+      - name: Archive
+        run: |
+          name="post-$VERSION-$TARGET"
+          mkdir -p "$RUNNER_TEMP/$name" dist
+          cp "rust/target/$TARGET/release/post" LICENSE "$RUNNER_TEMP/$name/"
+          cp rust/post-cli/README.md "$RUNNER_TEMP/$name/README.md"
+          tar -C "$RUNNER_TEMP" -czf "dist/$name.tar.gz" "$name"
+          ls -l dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-crates
+          path: ${{ runner.temp }}/crates
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/post-${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+      - name: Attest post-cli's SBOM for the binary
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/post-${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+          sbom-path: ${{ runner.temp }}/crates/post-cli-${{ env.VERSION }}.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binary-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  go:
+    name: Go SBOM
+    needs: [prepare, ci, advisories]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GO_MODULE: ${{ needs.prepare.outputs.go-module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: SBOM (cyclonedx-gomod)
+        run: |
+          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
+          mkdir -p dist
+          sbom="dist/post-go-$VERSION.cdx.json"
+          "$(go env GOPATH)/bin/cyclonedx-gomod" mod -type library -std -json -output-version 1.6 -output "$sbom" ./go
+          python3 tools/release/release.py set-go-sbom-version "$sbom" "v$VERSION"
+          python3 tools/release/release.py check-sbom --ecosystem gomod --name "$GO_MODULE" --version "v$VERSION" "$sbom"
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-go
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub release
+    needs: [prepare, java, rust-crates, binaries, go]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TEST_TAG: ${{ needs.prepare.outputs.test-tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update the draft release
+        run: |
+          if gh release view "$TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft" 2> /dev/null; then
+            test "$(cat "$RUNNER_TEMP/draft")" = true || { echo "::error::$TAG is already published"; exit 1; }
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes/release-notes.md"
+            gh release upload "$TAG" --clobber dist/*
+          else
+            args=(--draft --verify-tag --title "post $VERSION" --notes-file "$RUNNER_TEMP/notes/release-notes.md")
+            if [ "$TEST_TAG" = true ]; then args+=(--prerelease); fi
+            gh release create "$TAG" "${args[@]}" dist/*
+          fi
+
+  publish-maven:
+    name: Publish to Maven Central
+    needs: [prepare, release]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Secrets are set
+        env:
+          SIGNING_KEY: ${{ secrets.MAVEN_SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
+          CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          for name in SIGNING_KEY SIGNING_PASSWORD CENTRAL_USERNAME CENTRAL_PASSWORD; do
+            test -n "${!name}" || { echo "::error::secret MAVEN_$name is not set in the release environment"; exit 1; }
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-java
+          path: ${{ runner.temp }}/attested
+      - name: Build and sign the publication
+        working-directory: java
+        env:
+          ORG_GRADLE_PROJECT_signingKey: ${{ secrets.MAVEN_SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
+        run: ./gradlew --no-build-cache --no-configuration-cache :post:publishMavenPublicationToStagingRepository
+      - name: The signed files are the attested ones
+        run: |
+          staged="java/post/build/staging-repo/com/codeheadsystems/post/$VERSION"
+          for f in "post-$VERSION.jar" "post-$VERSION-sources.jar" "post-$VERSION-javadoc.jar" \
+                   "post-$VERSION.pom" "post-$VERSION.module"; do
+            cmp "$staged/$f" "$RUNNER_TEMP/attested/$f" || { echo "::error::$f differs from the attested build"; exit 1; }
+            test -s "$staged/$f.asc" || { echo "::error::$f has no signature"; exit 1; }
+          done
+      - name: Bundle
+        working-directory: java/post/build/staging-repo
+        run: |
+          # The Central Portal bundle: the version directory in Maven layout, with
+          # signatures and checksums, without maven-metadata.xml.
+          zip -r -X "$RUNNER_TEMP/bundle.zip" "com/codeheadsystems/post/$VERSION"
+          unzip -l "$RUNNER_TEMP/bundle.zip"
+      - name: Upload to the Central Portal and wait until it publishes
+        env:
+          CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          CENTRAL_API: https://central.sonatype.com/api/v1/publisher
+        run: |
+          token=$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$token"
+          auth="Authorization: Bearer $token"
+          id=$(curl -sS --fail-with-body -H "$auth" -F "bundle=@$RUNNER_TEMP/bundle.zip" \
+            "$CENTRAL_API/upload?name=com.codeheadsystems:post:$VERSION&publishingType=AUTOMATIC")
+          echo "deployment $id"
+          for _ in $(seq 1 120); do
+            status=$(curl -sS --fail-with-body -X POST -H "$auth" "$CENTRAL_API/status?id=$id")
+            state=$(printf '%s' "$status" | python3 -c 'import json, sys; print(json.load(sys.stdin)["deploymentState"])')
+            echo "state: $state"
+            case "$state" in
+              PUBLISHED) exit 0 ;;
+              PUBLISHING) echo "Maven Central accepted the deployment; it can take a while to appear."; exit 0 ;;
+              FAILED) printf '%s\n' "$status"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::deployment $id did not validate within an hour"; exit 1
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: [prepare, release]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Secret is set
+        working-directory: .
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: test -n "$CARGO_REGISTRY_TOKEN" || { echo "::error::secret CARGO_REGISTRY_TOKEN is not set in the release environment"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-crates
+          path: ${{ runner.temp }}/attested
+      - name: The crates to publish are the attested ones
+        run: |
+          cargo "+$RUST_TOOLCHAIN" package --locked -p post-envelope -p post-cli
+          for crate in post-envelope post-cli; do
+            cmp "target/package/$crate-$VERSION.crate" "$RUNNER_TEMP/attested/$crate-$VERSION.crate" \
+              || { echo "::error::$crate differs from the attested build"; exit 1; }
+          done
+      - name: Publish post-envelope, then post-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo "+$RUST_TOOLCHAIN" publish --locked -p post-envelope -p post-cli
+
+  publish-go:
+    name: Tag the Go module
+    needs: [prepare, release]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GO_TAG: ${{ needs.prepare.outputs.go-tag }}
+      GO_MODULE: ${{ needs.prepare.outputs.go-module }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Create the go/ tag on the release commit
+        run: |
+          existing=$(gh api "repos/$REPOSITORY/git/ref/tags/$GO_TAG" --jq .object.sha 2> /dev/null || true)
+          if [ -z "$existing" ]; then
+            gh api "repos/$REPOSITORY/git/refs" -f "ref=refs/tags/$GO_TAG" -f "sha=$GITHUB_SHA" > /dev/null
+          elif [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::$GO_TAG already points at $existing, not $GITHUB_SHA"; exit 1
+          fi
+      - name: Ask the Go module proxy to fetch it
+        run: |
+          for _ in $(seq 1 10); do
+            if curl -sS --fail-with-body "https://proxy.golang.org/$GO_MODULE/@v/v$VERSION.info"; then exit 0; fi
+            sleep 30
+          done
+          echo "::error::proxy.golang.org did not serve $GO_MODULE@v$VERSION"; exit 1
