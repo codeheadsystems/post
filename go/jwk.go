@@ -96,7 +96,8 @@ type JWKSet struct {
 }
 
 // ParseJWKSet reads a JWK Set whose JWKs may be public or private. One bad
-// JWK, or a key ID that appears twice, rejects the whole set. Every failure
+// JWK, or a key ID that appears twice, rejects the whole set; a well-formed
+// JWK of a wrap suite this library does not know is skipped (ADR 0053). Every failure
 // is ErrFormat. The caller should erase data afterwards if it holds private
 // keys.
 func ParseJWKSet(data []byte) (*JWKSet, error) { return readJWKSet(data, jwkEither) }
@@ -147,6 +148,19 @@ func readJWKSet(data []byte, expect jwkExpect) (*JWKSet, error) {
 	set := &JWKSet{}
 	seen := map[KeyID]struct{}{}
 	for _, item := range keys.items {
+		// A JWK of a wrap suite this library does not know is skipped, but
+		// its kid still takes part in the duplicate check (ADR 0053).
+		skippedID, skipped, err := jwkUnknownSuiteKeyID(item, expect)
+		if err != nil {
+			return nil, ErrFormat
+		}
+		if skipped {
+			if _, dup := seen[skippedID]; dup {
+				return nil, ErrFormat
+			}
+			seen[skippedID] = struct{}{}
+			continue
+		}
 		k, err := jwkFromValue(item, expect)
 		if err != nil {
 			return nil, ErrFormat
@@ -186,8 +200,21 @@ func jwkString(jwk *jsonValue, name string) (value []byte, present, ok bool) {
 // jwkWrapSuite parses "post-W-0x" and exactly four lower-case hex digits
 // naming a registered wrap suite.
 func jwkWrapSuite(alg string) *WrapSuite {
-	if len(alg) != len(wrapAlgPrefix)+4 || alg[:len(wrapAlgPrefix)] != wrapAlgPrefix {
+	id, ok := jwkWrapSuiteID(alg)
+	if !ok {
 		return nil
+	}
+	s, ok := WrapSuiteByID(id)
+	if !ok {
+		return nil
+	}
+	return s
+}
+
+// jwkWrapSuiteID parses "post-W-0x" and exactly four lower-case hex digits.
+func jwkWrapSuiteID(alg string) (uint16, bool) {
+	if len(alg) != len(wrapAlgPrefix)+4 || alg[:len(wrapAlgPrefix)] != wrapAlgPrefix {
+		return 0, false
 	}
 	var id uint16
 	for _, c := range []byte(alg[len(wrapAlgPrefix):]) {
@@ -197,14 +224,80 @@ func jwkWrapSuite(alg string) *WrapSuite {
 		case c >= 'a' && c <= 'f':
 			id = id<<4 | uint16(c-'a'+10)
 		default:
-			return nil
+			return 0, false
 		}
 	}
-	s, ok := WrapSuiteByID(id)
-	if !ok {
-		return nil
+	return id, true
+}
+
+// jwkUnknownSuiteKeyID reports whether a member of a JWK Set is skipped
+// (ADR 0053): an object with "kty" "AKP" and an "alg" of the post wrap
+// suite shape naming a suite ID that is not reserved and not registered in
+// this library. For such a JWK it checks the rules of spec section 8.5 that
+// do not depend on the suite and returns its kid; for any other JWK it
+// returns skipped false, and jwkFromValue reads or rejects it.
+func jwkUnknownSuiteKeyID(jwk *jsonValue, expect jwkExpect) (id KeyID, skipped bool, err error) {
+	if jwk.kind != jsonObject {
+		return KeyID{}, false, nil
 	}
-	return s
+	kty, hasKty, ok1 := jwkString(jwk, "kty")
+	alg, hasAlg, ok2 := jwkString(jwk, "alg")
+	if !ok1 || !ok2 || !hasKty || !hasAlg || string(kty) != "AKP" {
+		return KeyID{}, false, nil
+	}
+	suiteID, ok := jwkWrapSuiteID(string(alg))
+	if !ok || suiteID == 0 {
+		return KeyID{}, false, nil
+	}
+	if _, known := WrapSuiteByID(suiteID); known {
+		return KeyID{}, false, nil
+	}
+	fail := func() (KeyID, bool, error) { return KeyID{}, true, ErrFormat }
+	use, hasUse, ok := jwkString(jwk, "use")
+	if !ok || hasUse && string(use) != "enc" {
+		return fail()
+	}
+	pubText, hasPub, ok := jwkString(jwk, "pub")
+	if !ok || !hasPub {
+		return fail()
+	}
+	if _, ok := base64URLDecode(pubText); !ok {
+		return fail()
+	}
+	kidText, hasKid, ok := jwkString(jwk, "kid")
+	if !ok || !hasKid {
+		return fail()
+	}
+	kid, ok := base64URLDecode(kidText)
+	if !ok {
+		return fail()
+	}
+	id, err = NewKeyID(kid)
+	if err != nil {
+		return fail()
+	}
+	pskIDText, hasPSKID, ok := jwkString(jwk, "post_psk_id")
+	if !ok {
+		return fail()
+	}
+	if hasPSKID {
+		pskID, ok := base64URLDecode(pskIDText)
+		if !ok || len(pskID) < 1 || len(pskID) > maxPSKIDLength {
+			return fail()
+		}
+	}
+	privText, hasPriv, ok := jwkString(jwk, "priv")
+	if !ok || hasPriv && expect == jwkPublic {
+		return fail()
+	}
+	if hasPriv {
+		seed, ok := base64URLDecode(privText)
+		if !ok {
+			return fail()
+		}
+		clear(seed)
+	}
+	return id, true, nil
 }
 
 // jwkSignatureSuite: a signature suite's JWK "alg" is its registry name

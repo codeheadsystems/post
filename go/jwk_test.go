@@ -272,10 +272,20 @@ func FuzzJWK(f *testing.F) {
 		if errPublic == nil && (errMixed != nil || len(mixed) != len(public)) {
 			t.Fatal("a public set is rejected as mixed")
 		}
-		if errMixed == nil && !slices.ContainsFunc(mixed, isPrivate) && errPublic != nil {
+		// A skipped JWK (ADR 0053) with "priv" is rejected by the public
+		// reader only, so look for "priv" in every JWK, read or skipped.
+		if errMixed == nil && !jwkSetHasPriv(data) && errPublic != nil {
 			t.Fatal("a set without private keys is rejected as public")
 		}
 	})
+}
+
+// jwkSetHasPriv says whether a JWK Set that parses has a JWK with "priv".
+func jwkSetHasPriv(data []byte) bool {
+	p := &jsonParser{in: data}
+	defer p.erase()
+	v, _ := p.parse()
+	return slices.ContainsFunc(v.member("keys").items, func(k *jsonValue) bool { return k.member("priv") != nil })
 }
 
 func jsonDepth(v *jsonValue) int {
