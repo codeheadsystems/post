@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 The post authors
+SPDX-License-Identifier: MIT
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>post: post-quantum envelope encryption for Java, Go and Rust</title>
+  <meta name="description" content="post is an open, MIT-licensed post-quantum envelope encryption format: one specification, one algorithm registry, shared test vectors, and native libraries for Java, Go and Rust.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231a1d27'/%3E%3Cpath d='M7 11h18v13H7z' fill='none' stroke='%236c8cff' stroke-width='2'/%3E%3Cpath d='M7 11l9 7 9-7' fill='none' stroke='%236c8cff' stroke-width='2'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2a2d3a;
+      --text: #e2e4e9;
+      --muted: #9ca0ab;
+      --accent: #6c8cff;
+      --accent-hover: #8da6ff;
+      --green: #4ade80;
+      --amber: #fbbf24;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { color: var(--accent-hover); text-decoration: underline; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    code {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 0.9em;
+      font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    }
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+      font-size: 0.85em;
+      line-height: 1.5;
+    }
+    pre code { background: none; border: 0; padding: 0; font-size: 1em; }
+    .container { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+
+    header.hero { padding: 72px 0 56px; text-align: center; border-bottom: 1px solid var(--border); }
+    .hero h1 { font-size: 3em; font-weight: 700; letter-spacing: -0.02em; }
+    .hero .tagline { font-size: 1.3em; color: var(--text); margin: 8px auto 0; max-width: 680px; }
+    .hero .sub { color: var(--muted); margin: 14px auto 0; max-width: 680px; }
+    .buttons { margin-top: 28px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-block; padding: 10px 20px; border-radius: 6px; font-weight: 600;
+      border: 1px solid var(--accent); color: var(--accent);
+    }
+    .btn.primary { background: var(--accent); color: var(--bg); }
+    .btn:hover { text-decoration: none; background: var(--accent-hover); border-color: var(--accent-hover); color: var(--bg); }
+    .notice {
+      margin: 28px auto 0; max-width: 680px; text-align: left;
+      border: 1px solid var(--amber); border-left-width: 4px; border-radius: 6px;
+      background: rgba(251, 191, 36, 0.07); padding: 12px 16px; color: var(--text);
+    }
+    .notice strong { color: var(--amber); }
+
+    section { padding: 52px 0; border-bottom: 1px solid var(--border); }
+    section h2 { font-size: 1.7em; margin-bottom: 16px; }
+    section h3 { font-size: 1.1em; margin: 22px 0 8px; }
+    section p { margin-bottom: 12px; color: var(--text); }
+    .muted { color: var(--muted); }
+    ul.plain { list-style: none; }
+    ul.plain li { margin: 8px 0; padding-left: 22px; position: relative; }
+    ul.plain li::before { content: ""; position: absolute; left: 4px; top: 0.6em; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 8px; }
+    .grid.pairs { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+    section .notice { margin: 24px 0 0; max-width: none; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; }
+    .card h3 { margin-top: 0; }
+    .card p { color: var(--muted); margin: 0; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.92em; margin-top: 8px; }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .tag { display: inline-block; font-size: 0.78em; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .tag.active { color: var(--green); border-color: rgba(74, 222, 128, 0.4); }
+    .tag.default { color: var(--accent); border-color: rgba(108, 140, 255, 0.45); }
+    .tag.withdrawn { color: var(--amber); border-color: rgba(251, 191, 36, 0.45); }
+    .table-wrap { overflow-x: auto; }
+
+    .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-top: 8px; }
+    .tabs button {
+      background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted);
+      font: inherit; font-weight: 600; padding: 10px 16px; cursor: pointer;
+    }
+    .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+    .panel { padding-top: 16px; }
+    .panel h3.lang { margin-top: 0; }
+    .js .panel h3.lang { display: none; }
+    .panel pre + p, .panel p + pre { margin-top: 12px; }
+
+    footer { padding: 36px 0 48px; color: var(--muted); font-size: 0.9em; text-align: center; }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="container">
+      <h1>post</h1>
+      <p class="tagline">Post-quantum envelope encryption with one open format and native libraries for Java, Go and Rust.</p>
+      <p class="sub">One language-neutral specification, one algorithm registry and one set of test vectors. Every library proves itself by passing the same vectors, so an object written in one language reads in every other.</p>
+      <div class="buttons">
+        <a class="btn primary" href="#quick-start">Get started</a>
+        <a class="btn" href="https://github.com/codeheadsystems/post/blob/main/spec/post.md">Read the specification</a>
+        <a class="btn" href="https://github.com/codeheadsystems/post">GitHub</a>
+      </div>
+      <div class="notice" role="note">
+        <strong>Pre-1.0.</strong> post is at 0.x while its default suites rest on Internet-Drafts. The format may still change before 1.0, and objects written now may need an upgrade to be read by 1.0 libraries. Do not protect real data with it yet.
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="why">
+      <div class="container">
+        <h2>Why post</h2>
+        <p>Data encrypted today can be recorded and decrypted later, once a large quantum computer can break today's public-key algorithms. post seals every data key with a post-quantum or hybrid KEM, so a recorded object stays confidential.</p>
+        <div class="grid pairs">
+          <div class="card">
+            <h3>Spec-first</h3>
+            <p>The specification, the registry and the test vectors are the product. A disagreement between two libraries is a spec bug until proven otherwise.</p>
+          </div>
+          <div class="card">
+            <h3>Upgrade-first</h3>
+            <p>Every object names its format version and its suites. Every suite has a lifecycle, and every released combination has a defined upgrade path to the current one.</p>
+          </div>
+          <div class="card">
+            <h3>Post-quantum by default</h3>
+            <p>The default wrap suite is the hybrid MLKEM1024-P384 KEM through HPKE. A pure ML-KEM-1024 suite serves the CNSA 2.0 profile.</p>
+          </div>
+          <div class="card">
+            <h3>No new primitives</h3>
+            <p>ML-KEM, ECDH, HPKE, AES-GCM, HKDF, HMAC and ML-DSA come from vetted providers. post writes the format layer only.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how">
+      <div class="container">
+        <h2>How it works</h2>
+        <p>A fresh random data encryption key (DEK) encrypts the content in authenticated AES-256-GCM chunks. The DEK is sealed separately to each recipient with HPKE. A MAC keyed from the DEK authenticates the whole header and commits the object to one DEK. An optional ML-DSA-87 signature authenticates the sender over the header and the body.</p>
+<pre aria-label="Layout of a post object"><code>+--------------------------------------------------------------+
+| Header                                                       |
+|   preamble            magic, format_major                    |
+|   content header      content suite, object_id, chunk size,  |
+|                       extensions                             |
+|   recipients          one stanza per recipient               |
+|   signature decl.     signature suite, signer key ID (or 0)  |
+|   header MAC          HMAC-SHA-384 over everything above     |
++--------------------------------------------------------------+
+| Body                  chunk_0 || chunk_1 || ... || chunk_n   |
+|                       (AES-256-GCM, last chunk flagged)      |
++--------------------------------------------------------------+
+| Footer (if signed)    ML-DSA-87 signature over header + body |
++--------------------------------------------------------------+</code></pre>
+        <h3>What it protects against</h3>
+        <ul class="plain">
+          <li><strong>Harvest now, decrypt later:</strong> every Active wrap suite is post-quantum. The default hybrid also hedges against advances in lattice cryptanalysis, and the PSK suite survives the failure of every public-key algorithm in it.</li>
+          <li><strong>Downgrade:</strong> suite IDs and the format version are inside the header MAC, the reader's policy checks every suite, and mixed security classes are refused.</li>
+          <li><strong>Splicing and key commitment:</strong> stanzas are bound to the object, and the DEK-keyed header MAC commits the object to one DEK, which also defeats multi-key attacks on AES-GCM.</li>
+          <li><strong>Truncation and reordering:</strong> chunk indices and the final flag are in the nonce, and success is reported only after the final chunk verifies.</li>
+          <li><strong>Strict parsing with uniform errors:</strong> every read failure is one of four errors (format, policy, key unavailable, authentication) that say nothing about which check failed.</li>
+        </ul>
+        <p class="muted">Not hidden: key IDs, sizes and suites are visible in the header. The <a href="https://github.com/codeheadsystems/post/blob/main/spec/threat-model.md">threat model</a> covers every threat in detail.</p>
+      </div>
+    </section>
+
+    <section id="quick-start">
+      <div class="container">
+        <h2>Quick start</h2>
+        <p>Release 0.2.0. Every library reads and writes the same objects.</p>
+        <div class="tabs" role="tablist" aria-label="Language" hidden>
+          <button role="tab" id="tab-java" aria-controls="panel-java" aria-selected="true">Java</button>
+          <button role="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">Go</button>
+          <button role="tab" id="tab-rust" aria-controls="panel-rust" aria-selected="false" tabindex="-1">Rust</button>
+          <button role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="false" tabindex="-1">Command line</button>
+        </div>
+
+        <div class="panel" id="panel-java" role="tabpanel" aria-labelledby="tab-java">
+          <h3 class="lang">Java</h3>
+          <p>Java 21 or newer. Bouncy Castle comes with it.</p>
+<pre><code>implementation("com.codeheadsystems:post:0.2.0")</code></pre>
+<pre><code>RecipientPrivateKey alice = RecipientPrivateKey.generate(WrapSuite.MLKEM1024_P384_BASE);
+LocalKeyProvider keys = LocalKeyProvider.builder().recipientPrivateKey(alice).build();
+Encryptor encryptor = Encryptor.builder(keys).recipients(List.of(alice.keyId())).build();
+
+byte[] object = encryptor.encrypt("hello".getBytes(StandardCharsets.UTF_8));
+byte[] plaintext = Decryptor.builder(keys).build().decrypt(object);
+
+// Streaming: close() writes the final chunk (and the signature).
+try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
+    source.transferTo(out);
+}
+try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
+    in.transferTo(sink); // throws on tampering; in.isComplete() after the end
+}</code></pre>
+          <p>More in the <a href="https://github.com/codeheadsystems/post#install-and-use">README</a> and the javadoc of <code>com.codeheadsystems.post</code>.</p>
+        </div>
+
+        <div class="panel" id="panel-go" role="tabpanel" aria-labelledby="tab-go">
+          <h3 class="lang">Go</h3>
+          <p>Go 1.27 or newer, standard library only. The package is named <code>post</code>.</p>
+<pre><code>go get github.com/codeheadsystems/post/go@v0.2.0</code></pre>
+<pre><code>suite := post.WrapMLKEM1024P384Base
+seed := make([]byte, suite.PrivateKeyLength())
+_, err := rand.Read(seed) // crypto/rand
+alice, err := post.NewRecipientPrivateKey(suite, seed, nil)
+keys := post.NewLocalKeyProvider().AddRecipientPrivateKey(alice)
+
+enc, err := post.NewEncryptor(keys, []post.KeyID{alice.KeyID()})
+object, err := enc.EncryptBytes(plaintext)
+back, err := post.NewDecryptor(keys).DecryptBytes(object)
+
+w, err := enc.Encrypt(dst) // writes the header
+_, err = io.Copy(w, src)
+err = w.Close() // writes the final chunk (and the signature)
+
+r, err := post.NewDecryptor(keys).Decrypt(stored)
+_, err = io.Copy(out, r) // nil only once the final chunk verifies</code></pre>
+          <p>Error handling is left out here. See <a href="https://github.com/codeheadsystems/post/blob/main/go/README.md">go/README.md</a> and the tested example on <a href="https://pkg.go.dev/github.com/codeheadsystems/post/go">pkg.go.dev</a>.</p>
+        </div>
+
+        <div class="panel" id="panel-rust" role="tabpanel" aria-labelledby="tab-rust">
+          <h3 class="lang">Rust</h3>
+          <p>Rust 1.88 or newer.</p>
+<pre><code>cargo add post-envelope@0.2.0</code></pre>
+<pre><code>use post_envelope::*;
+
+let alice = RecipientPrivateKey::generate(WrapSuite::Mlkem1024P384Base).unwrap();
+let mut keys = LocalKeyProvider::new();
+keys.add_recipient_private_key(alice.clone());
+
+let encryptor = Encryptor::builder()
+    .recipient(alice.key_id().clone())
+    .build(&amp;keys)
+    .unwrap();
+let object = encryptor.encrypt(b"hello").unwrap();
+assert_eq!(Decryptor::new(&amp;keys).decrypt(&amp;object).unwrap(), b"hello");
+
+// Streaming: finish() writes the final chunk (and the signature).
+use std::io::Write;
+let mut writer = encryptor.writer(Vec::new())?;
+writer.write_all(b"streamed")?;
+let stored = writer.finish()?;
+let mut reader = Decryptor::new(&amp;keys).reader(stored.as_slice())?;
+std::io::copy(&amp;mut reader, &amp;mut sink)?; // Err on tampering; reader.is_complete()</code></pre>
+          <p>More on <a href="https://crates.io/crates/post-envelope">crates.io</a> and in <a href="https://github.com/codeheadsystems/post/blob/main/rust/post-envelope/README.md">its README</a>.</p>
+        </div>
+
+        <div class="panel" id="panel-cli" role="tabpanel" aria-labelledby="tab-cli">
+          <h3 class="lang">Command line</h3>
+          <p>The <code>post</code> command: keygen, encrypt, decrypt, inspect and the upgrade runner. Install it with Cargo, or download a binary for Linux or macOS from the <a href="https://github.com/codeheadsystems/post/releases">GitHub releases</a>.</p>
+<pre><code>cargo install --locked post-cli</code></pre>
+<pre><code>post keygen --private alice.priv.jwks --public alice.pub.jwks
+post keygen --suite S-0x0001 --private sam.priv.jwks --public sam.pub.jwks
+post encrypt --recipients alice.pub.jwks --sign sam.priv.jwks --in report.pdf --out report.pdf.post
+post decrypt --keys alice.priv.jwks --verify sam.pub.jwks --in report.pdf.post --out report.pdf
+post inspect report.pdf.post</code></pre>
+          <p>See the <a href="https://github.com/codeheadsystems/post/blob/main/rust/post-cli/README.md">command reference</a>.</p>
+        </div>
+
+        <div class="notice" role="note">
+          <strong>Streaming decryption, in every language.</strong> Each chunk is authenticated before its plaintext is released, but the object is complete and authentic only when the stream reaches its end without an error (or <code>post decrypt</code> exits with status 0). Until then, do not act on the plaintext; on any error, discard what you received. An object whose writer was never closed or finished has no final chunk and never decrypts.
+        </div>
+      </div>
+    </section>
+
+    <section id="suites">
+      <div class="container">
+        <h2>Suites in 0.2</h2>
+        <p>The <a href="https://github.com/codeheadsystems/post/blob/main/registry/post-registry.json">registry</a> is the source of truth: each library's constants are generated from it, and IDs are never reused.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">What it is</th><th scope="col">State</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>W-0x0001</code></td><td>MLKEM1024-P384-BASE</td><td>Hybrid ML-KEM-1024 + P-384 through HPKE</td><td><span class="tag active">Active</span> <span class="tag default">default</span></td></tr>
+              <tr><td><code>W-0x0002</code></td><td>MLKEM1024-P384-PSK</td><td>The same hybrid in HPKE PSK mode, with a pre-shared key</td><td><span class="tag active">Active</span></td></tr>
+              <tr><td><code>W-0x0003</code></td><td>MLKEM1024-BASE</td><td>Pure ML-KEM-1024 (the CNSA 2.0 profile)</td><td><span class="tag active">Active</span></td></tr>
+              <tr><td><code>C-0x0001</code></td><td>AES-256-GCM-STREAM</td><td>Content in authenticated chunks of 4 KiB to 1 MiB</td><td><span class="tag active">Active</span> <span class="tag default">default</span></td></tr>
+              <tr><td><code>S-0x0001</code></td><td>ML-DSA-87</td><td>Optional sender signature over header and body</td><td><span class="tag active">Active</span> <span class="tag default">default</span></td></tr>
+              <tr><td><code>W-0x8001</code></td><td>TEST-MLKEM768-P256-BASE</td><td>Test-only; readable only for upgrades</td><td><span class="tag withdrawn">Withdrawn</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted" style="margin-top:12px">Every Active suite is NIST post-quantum security category 5.</p>
+      </div>
+    </section>
+
+    <section id="upgrades">
+      <div class="container">
+        <h2>Built to be upgraded</h2>
+        <p>Every suite moves through a lifecycle: Proposed, Active, Deprecated, Retired, Withdrawn. Readers apply a policy to what they accept, and stored objects move forward with three defined operations:</p>
+        <ul class="plain">
+          <li><strong>Re-wrap:</strong> seal the same data key to new recipients or a new wrap suite. The body is untouched.</li>
+          <li><strong>Header transform:</strong> move an object to another format version, copying the body byte for byte.</li>
+          <li><strong>Re-encrypt:</strong> a new object with a fresh data key, for when the content suite itself must change.</li>
+        </ul>
+        <p><code>post upgrade plan</code> and <code>post upgrade run</code> apply them to a whole store of objects, resumably, with an audit log.</p>
+      </div>
+    </section>
+
+    <section id="resources">
+      <div class="container">
+        <h2>Resources</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>Specification</h3>
+            <p><a href="https://github.com/codeheadsystems/post/blob/main/spec/post.md">The post format</a>, precise enough to build a conforming library, and the <a href="https://github.com/codeheadsystems/post/blob/main/spec/threat-model.md">threat model</a>.</p>
+          </div>
+          <div class="card">
+            <h3>Test vectors</h3>
+            <p><a href="https://github.com/codeheadsystems/post/tree/main/vectors">Shared vectors</a>: known-answer, negative and upgrade cases that every library passes.</p>
+          </div>
+          <div class="card">
+            <h3>Decisions</h3>
+            <p><a href="https://github.com/codeheadsystems/post/blob/main/adr/README.md">Architecture decision records</a> explain why the format is the way it is.</p>
+          </div>
+          <div class="card">
+            <h3>Packages</h3>
+            <p><a href="https://central.sonatype.com/artifact/com.codeheadsystems/post">Maven Central</a>, <a href="https://crates.io/crates/post-envelope">crates.io</a>, <a href="https://pkg.go.dev/github.com/codeheadsystems/post/go">pkg.go.dev</a> and <a href="https://github.com/codeheadsystems/post/releases">GitHub releases</a>, with build provenance and SBOM attestations.</p>
+          </div>
+          <div class="card">
+            <h3>Changes</h3>
+            <p>The <a href="https://github.com/codeheadsystems/post/blob/main/CHANGELOG.md">changelog</a> lists what each release contains.</p>
+          </div>
+          <div class="card">
+            <h3>Security</h3>
+            <p>Report vulnerabilities as <a href="https://github.com/codeheadsystems/post/blob/main/SECURITY.md">SECURITY.md</a> describes. Please do not open public issues for them.</p>
+          </div>
+        </div>
+        <h3>Related projects</h3>
+        <p><a href="https://codeheadsystems.github.io/hofmann-elimination/">Hofmann Elimination</a>: OPAQUE password authentication for Java, from the same organization.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>post is MIT-licensed. Copyright 2026 The post authors. <a href="https://github.com/codeheadsystems/post">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+
+  <script>
+    // Tabs for the quick start. Without JavaScript every language is shown.
+    (function () {
+      var list = document.querySelector('.tabs');
+      var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+      document.documentElement.classList.add('js');
+      list.hidden = false;
+      function select(tab, focus) {
+        tabs.forEach(function (t) {
+          var on = t === tab;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+          document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+        });
+        if (focus) tab.focus();
+      }
+      tabs.forEach(function (tab, i) {
+        tab.addEventListener('click', function () { select(tab, false); });
+        tab.addEventListener('keydown', function (e) {
+          var next = null;
+          if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+          if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+          if (e.key === 'Home') next = tabs[0];
+          if (e.key === 'End') next = tabs[tabs.length - 1];
+          if (next) { e.preventDefault(); select(next, true); }
+        });
+      });
+      select(tabs[0], false);
+    })();
+  </script>
+</body>
+</html>
