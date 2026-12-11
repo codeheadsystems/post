@@ -232,6 +232,17 @@ v0.1 objects from all three libraries and the vectors, upgrades it with
 `post` through interruptions and a resume, and checks that every library
 reads every object back unchanged. CI runs both.
 
+### Releases
+
+[`RELEASING.md`](RELEASING.md) has the one-time setup and the per-release
+checklist (ADR 0051, ADR 0052). A `vX.Y.Z` tag runs
+`.github/workflows/release.yml`; nothing publishes without the maintainer's
+approval in the `release` environment. Versions live in
+`java/post/build.gradle.kts`, `rust/post-envelope/Cargo.toml` and
+`rust/post-cli/Cargo.toml` and must agree (`python3 -m unittest discover -s
+tools/release` tests the checker). The SBOM tools run only in that workflow,
+never in a build.
+
 ## Repository map
 
 | Path        | Contents |

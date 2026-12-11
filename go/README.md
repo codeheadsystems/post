@@ -10,6 +10,11 @@ package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
 protect real data with it. It reads format versions 0 and 1 and writes 0;
 format 1 is a test-only preview of 1.0 (ADR 0039).
 
+Releases are tagged `go/vX.Y.Z` (the module lives in `/go`, ADR 0051), so
+`go get github.com/wolpert/post/go@v0.2.0` fetches release 0.2.0 once it is
+tagged. The module path changes when the repository moves to
+`github.com/codeheadsystems/post` (RELEASING.md).
+
 It uses the Go standard library only (ADR 0033): `crypto/hpke` for wrap
 suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
 PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),

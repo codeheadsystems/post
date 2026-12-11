@@ -110,6 +110,10 @@ Castle update also fails `ProviderPinTest` until it has been reviewed.
 
 See [`CLAUDE.md`](CLAUDE.md#build-and-test) for build and test commands, and
 [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending a change.
+[`RELEASING.md`](RELEASING.md) describes releases (ADR 0051): Maven Central
+(`com.codeheadsystems:post`), crates.io (`post-envelope`, `post-cli`), the Go
+module tag and the `post` binaries, with attestations and SBOMs; the
+[`CHANGELOG.md`](CHANGELOG.md) lists what each release contains.
 
 ## License
 
