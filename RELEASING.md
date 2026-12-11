@@ -33,17 +33,27 @@ named exactly `release-maven`, `release-crates` and `release-go`. For each:
   "Prevent self-review" off if you are the only reviewer.
 - **Deployment branches and tags:** "Selected branches and tags", with one
   tag rule `v*`. Publish jobs then cannot run from a branch.
-- Add only that environment's secrets, as **environment secrets** (never
-  as repository secrets), so each publish job sees only its own:
+- Secrets:
 
 | Environment | Secret | What it holds |
 | --- | --- | --- |
-| `release-maven` | `MAVEN_CENTRAL_USERNAME` | The username part of a Central Portal user token |
-| `release-maven` | `MAVEN_CENTRAL_PASSWORD` | The password part of that token |
-| `release-maven` | `MAVEN_SIGNING_KEY` | The ASCII-armored PGP secret key that signs the Maven publication |
-| `release-maven` | `MAVEN_SIGNING_PASSWORD` | Its passphrase |
-| `release-crates` | `CARGO_REGISTRY_TOKEN` | A crates.io API token |
+| `release-maven` | `CENTRAL_PORTAL_USERNAME` (organization) | The username part of a Central Portal user token |
+| `release-maven` | `CENTRAL_PORTAL_PASSWORD` (organization) | The password part of that token |
+| `release-maven` | `GPG_PRIVATE_KEY` (organization) | base64 of the exported PGP secret key that signs the Maven publication |
+| `release-maven` | `GPG_PASSPHRASE` (organization) | Its passphrase |
+| `release-maven` | `GPG_KEY_ID` (organization) | The key ID or fingerprint gpg signs with |
+| `release-crates` | `CARGO_REGISTRY_TOKEN` (environment) | A crates.io API token |
 | `release-go` | (none) | The job tags with the workflow's own token |
+
+The Maven Central secrets are the codeheadsystems organization's, shared
+with hofmann-elimination (ADR 0054); only the `release-maven` jobs name
+them. In the organization's **Settings, Secrets and variables, Actions**,
+each one's repository access must include `post`. Add
+`CARGO_REGISTRY_TOKEN` as an **environment secret** of `release-crates`,
+never as a repository secret.
+
+The three environments were created on 2026-12-11 with the maintainer as
+required reviewer and a `v*` tag rule.
 
 ### 2. A tag ruleset
 
@@ -78,7 +88,8 @@ plan, and the Arm Linux runner is not free; post is public.)
 2. Under **Namespaces**, add `com.codeheadsystems` and verify it with the DNS
    TXT record the portal gives you on `codeheadsystems.com`.
 3. Under **Account, Generate User Token**, create a token and store its two
-   parts as `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD`.
+   parts as `CENTRAL_PORTAL_USERNAME` and `CENTRAL_PORTAL_PASSWORD`. (Done:
+   the organization's secrets.)
 
 The workflow uploads with the Portal Publisher API
 (`/api/v1/publisher/upload`, `publishingType=AUTOMATIC`): once the bundle
@@ -88,12 +99,13 @@ afterwards.
 ### 4. The PGP signing key
 
 Central requires a PGP signature on every file and checks it against a
-public key server.
+public key server. post uses the organization's key (`GPG_*`, ADR 0054).
+To make a new one:
 
 ```sh
 gpg --quick-gen-key 'post release signing <EMAIL>' ed25519 sign 3y
 gpg --list-keys --with-fingerprint 'post release signing'
-gpg --armor --export-secret-keys FINGERPRINT > signing-key.asc   # -> MAVEN_SIGNING_KEY, then delete the file
+gpg --export-secret-keys FINGERPRINT | base64 -w0 > signing-key.b64   # -> GPG_PRIVATE_KEY, then delete the file
 gpg --keyserver keyserver.ubuntu.com --send-keys FINGERPRINT
 gpg --keyserver keys.openpgp.org --send-keys FINGERPRINT          # confirm the e-mail it sends
 ```
@@ -115,10 +127,11 @@ in the same change.
 3. After the first publish, consider crates.io trusted publishing (OIDC) to
    replace the token (a change to ADR 0051).
 
-### 6. Before the move to `github.com/codeheadsystems/post`
+### 6. After the move to `github.com/codeheadsystems/post`
 
-The repository URL appears in: `rust/Cargo.toml` (`repository`),
-`java/post/build.gradle.kts` (`repositoryUrl`), `go/go.mod` and the Go
+The repository moved on 2026-12-11, and `java/post/build.gradle.kts`
+(`repositoryUrl`, the POM's URLs) names the new one. The old URL still
+appears in: `rust/Cargo.toml` (`repository`), `go/go.mod` and the Go
 module's own imports (the module path), and links in `README.md`,
 `go/README.md`, `rust/post-envelope/README.md` and
 `rust/post-envelope/src/lib.rs`. The workflows use `github.repository`.
@@ -150,7 +163,12 @@ module after the move.
 5. **Rehearsal (required before the first release, and after any change to
    the release workflow):** push a test tag (`git tag vX.Y.Z-test.1 && git
    push origin vX.Y.Z-test.1`). It builds and attests everything and makes a
-   draft pre-release; it never publishes. Check that every job passed (the
+   draft pre-release; it never publishes. To check the Maven Central secrets
+   too, run the workflow from that tag with
+   `gh workflow run release.yml --ref vX.Y.Z-test.1 -f check-maven-credentials=true`
+   and approve `release-maven`: the job imports the signing key, signs a test
+   message and asks the Central Portal, read-only, whether the version is
+   published. Check that every job passed (the
    pinned `JAVA_VERSION` in setup-java and the macOS Intel runner have not
    run before 0.2.0), verify a few files as in step 7, then delete the draft
    and the tag.

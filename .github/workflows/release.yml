@@ -12,7 +12,13 @@
 # - A tag with a suffix (vX.Y.Z-test.1) and a manual run are dry runs: the
 #   same build and attestations, never a publish. A manual run from a vX.Y.Z
 #   tag with dry-run off retries a release.
+# - A manual run from any v* tag with check-maven-credentials on also checks,
+#   after approval in release-maven, that the organization's signing key
+#   signs and that the Central Portal token is accepted. It publishes
+#   nothing.
 #
+# Maven Central uses the codeheadsystems organization's secrets, shared with
+# hofmann-elimination (ADR 0054); only the jobs in release-maven read them.
 # Only the publish jobs see publishing secrets. Actions are pinned to commit
 # SHAs and tools to exact versions.
 
@@ -27,6 +33,10 @@ on:
         description: Build, test and attest, but publish nothing (always so unless run from a vX.Y.Z tag)
         type: boolean
         default: true
+      check-maven-credentials:
+        description: Check the Maven Central signing key and token, publishing nothing (run from a v* tag; needs release-maven approval)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -508,7 +518,51 @@ jobs:
           fi
 
   # Each publish job has its own environment, so the maintainer approves or
-  # rejects each one separately, and each sees only its own secrets.
+  # rejects each one separately. The Maven Central secrets are organization
+  # secrets (ADR 0054): GitHub would give them to any job that asked, so only
+  # the jobs in release-maven name them.
+  maven-credentials:
+    name: Check the Maven Central credentials
+    needs: prepare
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.check-maven-credentials &&
+      startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.publish != 'true'
+    runs-on: ubuntu-24.04
+    environment: release-maven
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The signing key imports, and its passphrase unlocks it
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: tools/release/import-signing-key.sh "$RUNNER_TEMP/gnupg"
+      - name: The Central Portal accepts the token
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          for name in CENTRAL_USERNAME CENTRAL_PASSWORD; do
+            test -n "${!name}" || { echo "::error::organization secret ${name/CENTRAL/CENTRAL_PORTAL} is not available to this repository"; exit 1; }
+          done
+          token=$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$token"
+          # Read-only: asks whether com.codeheadsystems:post:$VERSION is published.
+          code=$(curl -sS -o "$RUNNER_TEMP/published.json" -w '%{http_code}' -H "Authorization: Bearer $token" \
+            "https://central.sonatype.com/api/v1/publisher/published?namespace=com.codeheadsystems&name=post&version=$VERSION")
+          test "$code" = 200 || { echo "::error::the Central Portal answered HTTP $code: check CENTRAL_PORTAL_USERNAME and CENTRAL_PORTAL_PASSWORD"; exit 1; }
+          echo "The Central Portal accepted the token: $(cat "$RUNNER_TEMP/published.json")"
+      - name: Remove the signing key
+        if: always()
+        run: |
+          gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/gnupg"
+
   publish-maven:
     name: Publish to Maven Central
     needs: [prepare, release]
@@ -522,13 +576,14 @@ jobs:
     steps:
       - name: Secrets are set
         env:
-          SIGNING_KEY: ${{ secrets.MAVEN_SIGNING_KEY }}
-          SIGNING_PASSWORD: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
-          CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
         run: |
-          for name in SIGNING_KEY SIGNING_PASSWORD CENTRAL_USERNAME CENTRAL_PASSWORD; do
-            test -n "${!name}" || { echo "::error::secret MAVEN_$name is not set in the release-maven environment"; exit 1; }
+          for name in CENTRAL_PORTAL_USERNAME CENTRAL_PORTAL_PASSWORD GPG_PRIVATE_KEY GPG_PASSPHRASE GPG_KEY_ID; do
+            test -n "${!name}" || { echo "::error::organization secret $name is not available to this repository"; exit 1; }
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -544,12 +599,31 @@ jobs:
         with:
           name: release-java
           path: ${{ runner.temp }}/attested
+      - name: Import the signing key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: tools/release/import-signing-key.sh "$RUNNER_TEMP/gnupg"
       - name: Build and sign the publication
         working-directory: java
         env:
-          ORG_GRADLE_PROJECT_signingKey: ${{ secrets.MAVEN_SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
-        run: ./gradlew --no-build-cache --no-configuration-cache :post:publishMavenPublicationToStagingRepository
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: |
+          # As hofmann-elimination does: the gpg signatory's settings in the
+          # Gradle user home's gradle.properties, kept off the command line.
+          props="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          mkdir -p "$(dirname "$props")"
+          (umask 077 && printf 'signing.gnupg.keyName=%s\nsigning.gnupg.passphrase=%s\nsigning.gnupg.homeDir=%s\n' \
+            "$GPG_KEY_ID" "$GPG_PASSPHRASE" "$RUNNER_TEMP/gnupg" >> "$props")
+          ./gradlew --no-build-cache --no-configuration-cache --no-daemon :post:publishMavenPublicationToStagingRepository
+      - name: Remove the signing key
+        if: always()
+        run: |
+          rm -f "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/gnupg"
       - name: The signed files are the attested ones
         run: |
           staged="java/post/build/staging-repo/com/codeheadsystems/post/$VERSION"
@@ -567,8 +641,8 @@ jobs:
           unzip -l "$RUNNER_TEMP/bundle.zip"
       - name: Upload to the Central Portal and wait until it publishes
         env:
-          CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
           CENTRAL_API: https://central.sonatype.com/api/v1/publisher
         run: |
           token=$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)

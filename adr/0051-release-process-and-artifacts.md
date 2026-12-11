@@ -7,7 +7,8 @@ SPDX-License-Identifier: MIT
 
 - **Status:** Accepted (publishing, signing and SBOMs decided by the
   maintainer, 2026-12-09 and 2026-12-10; the `post` distribution is
-  recommended here, for the maintainer to confirm at the first go-ahead)
+  recommended here, for the maintainer to confirm at the first go-ahead;
+  the Maven Central secrets and PGP signing are superseded by ADR 0054)
 - **Date:** 2026-12-10
 - **Related:** ADR 0021, ADR 0022, ADR 0033, ADR 0034, ADR 0037, ADR 0038,
   ADR 0042, ADR 0044, ADR 0052; `reports/phase4-plan.md` item 5;

@@ -14,7 +14,7 @@ version = "0.2.0"
 
 // The repository URL in the published POM. Change it here when the project
 // moves (RELEASING.md lists every place that names it).
-val repositoryUrl = "https://github.com/wolpert/post"
+val repositoryUrl = "https://github.com/codeheadsystems/post"
 
 val registryFile = rootProject.layout.projectDirectory.file("../registry/post-registry.json")
 val vectorsDir = rootProject.layout.projectDirectory.dir("../vectors")
@@ -167,15 +167,15 @@ publishing {
     }
 }
 
-// Signs the publication with an ASCII-armored PGP secret key passed as the
-// Gradle properties signingKey and signingPassword (in CI, the environment
-// variables ORG_GRADLE_PROJECT_signingKey and ORG_GRADLE_PROJECT_signingPassword
-// from the `release` environment's secrets). Without a key nothing is signed,
-// so local builds and the release workflow's build job need no secret.
-val signingKey = providers.gradleProperty("signingKey")
-if (signingKey.isPresent) {
+// Signs the publication with the gpg command, as hofmann-elimination does
+// (ADR 0054): the release workflow imports the organization's signing key
+// into a temporary GnuPG home and passes the Gradle properties
+// signing.gnupg.keyName, signing.gnupg.passphrase and signing.gnupg.homeDir.
+// Without a key name nothing is signed, so local builds and the release
+// workflow's build job need no secret.
+if (providers.gradleProperty("signing.gnupg.keyName").isPresent) {
     signing {
-        useInMemoryPgpKeys(signingKey.get(), providers.gradleProperty("signingPassword").orNull)
+        useGpgCmd()
         sign(publishing.publications["maven"])
     }
 }
