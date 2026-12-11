@@ -12,7 +12,7 @@ use post_envelope::{
 };
 #[cfg(test)]
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -138,6 +138,11 @@ fn parse_psk_file(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, String
 /// `alg` of a recipient JWK: `post-W-0x` and the wrap suite ID in lower-case
 /// hex (spec section 8.4).
 fn wrap_suite_of(alg: &str) -> Option<WrapSuite> {
+    WrapSuite::from_id(wrap_suite_id_of(alg)?)
+}
+
+/// The suite ID of an `alg` of the post wrap suite shape, known or not.
+fn wrap_suite_id_of(alg: &str) -> Option<u16> {
     let hex = alg.strip_prefix("post-W-0x")?;
     if hex.len() != 4
         || !hex
@@ -146,7 +151,48 @@ fn wrap_suite_of(alg: &str) -> Option<WrapSuite> {
     {
         return None;
     }
-    WrapSuite::from_id(u16::from_str_radix(hex, 16).ok()?)
+    u16::from_str_radix(hex, 16).ok()
+}
+
+/// A member of a JWK Set that is skipped (ADR 0053): an object with `kty`
+/// "AKP" and an `alg` of the post wrap suite shape naming a suite ID that is
+/// not reserved and not known to this tool. For such a JWK, checks the rules
+/// of spec section 8.5 that do not depend on the suite and gives its `kid`;
+/// for any other JWK gives `None`, and `add_jwk` reads or rejects it.
+fn unknown_suite_kid(jwk: &Json, i: usize, public_only: bool) -> Result<Option<KeyId>, String> {
+    if !matches!(jwk, Json::Object(_)) {
+        return Ok(None);
+    }
+    let (Ok(Some("AKP")), Ok(Some(alg))) =
+        (optional_text(jwk, "kty", i), optional_text(jwk, "alg", i))
+    else {
+        return Ok(None);
+    };
+    match wrap_suite_id_of(alg) {
+        Some(id) if id != 0 && WrapSuite::from_id(id).is_none() => {}
+        _ => return Ok(None),
+    }
+    if !matches!(optional_text(jwk, "use", i)?, None | Some("enc")) {
+        return Err(format!("JWK {i}: a recipient key has `use` \"enc\""));
+    }
+    bytes(jwk, "pub", i)?;
+    let kid =
+        KeyId::from_bytes(&bytes(jwk, "kid", i)?).map_err(|e| format!("JWK {i}: `kid`: {e}"))?;
+    if let Some(id) = optional_bytes(jwk, "post_psk_id", i)?
+        && !(1..=255).contains(&id.len())
+    {
+        return Err(format!(
+            "JWK {i}: `post_psk_id` has {} bytes; PSK identifiers have 1 to 255",
+            id.len()
+        ));
+    }
+    let private = optional_bytes(jwk, "priv", i)?.map(Zeroizing::new);
+    if public_only && private.is_some() {
+        return Err(format!(
+            "JWK {i}: a private key where public keys are expected"
+        ));
+    }
+    Ok(Some(kid))
 }
 
 /// `alg` of a signer JWK: the signature suite's registry name (`ML-DSA-87`,
@@ -221,8 +267,24 @@ impl KeyRing {
             return Err("not a JWK Set (no `keys` array)".into());
         };
         let mut ring = KeyRing::default();
+        // JWKs of wrap suites this tool does not know are skipped, but their
+        // kids still take part in the duplicate check (ADR 0053).
+        let mut skipped = BTreeSet::new();
         for (i, jwk) in keys.iter().enumerate() {
-            ring.add_jwk(jwk, i, public_only)?;
+            match unknown_suite_kid(jwk, i, public_only)? {
+                Some(kid) => {
+                    if !skipped.insert(kid) {
+                        return Err(format!("JWK {i}: duplicate kid"));
+                    }
+                }
+                None => ring.add_jwk(jwk, i, public_only)?,
+            }
+        }
+        if skipped
+            .iter()
+            .any(|kid| ring.recipients.contains_key(kid) || ring.signers.contains_key(kid))
+        {
+            return Err("a JWK of an unknown suite has the kid of another JWK".into());
         }
         Ok(ring)
     }

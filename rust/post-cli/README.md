@@ -355,7 +355,11 @@ writes them):
 | `post_psk_id` | base64url of the PSK identifier (PSK suites only) | absent |
 
 `post` reads each set as strictly as spec section 8.5 requires (ADR 0048):
-one bad JWK, or a `kid` that appears twice, rejects the whole set; known
+one bad JWK, or a `kid` that appears twice, rejects the whole set, except
+that a well-formed JWK of a wrap suite this `post` does not know (an `alg`
+of `post-W-0x` and four lower-case hex digits that it has no suite for) is
+skipped silently (ADR 0053), so a set can gain a newer suite's key without
+breaking older tools; known
 members must be strings (`null` is not "absent"); duplicate JSON members,
 input over 1 MiB and more than 32 levels of nesting are rejected. It
 recomputes every key ID from `alg`, `pub` and `post_psk_id` and rejects a JWK
