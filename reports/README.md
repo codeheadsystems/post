@@ -25,3 +25,5 @@ Phase reports and the evidence behind them.
 - [`phase4-plan.md`](phase4-plan.md): the scope and gate of Phase 4 (a
   usable, published 0.x release: the CLI, JWK readers, hardening and release
   engineering; no 1.0 freeze, ADR 0044).
+- [`phase4-report.md`](phase4-report.md): what Phase 4 built, the gate, the
+  reviews, deviations, and open issues for Phase 5.
