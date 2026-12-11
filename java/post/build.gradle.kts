@@ -5,10 +5,16 @@ import java.util.zip.ZipFile
 
 plugins {
     `java-library`
+    `maven-publish`
+    signing
 }
 
 group = "com.codeheadsystems"
-version = "0.1.0-SNAPSHOT"
+version = "0.2.0"
+
+// The repository URL in the published POM. Change it here when the project
+// moves (RELEASING.md lists every place that names it).
+val repositoryUrl = "https://github.com/wolpert/post"
 
 val registryFile = rootProject.layout.projectDirectory.file("../registry/post-registry.json")
 val vectorsDir = rootProject.layout.projectDirectory.dir("../vectors")
@@ -58,6 +64,34 @@ sourceSets.main {
     java.srcDir(generateRegistry)
 }
 
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+// Reproducible archives: the release workflow rebuilds the jars in its
+// publish job, where the signing key is, and publishes only if they are byte
+// for byte the jars it attested in the build job (ADR 0051).
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+// Every published jar carries the license.
+tasks.withType<Jar>().configureEach {
+    from(rootProject.layout.projectDirectory.file("../LICENSE")) {
+        into("META-INF")
+    }
+}
+
+tasks.javadoc {
+    val javadocOptions = options as StandardJavadocDocletOptions
+    javadocOptions.noTimestamp(true)
+    // Check HTML, syntax and references, but not missing comments: not every
+    // public member is documented yet.
+    javadocOptions.addBooleanOption("Xdoclint:all,-missing", true)
+}
+
 tasks.jar {
     manifest {
         attributes(
@@ -86,6 +120,64 @@ val verifyJarHasNoTestRandomness = tasks.register("verifyJarHasNoTestRandomness"
 
 tasks.check {
     dependsOn(verifyJarHasNoTestRandomness)
+}
+
+// Maven Central publication (ADR 0051). `publishMavenPublicationToStagingRepository`
+// writes a Maven repository layout to build/staging-repo, from which the release
+// workflow builds the Central Portal bundle. Nothing here uploads anything.
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+            pom {
+                name = "post"
+                description = "post: post-quantum envelope encryption. " +
+                    "Pre-1.0: the format may still change; do not protect real data with it."
+                url = repositoryUrl
+                licenses {
+                    license {
+                        name = "MIT"
+                        url = "https://spdx.org/licenses/MIT.html"
+                        distribution = "repo"
+                    }
+                }
+                developers {
+                    developer {
+                        name = "The post authors"
+                        url = repositoryUrl
+                    }
+                }
+                scm {
+                    url = repositoryUrl
+                    connection = "scm:git:$repositoryUrl.git"
+                    developerConnection = "scm:git:$repositoryUrl.git"
+                }
+                issueManagement {
+                    system = "GitHub"
+                    url = "$repositoryUrl/issues"
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = "staging"
+            url = uri(layout.buildDirectory.dir("staging-repo"))
+        }
+    }
+}
+
+// Signs the publication with an ASCII-armored PGP secret key passed as the
+// Gradle properties signingKey and signingPassword (in CI, the environment
+// variables ORG_GRADLE_PROJECT_signingKey and ORG_GRADLE_PROJECT_signingPassword
+// from the `release` environment's secrets). Without a key nothing is signed,
+// so local builds and the release workflow's build job need no secret.
+val signingKey = providers.gradleProperty("signingKey")
+if (signingKey.isPresent) {
+    signing {
+        useInMemoryPgpKeys(signingKey.get(), providers.gradleProperty("signingPassword").orNull)
+        sign(publishing.publications["maven"])
+    }
 }
 
 tasks.test {
