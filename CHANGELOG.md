@@ -14,7 +14,7 @@ workflow refuses to publish without a heading of that form.
 Versions: the libraries' `MAJOR.MINOR` is the specification version they
 implement (libraries 0.2.x implement specification 0.2).
 
-## 0.2.0 (Unreleased)
+## 0.2.0 (2026-12-12)
 
 The first published release: specification 0.2, registry 0.2.0, and the
 Java, Go and Rust libraries with the `post` command.
@@ -36,3 +36,21 @@ Java, Go and Rust libraries with the `post` command.
 - Release engineering: packages for Maven Central and crates.io, a Go
   module tag, `post` binaries, CycloneDX SBOMs and build provenance
   attestations (ADR 0051, ADR 0052).
+- Trial suites (ADR 0057): every registry entry has a tier, and trial
+  suites record their upstream revision, known-answer files and a review
+  date. Reader policies gain an allow-list (`allowSuite` in Java,
+  `allow_suite` in Rust) and an Optional-tier switch; no preset admits a
+  trial suite, and `allowExperimental` no longer admits one. Only test
+  builds write trial suites. The Java and Rust inspectors and
+  `post inspect` report a trial suite's tier, state, pinned revision and
+  review date. Named policies combine with `+`, for example
+  `require-signature+allow:S-0x0002`.
+- Signature suite S-0x0002, SLH-DSA-SHAKE-256s (FIPS 205), as a Proposed
+  trial suite in Java (Bouncy Castle) and Rust (`slh-dsa` 0.2.0): refused
+  by every policy that does not name it, and written only by test builds
+  (ADR 0059). Its vectors are in `vectors/trial/`. The Go library does not
+  implement it and refuses such objects.
+- Proposed, not implemented: a hybrid combiner for HQC and FrodoKEM, on
+  hold until published vectors exist (ADR 0055); size limits for large KEM
+  ciphertexts (ADR 0056); a signature list for two signatures in format 1
+  (ADR 0058).

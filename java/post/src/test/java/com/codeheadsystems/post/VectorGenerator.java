@@ -624,7 +624,7 @@ public final class VectorGenerator {
                         aliceStanza.enc().length, aliceStanza.enc(), 47, Arrays.copyOf(aliceStanza.sealedDek(), 47))))),
                 alice, "default", "format"));
         ByteArrayOutputStream unknownSig = new ByteArrayOutputStream();
-        Bytes.writeU16(unknownSig, 0xff01); // private use: never registered (0x0002 is S-0x0002 from 0.3)
+        Bytes.writeU16(unknownSig, 0xff01); // private use: never registered (0x0002 is now S-0x0002)
         Bytes.writeU8(unknownSig, keys.keyId("sam-s0001").length());
         unknownSig.writeBytes(keys.keyId("sam-s0001").raw());
         out.add(neg("neg-unknown-signature-suite", "Signature suite 0xff01 (private use) is not registered.",

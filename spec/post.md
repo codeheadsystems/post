@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 - **Format versions:** `format_major = 0`; `format_major = 1` as a test-only
   preview of 1.0 (section 5.12)
 - **Registry snapshot:** `registry/post-registry.json` version 0.2.0
-- **Date:** 2026-12-10
+- **Date:** 2026-12-12
 - **License:** MIT
 
 > **Status.** This is a pre-1.0 draft. Objects written under it use
@@ -1269,7 +1269,7 @@ regeneration.
   whose `alg` names a wrap suite the reader does not know is skipped, not
   fatal; every other defect still rejects the set (8.5; ADR 0053). No
   wire-format change.
-- **0.3 draft, trial branch (2026-12-12):** registry tiers and trial
+- **0.2, trial suites (2026-12-12):** registry tiers and trial
   metadata; the trial-suite policy settings `allowSuites` and `optionalTier`,
   the named policies `allow:<suite>`, `optional-tier` and
   `upgrade-source+optional-tier`; inspection of trial suites (7.3, 11.3,

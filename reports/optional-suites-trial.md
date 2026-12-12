@@ -196,9 +196,9 @@ signature suite.
 7. **The generated constants** carry the tier, upstream revision and review
    date, but not the KAT list (it is in the registry).
 8. **Versions.** `registry_version` and `spec_version` were not bumped, so
-   the existing vector files keep their headers. S-0x0002's history entry
-   says spec 0.3, and the spec's change log has a "0.3 draft, trial branch"
-   entry. A release would bump both.
+   the existing vector files keep their headers. The trial work was merged
+   before 0.2.0 shipped, so it is part of specification 0.2 and registry
+   0.2.0 (S-0x0002's history entry and the spec's change log say 0.2).
 9. **Rust API.** `Policy::named` (public) now parses `+` combinations and
    the `strict` and `cnsa` bases; in Java the same parsing lives in test
    code. Rust has one `allow_suite(impl Into<SuiteRef>)` method where Java

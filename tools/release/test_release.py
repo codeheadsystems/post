@@ -3,6 +3,7 @@
 """Tests for release.py. Run: python3 -m unittest discover -s tools/release"""
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -31,6 +32,13 @@ class ReleaseCheckTest(unittest.TestCase):
         self.saved_root, release.ROOT = release.ROOT, self.dir
         self.version = release.versions()["java"]
         self.notes = self.dir / "notes.md"
+        # Every test starts from an unreleased heading, whether or not the
+        # repository's changelog has been dated for the release yet.
+        path = self.dir / "CHANGELOG.md"
+        text, n = re.subn(rf"^## {re.escape(self.version)} \(.*\)$", f"## {self.version} (Unreleased)",
+                          path.read_text(), count=1, flags=re.MULTILINE)
+        self.assertEqual(n, 1, "CHANGELOG.md has no section for the current version")
+        path.write_text(text)
 
     def tearDown(self):
         release.ROOT = self.saved_root
