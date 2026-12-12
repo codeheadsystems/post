@@ -884,7 +884,11 @@ jobs:
     steps:
       - name: Create the go/ tag on the release commit (skipped if it is already there)
         run: |
-          existing=$(gh api "repos/$REPOSITORY/git/ref/tags/$GO_TAG" --jq .object.sha 2> /dev/null || true)
+          # matching-refs answers 200 with an empty list when the tag does not
+          # exist (git/ref answers 404, whose body would land in $existing);
+          # any other API error fails the step. Prefix match, so pick the exact ref.
+          existing=$(gh api "repos/$REPOSITORY/git/matching-refs/tags/$GO_TAG" \
+            --jq ".[] | select(.ref == \"refs/tags/$GO_TAG\") | .object.sha")
           if [ -z "$existing" ]; then
             gh api "repos/$REPOSITORY/git/refs" -f "ref=refs/tags/$GO_TAG" -f "sha=$GITHUB_SHA" > /dev/null
           elif [ "$existing" != "$GITHUB_SHA" ]; then
