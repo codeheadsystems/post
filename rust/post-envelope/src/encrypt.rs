@@ -15,7 +15,7 @@ use crate::keyschedule::{
 use crate::provider::KeyProvider;
 use crate::rng::Randomness;
 use crate::wire::{MAX_HEADER_LENGTH, MAX_RECIPIENTS, TAG_LENGTH, is_experimental_suite_id};
-use crate::{ContentSuite, FormatVersion, SignatureSuite, SuiteState, hpke_ops, mldsa_ops};
+use crate::{ContentSuite, FormatVersion, SignatureSuite, SuiteRef, SuiteState, hpke_ops};
 use sha2::{Digest, Sha384};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -34,15 +34,18 @@ pub(crate) struct WriterSwitches {
 }
 
 /// Writers produce only Active suites; test-only and experimental suites
-/// need the test-only switch (ADR 0027, ADR 0036).
+/// need the test-only switch (ADR 0027, ADR 0036). A trial suite (ADR 0057,
+/// ADR 0059) is written only with the test-only switch, and may be Proposed.
 pub(crate) fn check_writable(
-    id: u16,
-    state: SuiteState,
+    suite: SuiteRef,
     test_only: bool,
     switches: WriterSwitches,
 ) -> Result<(), ConfigError> {
-    if (state != SuiteState::Active && !switches.any_state)
-        || ((test_only || is_experimental_suite_id(id)) && !switches.test_only)
+    let state = suite.state();
+    let trial = suite.is_trial();
+    let state_ok = state == SuiteState::Active || (trial && state == SuiteState::Proposed);
+    if (!state_ok && !switches.any_state)
+        || ((test_only || trial || is_experimental_suite_id(suite.id())) && !switches.test_only)
     {
         return Err(ConfigError::SuiteNotWritable);
     }
@@ -99,7 +102,7 @@ pub(crate) fn resolve_recipients<P: KeyProvider + ?Sized>(
             return Err(ConfigError::KeyIdMismatch);
         }
         let suite = key.suite();
-        check_writable(suite.id(), suite.state(), suite.is_test_only(), switches)?;
+        check_writable(suite.into(), suite.is_test_only(), switches)?;
         if !hpke_ops::supports(suite) {
             return Err(ConfigError::SuiteNotWritable);
         }
@@ -137,7 +140,7 @@ pub(crate) fn resolve_signer<P: KeyProvider + ?Sized>(
         return Err(ConfigError::KeyIdMismatch);
     }
     let s = key.suite();
-    check_writable(s.id(), s.state(), s.is_test_only(), switches)?;
+    check_writable(s.into(), s.is_test_only(), switches)?;
     Ok(key)
 }
 
@@ -212,19 +215,15 @@ impl Signing {
         }
     }
 
-    /// `ML-DSA.Sign(sk, SHA-384(header) || SHA-384(body), ctx)`.
+    /// `Sign(sk, SHA-384(header) || SHA-384(body), ctx)` (spec section 6.7).
     pub(crate) fn sign(self, randomness: &mut Randomness) -> io::Result<Vec<u8>> {
         let mut message = Vec::with_capacity(96);
         message.extend_from_slice(&self.header_hash);
         message.extend_from_slice(&self.body_hash.finalize());
         let mut rng = randomness.signing();
-        mldsa_ops::sign(
-            self.key.signing_key(),
-            &message,
-            &signature_context(self.format_major),
-            &mut rng,
-        )
-        .ok_or_else(|| io::Error::other("post: signing failed"))
+        self.key
+            .sign(&message, &signature_context(self.format_major), &mut rng)
+            .ok_or_else(|| io::Error::other("post: signing failed"))
     }
 }
 
@@ -459,7 +458,7 @@ impl EncryptorBuilder {
         self
     }
 
-    /// Signs objects with this key (ML-DSA-87).
+    /// Signs objects with this key (spec section 6.7).
     pub fn signer(mut self, id: KeyId) -> Self {
         self.signer = Some(id);
         self
@@ -515,7 +514,7 @@ impl EncryptorBuilder {
     pub fn build<P: KeyProvider + ?Sized>(self, provider: &P) -> Result<Encryptor, ConfigError> {
         let cs = self.content_suite;
         check_format_writable(self.format, self.switches)?;
-        check_writable(cs.id(), cs.state(), cs.is_test_only(), self.switches)?;
+        check_writable(cs.into(), cs.is_test_only(), self.switches)?;
         if self.chunk_size_exp < cs.chunk_size_exp_min()
             || self.chunk_size_exp > cs.chunk_size_exp_max()
         {

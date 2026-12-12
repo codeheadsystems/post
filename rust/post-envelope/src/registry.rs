@@ -6,7 +6,7 @@
 
 //! Suite identifiers and parameters from the registry snapshot (spec section 11).
 
-use crate::SuiteState;
+use crate::{SuiteState, SuiteTier};
 
 /// The registry version this library was generated from.
 pub const REGISTRY_VERSION: &str = "0.2.0";
@@ -265,6 +265,36 @@ impl WrapSuite {
             WrapSuite::TestMlkem768P256Base => SuiteState::Withdrawn,
         }
     }
+
+    /// The tier (ADR 0057): core, optional or experimental.
+    pub const fn tier(self) -> SuiteTier {
+        match self {
+            WrapSuite::Mlkem1024P384Base => SuiteTier::Core,
+            WrapSuite::Mlkem1024P384Psk => SuiteTier::Core,
+            WrapSuite::Mlkem1024Base => SuiteTier::Core,
+            WrapSuite::TestMlkem768P256Base => SuiteTier::Core,
+        }
+    }
+
+    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    pub const fn upstream_revision(self) -> Option<&'static str> {
+        match self {
+            WrapSuite::Mlkem1024P384Base => None,
+            WrapSuite::Mlkem1024P384Psk => None,
+            WrapSuite::Mlkem1024Base => None,
+            WrapSuite::TestMlkem768P256Base => None,
+        }
+    }
+
+    /// When the entry was last reviewed against upstream, for trial suites.
+    pub const fn review_date(self) -> Option<&'static str> {
+        match self {
+            WrapSuite::Mlkem1024P384Base => None,
+            WrapSuite::Mlkem1024P384Psk => None,
+            WrapSuite::Mlkem1024Base => None,
+            WrapSuite::TestMlkem768P256Base => None,
+        }
+    }
 }
 
 /// A content suite: the body encryption and header MAC (spec sections 6.5 and 6.6).
@@ -394,6 +424,27 @@ impl ContentSuite {
             ContentSuite::Aes256GcmStream => SuiteState::Active,
         }
     }
+
+    /// The tier (ADR 0057): core, optional or experimental.
+    pub const fn tier(self) -> SuiteTier {
+        match self {
+            ContentSuite::Aes256GcmStream => SuiteTier::Core,
+        }
+    }
+
+    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    pub const fn upstream_revision(self) -> Option<&'static str> {
+        match self {
+            ContentSuite::Aes256GcmStream => None,
+        }
+    }
+
+    /// When the entry was last reviewed against upstream, for trial suites.
+    pub const fn review_date(self) -> Option<&'static str> {
+        match self {
+            ContentSuite::Aes256GcmStream => None,
+        }
+    }
 }
 
 /// A signature suite: optional sender signatures (spec sections 6.7 and 10).
@@ -499,6 +550,30 @@ impl SignatureSuite {
         match self {
             SignatureSuite::MlDsa87 => SuiteState::Active,
             SignatureSuite::SlhDsaShake256s => SuiteState::Proposed,
+        }
+    }
+
+    /// The tier (ADR 0057): core, optional or experimental.
+    pub const fn tier(self) -> SuiteTier {
+        match self {
+            SignatureSuite::MlDsa87 => SuiteTier::Core,
+            SignatureSuite::SlhDsaShake256s => SuiteTier::Core,
+        }
+    }
+
+    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    pub const fn upstream_revision(self) -> Option<&'static str> {
+        match self {
+            SignatureSuite::MlDsa87 => None,
+            SignatureSuite::SlhDsaShake256s => Some("FIPS 205 (2024-08-13), SLH-DSA-SHAKE-256s, pure, with context"),
+        }
+    }
+
+    /// When the entry was last reviewed against upstream, for trial suites.
+    pub const fn review_date(self) -> Option<&'static str> {
+        match self {
+            SignatureSuite::MlDsa87 => None,
+            SignatureSuite::SlhDsaShake256s => Some("2026-12-12"),
         }
     }
 }

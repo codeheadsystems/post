@@ -6,6 +6,7 @@
 use crate::chunk::ChunkCipher;
 use crate::error::{Error, Fail};
 use crate::header::{self, Header};
+use crate::hpke_ops;
 use crate::keys::{KeyId, SignerPublicKey};
 use crate::keyschedule::{
     body_key, header_key, header_mac_matches, object_context, sha384, signature_context,
@@ -14,7 +15,6 @@ use crate::keyschedule::{
 use crate::policy::Policy;
 use crate::provider::KeyProvider;
 use crate::wire::TAG_LENGTH;
-use crate::{hpke_ops, mldsa_ops};
 use sha2::{Digest, Sha384};
 use std::io::{self, Read};
 use zeroize::Zeroizing;
@@ -261,7 +261,7 @@ impl<R: Read> ObjectReader<R> {
                 message.extend_from_slice(&sha384(&self.header.raw));
                 message.extend_from_slice(&self.body_hash.clone().finalize());
                 let ctx = signature_context(self.header.format.major());
-                if !mldsa_ops::verify(pk.verifying_key(), &message, &ctx, footer) {
+                if !pk.verify(&message, &ctx, footer) {
                     return Err(Error::Authentication.into());
                 }
             }

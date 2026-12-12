@@ -6,7 +6,7 @@
 use crate::error::{Error, post_error};
 use crate::header;
 use crate::keys::KeyId;
-use crate::{ContentSuite, SignatureSuite, WrapSuite};
+use crate::{ContentSuite, SignatureSuite, SuiteRef, SuiteState, SuiteTier, WrapSuite};
 use std::io::{self, Read};
 
 /// A content-header extension as read.
@@ -41,6 +41,25 @@ pub struct SignatureInfo {
     pub key_id: KeyId,
 }
 
+/// A trial suite a header uses (ADR 0057, ADR 0059), with the registry
+/// metadata an operator needs (spec section 7.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrialSuiteInfo {
+    /// The suite; it displays as its reference, for example `S-0x0002`.
+    pub suite: SuiteRef,
+    /// The registry name.
+    pub name: &'static str,
+    /// The tier.
+    pub tier: SuiteTier,
+    /// The lifecycle state.
+    pub state: SuiteState,
+    /// The pinned upstream revision.
+    pub upstream_revision: &'static str,
+    /// When the registry entry was last reviewed against upstream.
+    pub review_date: &'static str,
+}
+
 /// What a header says. Nothing here is authenticated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,6 +80,38 @@ pub struct HeaderInfo {
     pub signature: Option<SignatureInfo>,
     /// The header length, magic through header MAC.
     pub header_length: usize,
+}
+
+impl HeaderInfo {
+    /// The trial suites this header uses, in the order content suite, wrap
+    /// suites (each once, in wire order), signature suite. Empty for objects
+    /// that use only released core suites.
+    pub fn trial_suites(&self) -> Vec<TrialSuiteInfo> {
+        let mut suites = vec![SuiteRef::Content(self.content_suite)];
+        for r in &self.recipients {
+            let w = SuiteRef::Wrap(r.wrap_suite);
+            if !suites.contains(&w) {
+                suites.push(w);
+            }
+        }
+        suites.extend(
+            self.signature
+                .as_ref()
+                .map(|s| SuiteRef::Signature(s.suite)),
+        );
+        suites
+            .into_iter()
+            .filter(|s| s.is_trial())
+            .map(|suite| TrialSuiteInfo {
+                suite,
+                name: suite.name(),
+                tier: suite.tier(),
+                state: suite.state(),
+                upstream_revision: suite.upstream_revision().unwrap_or(""),
+                review_date: suite.review_date().unwrap_or(""),
+            })
+            .collect()
+    }
 }
 
 /// Reads headers without keys (spec section 7.3). It rejects whatever the

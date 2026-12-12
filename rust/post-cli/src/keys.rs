@@ -199,7 +199,7 @@ fn unknown_suite_kid(jwk: &Json, i: usize, public_only: bool) -> Result<Option<K
 }
 
 /// `alg` of a signer JWK: the signature suite's registry name (`ML-DSA-87`,
-/// RFC 9964; spec section 8.4).
+/// RFC 9964, or `SLH-DSA-SHAKE-256s`; spec section 8.4).
 fn signature_suite_of(alg: &str) -> Option<SignatureSuite> {
     SignatureSuite::ALL
         .iter()

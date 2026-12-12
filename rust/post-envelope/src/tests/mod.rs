@@ -8,6 +8,7 @@
 mod api;
 mod provider_conformance;
 mod registry_drift;
+mod trial;
 mod upgrade_ops;
 mod vectors;
 
@@ -73,10 +74,29 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
+    /// `vectors/keys.json` and the trial keys of `vectors/trial/keys.json`
+    /// (spec section 15.3; their names do not repeat).
     pub(crate) fn load() -> Keys {
-        let f = load_json(repo().join("vectors/keys.json"));
         let mut keys = BTreeMap::new();
         let mut entries = BTreeMap::new();
+        for file in ["vectors/keys.json", "vectors/trial/keys.json"] {
+            Self::load_file(&load_json(repo().join(file)), &mut keys, &mut entries);
+        }
+        Keys { keys, entries }
+    }
+
+    fn load_file(
+        f: &Value,
+        keys: &mut BTreeMap<String, TestKey>,
+        entries: &mut BTreeMap<String, Value>,
+    ) {
+        let mut insert = |name: String, key: TestKey, e: &Value| {
+            assert!(
+                entries.insert(name.clone(), e.clone()).is_none(),
+                "key {name} defined twice"
+            );
+            keys.insert(name, key);
+        };
         for e in f["recipients"].as_array().expect("recipients") {
             let name = str_field(e, "name").to_string();
             let suite = WrapSuite::from_id(suite_id(e, "wrap_suite")).expect("known wrap suite");
@@ -95,8 +115,7 @@ impl Keys {
                 .get("psk")
                 .filter(|p| !p.is_null())
                 .map(|p| PreSharedKey::new(&hex_of(p)).expect("valid PSK"));
-            keys.insert(name.clone(), TestKey::Recipient(key, psk));
-            entries.insert(name, e.clone());
+            insert(name, TestKey::Recipient(key, psk), e);
         }
         for e in f["signers"].as_array().expect("signers") {
             let name = str_field(e, "name").to_string();
@@ -104,10 +123,8 @@ impl Keys {
                 .expect("known signature suite");
             let key = SignerPrivateKey::from_seed(suite, &hex_field(e, "private_seed"))
                 .expect("valid signer key");
-            keys.insert(name.clone(), TestKey::Signer(key));
-            entries.insert(name, e.clone());
+            insert(name, TestKey::Signer(key), e);
         }
-        Keys { keys, entries }
     }
 
     pub(crate) fn key_id(&self, name: &str) -> KeyId {

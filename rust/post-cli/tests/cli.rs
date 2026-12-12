@@ -1534,3 +1534,61 @@ fn a_closed_standard_error_does_not_change_the_exit_status() {
     assert_eq!(status(&out), 0);
     assert!(!out.stdout.is_empty());
 }
+
+/// One vector's object from a file under `/vectors`.
+fn vector_object(file: &str, id: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vectors")
+        .join(file);
+    let f: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("JSON");
+    let v = f
+        .as_object()
+        .and_then(|o| {
+            o.values()
+                .filter_map(Value::as_array)
+                .flatten()
+                .find(|v| v["id"] == id)
+        })
+        .unwrap_or_else(|| panic!("no vector {id}"));
+    let hex = v["object"].as_str().expect("object");
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+#[test]
+fn inspect_reports_trial_suites() {
+    let f = Fixture::new();
+    f.put(
+        "trial.post",
+        &vector_object("trial/s-0x0002.json", "trial-s0002-single-chunk"),
+    );
+    f.put(
+        "core.post",
+        &vector_object("kat.json", "kat-s0001-signed-multi-chunk"),
+    );
+    let out = f.post(&["inspect", "@trial.post", "@core.post"], b"");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["signature_suite"], "0x0002");
+    assert_eq!(
+        lines[0]["trial_suites"],
+        json!([{
+            "suite": "S-0x0002",
+            "name": "SLH-DSA-SHAKE-256s",
+            "tier": "core",
+            "state": "proposed",
+            "upstream_revision": "FIPS 205 (2024-08-13), SLH-DSA-SHAKE-256s, pure, with context",
+            "review_date": "2026-12-12",
+        }])
+    );
+    assert_eq!(lines[1]["signature_suite"], "0x0001");
+    assert!(lines[1].get("trial_suites").is_none(), "{}", lines[1]);
+}

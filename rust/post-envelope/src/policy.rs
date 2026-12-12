@@ -7,11 +7,13 @@ use crate::error::{ConfigError, Error};
 use crate::header::Header;
 use crate::wire::{MAX_RECIPIENTS, is_experimental_suite_id};
 use crate::{ContentSuite, SignatureSuite, WrapSuite};
+use std::fmt;
 
 /// A suite's lifecycle state (spec section 11.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SuiteState {
-    /// Test builds only; refused by readers.
+    /// Test builds only; refused by readers, except a trial suite the
+    /// policy admits (ADR 0057).
     Proposed,
     /// Written and read.
     Active,
@@ -21,6 +23,149 @@ pub enum SuiteState {
     Retired,
     /// Refused by readers; a source for priority upgrades.
     Withdrawn,
+}
+
+/// A suite's tier (ADR 0057).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SuiteTier {
+    /// Standard suites, and the core-tier experimental ID W-0x8001.
+    Core,
+    /// Pending a final standard: experimental IDs, admitted by
+    /// [`PolicyBuilder::optional_tier`] or by name.
+    Optional,
+    /// Admitted only by an allow-list entry that names the suite
+    /// ([`PolicyBuilder::allow_suite`]).
+    Experimental,
+}
+
+/// A reference to one registered suite of any kind, written `W-0x0001`,
+/// `C-0x0001` or `S-0x0002` (spec section 11.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SuiteRef {
+    /// A wrap suite.
+    Wrap(WrapSuite),
+    /// A content suite.
+    Content(ContentSuite),
+    /// A signature suite.
+    Signature(SignatureSuite),
+}
+
+impl From<WrapSuite> for SuiteRef {
+    fn from(s: WrapSuite) -> SuiteRef {
+        SuiteRef::Wrap(s)
+    }
+}
+
+impl From<ContentSuite> for SuiteRef {
+    fn from(s: ContentSuite) -> SuiteRef {
+        SuiteRef::Content(s)
+    }
+}
+
+impl From<SignatureSuite> for SuiteRef {
+    fn from(s: SignatureSuite) -> SuiteRef {
+        SuiteRef::Signature(s)
+    }
+}
+
+impl SuiteRef {
+    /// The suite named by a reference such as `S-0x0002`, if the registry
+    /// snapshot has it.
+    pub fn parse(reference: &str) -> Option<SuiteRef> {
+        let (kind, digits) = reference.split_at_checked(4)?;
+        if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let id = u16::from_str_radix(digits, 16).ok()?;
+        match kind {
+            "W-0x" => WrapSuite::from_id(id).map(SuiteRef::Wrap),
+            "C-0x" => ContentSuite::from_id(id).map(SuiteRef::Content),
+            "S-0x" => SignatureSuite::from_id(id).map(SuiteRef::Signature),
+            _ => None,
+        }
+    }
+
+    /// The registry ID.
+    pub const fn id(self) -> u16 {
+        match self {
+            SuiteRef::Wrap(s) => s.id(),
+            SuiteRef::Content(s) => s.id(),
+            SuiteRef::Signature(s) => s.id(),
+        }
+    }
+
+    /// The registry name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            SuiteRef::Wrap(s) => s.name(),
+            SuiteRef::Content(s) => s.name(),
+            SuiteRef::Signature(s) => s.name(),
+        }
+    }
+
+    /// The lifecycle state in this registry snapshot.
+    pub const fn state(self) -> SuiteState {
+        match self {
+            SuiteRef::Wrap(s) => s.state(),
+            SuiteRef::Content(s) => s.state(),
+            SuiteRef::Signature(s) => s.state(),
+        }
+    }
+
+    /// The NIST post-quantum security category.
+    pub const fn security_class(self) -> u8 {
+        match self {
+            SuiteRef::Wrap(s) => s.security_class(),
+            SuiteRef::Content(s) => s.security_class(),
+            SuiteRef::Signature(s) => s.security_class(),
+        }
+    }
+
+    /// The tier (ADR 0057).
+    pub const fn tier(self) -> SuiteTier {
+        match self {
+            SuiteRef::Wrap(s) => s.tier(),
+            SuiteRef::Content(s) => s.tier(),
+            SuiteRef::Signature(s) => s.tier(),
+        }
+    }
+
+    /// The pinned upstream revision, for trial suites.
+    pub const fn upstream_revision(self) -> Option<&'static str> {
+        match self {
+            SuiteRef::Wrap(s) => s.upstream_revision(),
+            SuiteRef::Content(s) => s.upstream_revision(),
+            SuiteRef::Signature(s) => s.upstream_revision(),
+        }
+    }
+
+    /// When the registry entry was last reviewed against upstream, for
+    /// trial suites.
+    pub const fn review_date(self) -> Option<&'static str> {
+        match self {
+            SuiteRef::Wrap(s) => s.review_date(),
+            SuiteRef::Content(s) => s.review_date(),
+            SuiteRef::Signature(s) => s.review_date(),
+        }
+    }
+
+    /// Whether this is a trial suite: its tier is not core, or it records an
+    /// upstream revision (ADR 0057, ADR 0059). Readers refuse trial suites
+    /// unless the policy admits them, and only test builds write them.
+    pub const fn is_trial(self) -> bool {
+        !matches!(self.tier(), SuiteTier::Core) || self.upstream_revision().is_some()
+    }
+}
+
+impl fmt::Display for SuiteRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self {
+            SuiteRef::Wrap(_) => 'W',
+            SuiteRef::Content(_) => 'C',
+            SuiteRef::Signature(_) => 'S',
+        };
+        write!(f, "{kind}-0x{:04x}", self.id())
+    }
 }
 
 impl SuiteState {
@@ -50,6 +195,8 @@ pub struct Policy {
     require_signature: bool,
     max_chunk_size_exp: u8,
     max_recipients: usize,
+    allowed_trial_suites: Vec<SuiteRef>,
+    optional_tier: bool,
 }
 
 impl Default for Policy {
@@ -72,6 +219,8 @@ impl Policy {
             require_signature: false,
             max_chunk_size_exp: 20,
             max_recipients: MAX_RECIPIENTS,
+            allowed_trial_suites: Vec::new(),
+            optional_tier: false,
         }
     }
 
@@ -109,8 +258,35 @@ impl Policy {
     }
 
     /// A named policy of spec section 15.2: `default`,
-    /// `allow-experimental`, `require-signature` or `upgrade-source`.
+    /// `allow-experimental`, `require-signature`, `upgrade-source`, `strict`
+    /// or `cnsa`, then any number of trial settings joined with `+`:
+    /// `allow:<suite>` (for example `allow:S-0x0002`) and `optional-tier`.
+    /// If the first part is a trial setting, the base is `default`, so
+    /// `allow:S-0x0002` and `require-signature+allow:S-0x0002` are both
+    /// names.
     pub fn named(name: &str) -> Option<Policy> {
+        let mut parts = name.split('+').peekable();
+        let first = *parts.peek()?;
+        let mut policy = if first == "optional-tier" || first.starts_with("allow:") {
+            Policy::defaults()
+        } else {
+            parts.next();
+            Policy::base(first)?
+        };
+        for part in parts {
+            if part == "optional-tier" {
+                policy.optional_tier = true;
+            } else {
+                let suite = SuiteRef::parse(part.strip_prefix("allow:")?)?;
+                if !policy.allowed_trial_suites.contains(&suite) {
+                    policy.allowed_trial_suites.push(suite);
+                }
+            }
+        }
+        Some(policy)
+    }
+
+    fn base(name: &str) -> Option<Policy> {
         Some(match name {
             "default" => Policy::defaults(),
             "allow-experimental" => Policy {
@@ -123,6 +299,8 @@ impl Policy {
                 ..Policy::defaults()
             },
             "upgrade-source" => Policy::upgrade_source(),
+            "strict" => Policy::strict(),
+            "cnsa" => Policy::cnsa(),
             _ => return None,
         })
     }
@@ -137,18 +315,29 @@ impl Policy {
         self.require_signature
     }
 
-    fn check_suite(
-        &self,
-        id: u16,
-        state: SuiteState,
-        class: u8,
-        listed: bool,
-    ) -> Result<(), Error> {
-        let experimental = is_experimental_suite_id(id);
-        if !listed
-            || self.allowed_states & state.bit() == 0
-            || (experimental && !self.allow_experimental)
-            || class < self.minimum_security_class
+    /// The state, experimental-range, minimum-class and allowed-set checks
+    /// (spec section 11.3). A trial suite ([`SuiteRef::is_trial`]) is refused
+    /// unless this policy names it, or, for the Optional tier, has the tier
+    /// switch on; once admitted it also passes in state Proposed and in the
+    /// experimental range. `allow_experimental` never admits a trial suite
+    /// (ADR 0057, ADR 0059).
+    fn check_suite(&self, suite: SuiteRef, listed: bool) -> Result<(), Error> {
+        if !listed || suite.security_class() < self.minimum_security_class {
+            return Err(Error::Policy);
+        }
+        let state = suite.state();
+        if suite.is_trial() {
+            let admitted = self.allowed_trial_suites.contains(&suite)
+                || (suite.tier() == SuiteTier::Optional && self.optional_tier);
+            if !admitted
+                || (state != SuiteState::Proposed && self.allowed_states & state.bit() == 0)
+            {
+                return Err(Error::Policy);
+            }
+            return Ok(());
+        }
+        if self.allowed_states & state.bit() == 0
+            || (is_experimental_suite_id(suite.id()) && !self.allow_experimental)
         {
             return Err(Error::Policy);
         }
@@ -164,9 +353,7 @@ impl Policy {
         }
         let c = header.content_suite;
         self.check_suite(
-            c.id(),
-            c.state(),
-            c.security_class(),
+            c.into(),
             self.content_suites.as_ref().is_none_or(|l| l.contains(&c)),
         )?;
         if header.chunk_size_exp > self.max_chunk_size_exp
@@ -178,9 +365,7 @@ impl Policy {
         for s in &header.stanzas {
             let w = s.wrap_suite;
             self.check_suite(
-                w.id(),
-                w.state(),
-                w.security_class(),
+                w.into(),
                 self.wrap_suites.as_ref().is_none_or(|l| l.contains(&w)),
             )?;
             if class.is_some_and(|c| c != w.security_class()) {
@@ -190,9 +375,7 @@ impl Policy {
         }
         match &header.signature {
             Some((s, _)) => self.check_suite(
-                s.id(),
-                s.state(),
-                s.security_class(),
+                (*s).into(),
                 self.signature_suites.as_ref().is_none_or(|l| l.contains(s)),
             ),
             None if self.require_signature => Err(Error::Policy),
@@ -212,9 +395,32 @@ impl PolicyBuilder {
         self
     }
 
-    /// Whether to accept experimental suite IDs (0x8000 to 0xfeff).
+    /// Whether to accept experimental suite IDs (0x8000 to 0xfeff) of the
+    /// core tier, such as W-0x8001. Trial suites need
+    /// [`PolicyBuilder::allow_suite`] or [`PolicyBuilder::optional_tier`]
+    /// instead (ADR 0057).
     pub fn allow_experimental(mut self, allow: bool) -> Self {
         self.0.allow_experimental = allow;
+        self
+    }
+
+    /// Admits one trial suite by name (ADR 0057's `allowSuites`): the only
+    /// way to admit an Experimental-tier suite or a Proposed core suite such
+    /// as S-0x0002. An admitted suite passes in state Proposed and in the
+    /// experimental range, but still needs the security class and the suite
+    /// lists. Has no effect on other suites.
+    pub fn allow_suite(mut self, suite: impl Into<SuiteRef>) -> Self {
+        let suite = suite.into();
+        if !self.0.allowed_trial_suites.contains(&suite) {
+            self.0.allowed_trial_suites.push(suite);
+        }
+        self
+    }
+
+    /// Admits every Optional-tier suite (ADR 0057). Never admits an
+    /// Experimental-tier suite or a core suite.
+    pub fn optional_tier(mut self, admit: bool) -> Self {
+        self.0.optional_tier = admit;
         self
     }
 

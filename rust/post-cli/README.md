@@ -205,8 +205,11 @@ store and does not remove them (see "Store layout").
 
 One line per file: format version, content suite, `object_id`, chunk size,
 extensions, wrap suites, recipients and signer (as `kid`s), and the header
-length; or `{"file":...,"error":"not a post object"}`. No keys are needed, and
-nothing printed is authenticated (spec section 7.3).
+length; for every trial suite the header uses (ADR 0057, ADR 0059),
+`trial_suites` lists its reference (`S-0x0002`), name, tier, state, upstream
+revision and review date. A file that is not an object prints
+`{"file":...,"error":"not a post object"}`. No keys are needed, and nothing
+printed is authenticated (spec section 7.3).
 
 ### `post upgrade plan` and `post upgrade run`
 

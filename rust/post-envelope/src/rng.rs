@@ -3,7 +3,7 @@
 
 //! Every random value the library uses comes through [`Randomness`]
 //! (ADR 0023): the DEK, `object_id`, HPKE encapsulation randomness and
-//! ML-DSA signing randomness.
+//! signing randomness (ML-DSA `rnd`, SLH-DSA `opt_rand`).
 //!
 //! Outside tests the only variant is the operating system's RNG. The
 //! scripted variant, which replays a vector's inputs, exists only under
@@ -103,7 +103,8 @@ impl Randomness {
         }
     }
 
-    /// The RNG for one ML-DSA signature (the 32-byte `rnd` of FIPS 204).
+    /// The RNG for one signature: the 32-byte `rnd` of FIPS 204 or `opt_rand`
+    /// of FIPS 205.
     pub(crate) fn signing(&mut self) -> DrawRng {
         match &mut self.kind {
             Kind::Os => DrawRng { kind: DrawKind::Os },

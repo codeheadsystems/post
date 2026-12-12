@@ -5,7 +5,8 @@
 //! (spec section 11.1): regenerate with `cargo run -p post-registry-gen`.
 
 use super::repo;
-use crate::{ContentSuite, SignatureSuite, WrapSuite, hpke_ops};
+use crate::rng::Randomness;
+use crate::{ContentSuite, SignatureSuite, SignerPrivateKey, WrapSuite, hpke_ops};
 
 #[test]
 fn generated_registry_is_up_to_date() {
@@ -41,11 +42,21 @@ fn every_registered_suite_is_implemented() {
         );
         assert_eq!((c.nonce_length(), c.max_chunks()), (12, 1 << 32));
     }
+    // Every signature suite has a provider: a key from a seed of the
+    // registered length has a public key and a signature of the registered
+    // lengths, and the signature verifies.
     for s in SignatureSuite::ALL {
+        let key = SignerPrivateKey::from_seed(*s, &vec![7; s.private_key_length()])
+            .unwrap_or_else(|e| panic!("{s:?}: {e}"));
         assert_eq!(
-            (s.public_key_length(), s.signature_length()),
-            (2592, 4627),
+            key.public_key().encoded().len(),
+            s.public_key_length(),
             "{s:?}"
         );
+        let sig = key
+            .sign(b"m", b"ctx", &mut Randomness::os().signing())
+            .expect("signs");
+        assert_eq!(sig.len(), s.signature_length(), "{s:?}");
+        assert!(key.public_key().verify(b"m", b"ctx", &sig), "{s:?}");
     }
 }

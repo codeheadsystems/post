@@ -186,6 +186,22 @@ fn inspect(files: &[String]) -> ExitCode {
                         .collect::<Vec<_>>()
                 );
                 v["signer"] = json!(info.signature.as_ref().map(|s| plan::kid(&s.key_id)));
+                let trial = info.trial_suites();
+                if !trial.is_empty() {
+                    v["trial_suites"] = json!(
+                        trial
+                            .iter()
+                            .map(|t| json!({
+                                "suite": t.suite.to_string(),
+                                "name": t.name,
+                                "tier": format!("{:?}", t.tier).to_lowercase(),
+                                "state": format!("{:?}", t.state).to_lowercase(),
+                                "upstream_revision": t.upstream_revision,
+                                "review_date": t.review_date,
+                            }))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 v
             }
             Err(why) => {

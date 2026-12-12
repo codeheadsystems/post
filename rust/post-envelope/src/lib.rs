@@ -60,6 +60,7 @@ mod provider;
 #[rustfmt::skip]
 pub mod registry;
 mod rng;
+mod slhdsa_ops;
 mod upgrade;
 mod util;
 pub mod wire;
@@ -67,11 +68,13 @@ pub mod wire;
 pub use decrypt::{DecryptingReader, Decryptor};
 pub use encrypt::{EncryptingWriter, Encryptor, EncryptorBuilder};
 pub use error::{ConfigError, Error};
-pub use inspect::{ExtensionInfo, HeaderInfo, Inspector, RecipientInfo, SignatureInfo};
+pub use inspect::{
+    ExtensionInfo, HeaderInfo, Inspector, RecipientInfo, SignatureInfo, TrialSuiteInfo,
+};
 pub use keys::{
     KeyId, PreSharedKey, RecipientPrivateKey, RecipientPublicKey, SignerPrivateKey, SignerPublicKey,
 };
-pub use policy::{Policy, PolicyBuilder, SuiteState};
+pub use policy::{Policy, PolicyBuilder, SuiteRef, SuiteState, SuiteTier};
 pub use provider::{KeyProvider, KeyProviderError, LocalKeyProvider, Lookup};
 pub use registry::{
     ContentSuite, FormatVersion, REGISTRY_VERSION, SPEC_VERSION, SignatureSuite, WrapSuite,

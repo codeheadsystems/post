@@ -5,8 +5,8 @@
 //! `tools/provider-vectors/data` (ADR 0034, as ADR 0022 does for Java):
 //! HPKE with post-quantum KEMs (draft-ietf-hpke-pq-05), the HPKE PSK key
 //! schedule (RFC 9180), PSK mode for post's KEMs (the three-implementation
-//! cross-check), ML-DSA-87 (NIST ACVP), and HKDF-SHA-384, HMAC-SHA-384 and
-//! AES-256-GCM (Wycheproof). A dependency upgrade lands only if this passes.
+//! cross-check), ML-DSA-87 and SLH-DSA-SHAKE-256s (NIST ACVP), and
+//! HKDF-SHA-384, HMAC-SHA-384 and AES-256-GCM (Wycheproof). A dependency upgrade lands only if this passes.
 
 use super::{hex_field, load_json, repo};
 use crate::rng::{DrawRng, Randomness};
@@ -247,6 +247,68 @@ fn mldsa87_acvp_vectors() {
         assert_eq!(ok, v["testPassed"].as_bool().expect("testPassed"));
     }
     assert_eq!((key_gen.len(), sig_gen.len(), sig_ver.len()), (3, 6, 6));
+}
+
+/// NIST ACVP SLH-DSA-SHAKE-256s (pure, external interface, with contexts),
+/// through the library's own key derivation, signing and verification:
+/// key generation from (SK.seed, SK.prf, PK.seed), deterministic and hedged
+/// signing, and verification with valid and invalid cases (ADR 0059).
+#[test]
+fn slhdsa_shake256s_acvp_vectors() {
+    use crate::{SignatureSuite, SignerPrivateKey, SignerPublicKey};
+    let suite = SignatureSuite::SlhDsaShake256s;
+    let f = data("slhdsa-shake-256s-acvp.json");
+    let key_gen = list(&f, "keyGen");
+    for v in key_gen {
+        let seed = [
+            hex_field(v, "skSeed"),
+            hex_field(v, "skPrf"),
+            hex_field(v, "pkSeed"),
+        ]
+        .concat();
+        let key = SignerPrivateKey::from_seed(suite, &seed).expect("96-byte seed");
+        assert_eq!(key.public_key().encoded(), hex_field(v, "pk"));
+        assert_eq!(seed, hex_field(v, "sk")[..96]);
+    }
+    let sig_gen = list(&f, "sigGen");
+    for v in sig_gen {
+        let sk = hex_field(v, "sk");
+        let key = SignerPrivateKey::from_seed(suite, &sk[..96]).expect("96-byte seed");
+        // FIPS 205: the deterministic variant's opt_rand is PK.seed.
+        let opt_rand = if v["deterministic"].as_bool().expect("deterministic") {
+            sk[64..96].to_vec()
+        } else {
+            hex_field(v, "additionalRandomness")
+        };
+        let mut rng = Randomness::scripted(vec![opt_rand], Vec::new()).signing();
+        let sig = key
+            .sign(&hex_field(v, "message"), &hex_field(v, "context"), &mut rng)
+            .expect("signs");
+        assert_eq!(sig, hex_field(v, "signature"));
+    }
+    let sig_ver = list(&f, "sigVer");
+    let (mut accepted, mut rejected) = (0, 0);
+    for v in sig_ver {
+        let pk = SignerPublicKey::from_bytes(suite, &hex_field(v, "pk")).expect("64-byte key");
+        let ok = pk.verify(
+            &hex_field(v, "message"),
+            &hex_field(v, "context"),
+            &hex_field(v, "signature"),
+        );
+        assert_eq!(
+            ok,
+            v["testPassed"].as_bool().expect("testPassed"),
+            "{}",
+            v["reason"]
+        );
+        if ok {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+    }
+    assert!(accepted > 0 && rejected > 0, "acceptances and rejections");
+    assert_eq!((key_gen.len(), sig_gen.len(), sig_ver.len()), (3, 6, 9));
 }
 
 #[test]

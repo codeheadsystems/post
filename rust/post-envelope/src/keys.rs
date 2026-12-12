@@ -6,12 +6,13 @@
 use crate::error::ConfigError;
 use crate::hpke_ops::{self, KemPrivateKey, KemPublicKey};
 use crate::keyschedule::{KIND_RECIPIENT, KIND_SIGNER, key_id};
-use crate::mldsa_ops;
-use crate::rng::Randomness;
+use crate::rng::{DrawRng, Randomness};
 use crate::util::hex;
 use crate::wire::{MAX_KEY_ID_LENGTH, MAX_PSK_IDENTIFIER_LENGTH, MIN_PSK_LENGTH};
 use crate::{SignatureSuite, WrapSuite};
+use crate::{mldsa_ops, slhdsa_ops};
 use ml_dsa::{ExpandedSigningKey, MlDsa87, VerifyingKey};
+use slh_dsa::Shake256s;
 use std::fmt;
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -286,53 +287,90 @@ impl fmt::Debug for PreSharedKey {
     }
 }
 
-fn check_signature_suite(suite: SignatureSuite) -> Result<(), ConfigError> {
-    // Every signature suite in the v0.1 registry is ML-DSA-87.
-    if suite.public_key_length() == mldsa_ops::PUBLIC_KEY_LENGTH
-        && suite.private_key_length() == mldsa_ops::SEED_LENGTH
-    {
-        Ok(())
-    } else {
-        Err(ConfigError::InvalidKey)
+/// The signing algorithm of a signature suite, or `None` if this library
+/// does not implement it.
+#[derive(Clone, Copy)]
+enum SignatureAlgorithm {
+    MlDsa87,
+    SlhDsaShake256s,
+}
+
+impl SignatureAlgorithm {
+    fn of(suite: SignatureSuite) -> Result<SignatureAlgorithm, ConfigError> {
+        let alg = match suite {
+            SignatureSuite::MlDsa87 => SignatureAlgorithm::MlDsa87,
+            SignatureSuite::SlhDsaShake256s => SignatureAlgorithm::SlhDsaShake256s,
+            #[allow(unreachable_patterns)] // the registry enum is non_exhaustive
+            _ => return Err(ConfigError::InvalidKey),
+        };
+        let (public, seed) = match alg {
+            SignatureAlgorithm::MlDsa87 => (mldsa_ops::PUBLIC_KEY_LENGTH, mldsa_ops::SEED_LENGTH),
+            SignatureAlgorithm::SlhDsaShake256s => {
+                (slhdsa_ops::PUBLIC_KEY_LENGTH, slhdsa_ops::SEED_LENGTH)
+            }
+        };
+        // The registry and the provider must agree on the key sizes.
+        if suite.public_key_length() == public && suite.private_key_length() == seed {
+            Ok(alg)
+        } else {
+            Err(ConfigError::InvalidKey)
+        }
     }
+}
+
+/// A decoded verification key.
+enum Verifier {
+    MlDsa87(Box<VerifyingKey<MlDsa87>>),
+    SlhDsaShake256s(slh_dsa::VerifyingKey<Shake256s>),
+}
+
+/// An expanded signing key. Both providers erase their secret parts on drop.
+enum Signer {
+    MlDsa87(Box<ExpandedSigningKey<MlDsa87>>),
+    SlhDsaShake256s(Box<slh_dsa::SigningKey<Shake256s>>),
 }
 
 struct SignerPublicInner {
     suite: SignatureSuite,
     encoded: Vec<u8>,
     key_id: KeyId,
-    vk: VerifyingKey<MlDsa87>,
+    verifier: Verifier,
 }
 
-/// A signer's verification key: the raw encoded ML-DSA-87 public key.
+/// A signer's verification key: the raw encoded public key of its signature
+/// suite (spec section 8.1).
 #[derive(Clone)]
 pub struct SignerPublicKey(Arc<SignerPublicInner>);
 
 impl SignerPublicKey {
-    /// A verification key from its encoding (2592 bytes for ML-DSA-87).
+    /// A verification key from its encoding (2592 bytes for ML-DSA-87, 64
+    /// for SLH-DSA-SHAKE-256s).
     pub fn from_bytes(
         suite: SignatureSuite,
         encoded: &[u8],
     ) -> Result<SignerPublicKey, ConfigError> {
-        check_signature_suite(suite)?;
+        let alg = SignatureAlgorithm::of(suite)?;
         if encoded.len() != suite.public_key_length() {
             return Err(ConfigError::InvalidKey);
         }
-        let vk = mldsa_ops::verifying_key(encoded).ok_or(ConfigError::InvalidKey)?;
-        Ok(Self::build(suite, encoded.to_vec(), vk))
+        let verifier = match alg {
+            SignatureAlgorithm::MlDsa87 => Verifier::MlDsa87(Box::new(
+                mldsa_ops::verifying_key(encoded).ok_or(ConfigError::InvalidKey)?,
+            )),
+            SignatureAlgorithm::SlhDsaShake256s => Verifier::SlhDsaShake256s(
+                slhdsa_ops::verifying_key(encoded).ok_or(ConfigError::InvalidKey)?,
+            ),
+        };
+        Ok(Self::build(suite, encoded.to_vec(), verifier))
     }
 
-    fn build(
-        suite: SignatureSuite,
-        encoded: Vec<u8>,
-        vk: VerifyingKey<MlDsa87>,
-    ) -> SignerPublicKey {
+    fn build(suite: SignatureSuite, encoded: Vec<u8>, verifier: Verifier) -> SignerPublicKey {
         let key_id = KeyId(key_id(KIND_SIGNER, suite.id(), &encoded, &[]).into());
         SignerPublicKey(Arc::new(SignerPublicInner {
             suite,
             encoded,
             key_id,
-            vk,
+            verifier,
         }))
     }
 
@@ -351,8 +389,13 @@ impl SignerPublicKey {
         &self.0.key_id
     }
 
-    pub(crate) fn verifying_key(&self) -> &VerifyingKey<MlDsa87> {
-        &self.0.vk
+    /// Verifies `signature` over `message` with context `ctx` (spec section
+    /// 6.7); any malformed signature is `false`.
+    pub(crate) fn verify(&self, message: &[u8], ctx: &[u8], signature: &[u8]) -> bool {
+        match &self.0.verifier {
+            Verifier::MlDsa87(vk) => mldsa_ops::verify(vk, message, ctx, signature),
+            Verifier::SlhDsaShake256s(vk) => slhdsa_ops::verify(vk, message, ctx, signature),
+        }
     }
 }
 
@@ -366,41 +409,59 @@ impl fmt::Debug for SignerPublicKey {
 }
 
 struct SignerPrivateInner {
-    seed: Zeroizing<[u8; mldsa_ops::SEED_LENGTH]>,
-    sk: ExpandedSigningKey<MlDsa87>,
+    seed: Zeroizing<Vec<u8>>,
+    signer: Signer,
     public: SignerPublicKey,
 }
 
-/// A signing key: the 32-byte ML-DSA seed `xi` (FIPS 204). Cloning shares
-/// the key; it is zeroized when the last clone is dropped.
+/// A signing key: the private key seed of its signature suite (spec section
+/// 8.1): the 32-byte ML-DSA seed `xi` (FIPS 204), or the 96-byte
+/// `SK.seed || SK.prf || PK.seed` of SLH-DSA (FIPS 205). Cloning shares the
+/// key; it is zeroized when the last clone is dropped.
 #[derive(Clone)]
 pub struct SignerPrivateKey(Arc<SignerPrivateInner>);
 
 impl SignerPrivateKey {
-    /// A signing key from its 32-byte seed.
+    /// A signing key from its seed; the public key is derived from it.
     pub fn from_seed(suite: SignatureSuite, seed: &[u8]) -> Result<SignerPrivateKey, ConfigError> {
-        check_signature_suite(suite)?;
-        if seed.len() != mldsa_ops::SEED_LENGTH {
+        let alg = SignatureAlgorithm::of(suite)?;
+        if seed.len() != suite.private_key_length() {
             return Err(ConfigError::InvalidKey);
         }
-        let mut copy = Zeroizing::new([0u8; mldsa_ops::SEED_LENGTH]);
-        copy.copy_from_slice(seed);
-        let seed = copy;
-        let sk = mldsa_ops::signing_key(&seed);
-        let encoded = mldsa_ops::public_key_bytes(&sk);
-        let public = SignerPublicKey::build(suite, encoded, sk.verifying_key());
+        let (signer, verifier, encoded) = match alg {
+            SignatureAlgorithm::MlDsa87 => {
+                let mut xi = Zeroizing::new([0u8; mldsa_ops::SEED_LENGTH]);
+                xi.copy_from_slice(seed);
+                let sk = mldsa_ops::signing_key(&xi);
+                let encoded = mldsa_ops::public_key_bytes(&sk);
+                let vk = Verifier::MlDsa87(Box::new(sk.verifying_key()));
+                (Signer::MlDsa87(Box::new(sk)), vk, encoded)
+            }
+            SignatureAlgorithm::SlhDsaShake256s => {
+                let mut s = Zeroizing::new([0u8; slhdsa_ops::SEED_LENGTH]);
+                s.copy_from_slice(seed);
+                let sk = slhdsa_ops::signing_key(&s);
+                let encoded = slhdsa_ops::public_key_bytes(&sk);
+                let vk = Verifier::SlhDsaShake256s(
+                    slhdsa_ops::verifying_key(&encoded).ok_or(ConfigError::InvalidKey)?,
+                );
+                (Signer::SlhDsaShake256s(Box::new(sk)), vk, encoded)
+            }
+        };
+        let public = SignerPublicKey::build(suite, encoded, verifier);
         Ok(SignerPrivateKey(Arc::new(SignerPrivateInner {
-            seed,
-            sk,
+            seed: Zeroizing::new(seed.to_vec()),
+            signer,
             public,
         })))
     }
 
     /// A new random signing key.
     pub fn generate(suite: SignatureSuite) -> Result<SignerPrivateKey, ConfigError> {
-        let mut seed = Zeroizing::new([0u8; mldsa_ops::SEED_LENGTH]);
-        Randomness::os().fill(seed.as_mut());
-        Self::from_seed(suite, seed.as_ref())
+        SignatureAlgorithm::of(suite)?;
+        let mut seed = Zeroizing::new(vec![0u8; suite.private_key_length()]);
+        Randomness::os().fill(&mut seed);
+        Self::from_seed(suite, &seed)
     }
 
     /// The signature suite.
@@ -418,13 +479,19 @@ impl SignerPrivateKey {
         self.0.public.key_id()
     }
 
-    /// The 32-byte seed. This is secret key material.
+    /// The private key seed. This is secret key material.
     pub fn seed(&self) -> &[u8] {
-        self.0.seed.as_ref()
+        &self.0.seed
     }
 
-    pub(crate) fn signing_key(&self) -> &ExpandedSigningKey<MlDsa87> {
-        &self.0.sk
+    /// Signs `message` with context `ctx` (spec section 6.7), drawing the
+    /// 32-byte signing randomness (`rnd` of FIPS 204, `opt_rand` of FIPS
+    /// 205) from `rng`.
+    pub(crate) fn sign(&self, message: &[u8], ctx: &[u8], rng: &mut DrawRng) -> Option<Vec<u8>> {
+        match &self.0.signer {
+            Signer::MlDsa87(sk) => mldsa_ops::sign(sk, message, ctx, rng),
+            Signer::SlhDsaShake256s(sk) => slhdsa_ops::sign(sk, message, ctx, rng),
+        }
     }
 }
 

@@ -20,6 +20,7 @@ categories = ["cryptography"]
 [dependencies]
 hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "mlkem", "nistp", "aes", "hkdfsha2"] }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"] }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 hkdf = { version = "=0.13.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }

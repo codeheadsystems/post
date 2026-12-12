@@ -95,6 +95,62 @@ fn mode(s: &str, what: &str) -> Result<bool, String> {
     }
 }
 
+/// The tier and trial metadata of a suite (ADR 0057, ADR 0059), as the
+/// values of `tier()`, `upstream_revision()` and `review_date()`. Suites whose
+/// tier is not core, and every Proposed suite, must record `upstream`, `kats`
+/// and `review_date`.
+fn trial(o: &Obj, what: &str) -> Result<[String; 3], String> {
+    let tier = match string(o, "tier", what)? {
+        "core" => "SuiteTier::Core",
+        "optional" => "SuiteTier::Optional",
+        "experimental" => "SuiteTier::Experimental",
+        t => return Err(format!("{what}: unknown tier `{t}`")),
+    };
+    let needs = tier != "SuiteTier::Core" || string(o, "state", what)? == "proposed";
+    if !needs && o.get("upstream").is_none() {
+        return Ok([tier.to_string(), "None".into(), "None".into()]);
+    }
+    let upstream = obj(field(o, "upstream", what)?, what)?;
+    let revision = string(upstream, "revision", what)?;
+    string(upstream, "name", what)?;
+    string(upstream, "url", what)?;
+    let kats = array(o, "kats", what)?;
+    if kats.is_empty() {
+        return Err(format!("{what}: `kats` must not be empty"));
+    }
+    for k in kats {
+        let k = obj(k, what)?;
+        string(k, "name", what)?;
+        string(k, "url", what)?;
+        let sha = string(k, "sha256", what)?;
+        if sha.len() != 64
+            || !sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(format!("{what}: bad KAT SHA-256 `{sha}`"));
+        }
+    }
+    let review_date = string(o, "review_date", what)?;
+    let b = review_date.as_bytes();
+    let date = b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    if !date {
+        return Err(format!("{what}: bad review_date `{review_date}`"));
+    }
+    Ok([
+        tier.to_string(),
+        format!("Some({revision:?})"),
+        format!("Some({review_date:?})"),
+    ])
+}
+
 /// Doc comment text: the registry notes, wrapped at about 76 columns.
 fn doc(out: &mut String, indent: &str, text: &str) {
     let mut line = String::new();
@@ -347,7 +403,7 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
     out.push_str(
         "//! Suite identifiers and parameters from the registry snapshot (spec section 11).\n\n",
     );
-    out.push_str("use crate::SuiteState;\n\n");
+    out.push_str("use crate::{SuiteState, SuiteTier};\n\n");
     out.push_str("/// The registry version this library was generated from.\n");
     let _ = writeln!(
         out,
@@ -384,6 +440,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "is_default",
         "is_test_only",
         "state",
+        "tier",
+        "upstream_revision",
+        "review_date",
     ];
     let mut cols: Vec<Vec<String>> = vec![Vec::new(); names.len()];
     for w in array(root, "wrap_suites", "registry")? {
@@ -407,6 +466,7 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
             boolean(w, "test_only", &what)?.to_string(),
             state(string(w, "state", &what)?, &what)?.to_string(),
         ];
+        let row = row.into_iter().chain(trial(w, &what)?);
         for (c, v) in cols.iter_mut().zip(row) {
             c.push(v);
         }
@@ -426,6 +486,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether this is the default wrap suite.",
         "Whether the suite may only be written by test builds (ADR 0027).",
         "The lifecycle state in this registry snapshot.",
+        "The tier (ADR 0057): core, optional or experimental.",
+        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
+        "When the entry was last reviewed against upstream, for trial suites.",
     ];
     let types = [
         "u16",
@@ -440,6 +503,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "bool",
         "bool",
         "SuiteState",
+        "SuiteTier",
+        "Option<&'static str>",
+        "Option<&'static str>",
     ];
     let accessors: Vec<Accessor> = (0..names.len())
         .map(|i| Accessor {
@@ -474,6 +540,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "is_default",
         "is_test_only",
         "state",
+        "tier",
+        "upstream_revision",
+        "review_date",
     ];
     let keys = [
         "dek_length",
@@ -501,6 +570,7 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         row.push(boolean(c, "default", &what)?.to_string());
         row.push(boolean(c, "test_only", &what)?.to_string());
         row.push(state(string(c, "state", &what)?, &what)?.to_string());
+        row.extend(trial(c, &what)?);
         for (col, v) in cols.iter_mut().zip(row) {
             col.push(v);
         }
@@ -521,6 +591,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether this is the default content suite.",
         "Whether the suite may only be written by test builds.",
         "The lifecycle state in this registry snapshot.",
+        "The tier (ADR 0057): core, optional or experimental.",
+        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
+        "When the entry was last reviewed against upstream, for trial suites.",
     ];
     let types = [
         "usize",
@@ -536,6 +609,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "bool",
         "bool",
         "SuiteState",
+        "SuiteTier",
+        "Option<&'static str>",
+        "Option<&'static str>",
     ];
     let accessors: Vec<Accessor> = (0..names.len())
         .map(|i| Accessor {
@@ -564,6 +640,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "is_default",
         "is_test_only",
         "state",
+        "tier",
+        "upstream_revision",
+        "review_date",
     ];
     let mut cols: Vec<Vec<String>> = vec![Vec::new(); names.len()];
     for s in array(root, "signature_suites", "registry")? {
@@ -581,6 +660,7 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
             boolean(s, "test_only", &what)?.to_string(),
             state(string(s, "state", &what)?, &what)?.to_string(),
         ];
+        let row = row.into_iter().chain(trial(s, &what)?);
         for (col, v) in cols.iter_mut().zip(row) {
             col.push(v);
         }
@@ -595,6 +675,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether this is the default signature suite.",
         "Whether the suite may only be written by test builds.",
         "The lifecycle state in this registry snapshot.",
+        "The tier (ADR 0057): core, optional or experimental.",
+        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
+        "When the entry was last reviewed against upstream, for trial suites.",
     ];
     let types = [
         "usize",
@@ -604,6 +687,9 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "bool",
         "bool",
         "SuiteState",
+        "SuiteTier",
+        "Option<&'static str>",
+        "Option<&'static str>",
     ];
     let accessors: Vec<Accessor> = (0..names.len())
         .map(|i| Accessor {
@@ -662,4 +748,85 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         out.push_str("];\n");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trial;
+    use serde_json::{Value, json};
+
+    fn suite(extra: Value) -> super::Obj {
+        let mut o = json!({ "name": "X", "state": "active", "tier": "core" });
+        for (k, v) in extra.as_object().expect("object") {
+            o[k] = v.clone();
+        }
+        o.as_object().expect("object").clone()
+    }
+
+    fn metadata() -> Value {
+        json!({
+            "upstream": { "name": "FIPS 205", "revision": "r1", "url": "https://example.org" },
+            "kats": [{ "name": "k", "url": "https://example.org/k", "sha256": "0".repeat(64) }],
+            "review_date": "2026-12-12",
+        })
+    }
+
+    fn with(mut base: Value, extra: Value) -> Value {
+        for (k, v) in extra.as_object().expect("object") {
+            base[k] = v.clone();
+        }
+        base
+    }
+
+    #[test]
+    fn core_active_suites_need_no_trial_metadata() {
+        assert_eq!(
+            trial(&suite(json!({})), "s").expect("ok"),
+            ["SuiteTier::Core", "None", "None"]
+        );
+    }
+
+    #[test]
+    fn trial_suites_carry_their_metadata() {
+        for extra in [
+            json!({ "tier": "optional" }),
+            json!({ "tier": "experimental" }),
+            json!({ "state": "proposed" }),
+            json!({}),
+        ] {
+            let got = trial(&suite(with(metadata(), extra.clone())), "s").expect("ok");
+            assert_eq!(got[1], "Some(\"r1\")", "{extra}");
+            assert_eq!(got[2], "Some(\"2026-12-12\")", "{extra}");
+        }
+    }
+
+    #[test]
+    fn trial_suites_without_valid_metadata_are_refused() {
+        for extra in [
+            json!({ "tier": "optional" }),
+            json!({ "tier": "experimental" }),
+            json!({ "state": "proposed" }),
+        ] {
+            assert!(trial(&suite(extra.clone()), "s").is_err(), "{extra}");
+        }
+        let bad = [
+            json!({ "tier": "gold" }),
+            json!({ "tier": 1 }),
+            json!({ "kats": [] }),
+            json!({ "kats": [{ "name": "k", "url": "u", "sha256": "ABC" }] }),
+            json!({ "kats": [{ "name": "k", "url": "u", "sha256": "A".repeat(64) }] }),
+            json!({ "kats": [{ "name": "k", "sha256": "0".repeat(64) }] }),
+            json!({ "review_date": "2026-12-1" }),
+            json!({ "review_date": "2026/12/12" }),
+            json!({ "upstream": { "name": "n", "url": "u" } }),
+            json!({ "upstream": { "revision": "r", "url": "u" } }),
+        ];
+        for extra in bad {
+            let s = suite(with(
+                with(metadata(), json!({ "state": "proposed" })),
+                extra.clone(),
+            ));
+            assert!(trial(&s, "s").is_err(), "{extra}");
+        }
+    }
 }

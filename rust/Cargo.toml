@@ -19,3 +19,9 @@ debug = false
 # decapsulate thousands of times. Optimise dependencies in dev and test builds.
 [profile.dev.package."*"]
 opt-level = 2
+
+# slh-dsa is generic over its parameter sets, so its code is instantiated in
+# post-envelope and built with post-envelope's settings: unoptimised, one
+# SLH-DSA-SHAKE-256s signature takes over a minute.
+[profile.dev.package.post-envelope]
+opt-level = 1
