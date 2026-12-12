@@ -5,9 +5,9 @@ package com.codeheadsystems.post;
 
 import java.security.SecureRandom;
 import javax.security.auth.Destroyable;
-import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters;
+import org.bouncycastle.crypto.params.AsymmetricKeyParameter;
 
-/** A signer's private key: the 32-byte ML-DSA seed. Destroy it when done. */
+/** A signer's private key: its seed (spec section 8.1). Destroy it when done. */
 public final class SignerPrivateKey implements Destroyable {
 
     private final SignatureSuite suite;
@@ -20,8 +20,8 @@ public final class SignerPrivateKey implements Destroyable {
         this.suite = suite;
         this.seed = seed;
         try {
-            MLDSAPrivateKeyParameters sk = MlDsaOps.privateKey(suite, seed);
-            this.publicKey = SignerPublicKey.of(suite, sk.getPublicKeyParameters().getEncoded());
+            AsymmetricKeyParameter sk = SignatureOps.privateKey(suite, seed);
+            this.publicKey = SignerPublicKey.of(suite, SignatureOps.publicKeyOf(sk));
         } catch (RuntimeException e) {
             Bytes.zero(seed);
             throw e;
@@ -72,9 +72,10 @@ public final class SignerPrivateKey implements Destroyable {
         return seed.clone();
     }
 
-    MLDSAPrivateKeyParameters parameter() {
+    /** A freshly expanded private key; the caller erases it. */
+    AsymmetricKeyParameter parameter() {
         checkNotDestroyed();
-        return MlDsaOps.privateKey(suite, seed);
+        return SignatureOps.privateKey(suite, seed);
     }
 
     private void checkNotDestroyed() {

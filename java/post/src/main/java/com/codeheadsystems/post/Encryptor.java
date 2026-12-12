@@ -45,8 +45,8 @@ public final class Encryptor {
         this.gate = b.gate;
         this.extensions = List.copyOf(b.extensions);
         Writing.checkWritable(format, gate);
-        Writing.checkWritable(contentSuite.id(), contentSuite.state(), contentSuite.isTestOnly(), gate,
-                contentSuite.registryName());
+        Writing.checkWritable(contentSuite.id(), contentSuite.state(), contentSuite.isTestOnly(),
+                Writing.isTrial(contentSuite.tier(), contentSuite.upstreamRevision()), gate, contentSuite.registryName());
         if (chunkSizeExp < contentSuite.chunkSizeExpMin() || chunkSizeExp > contentSuite.chunkSizeExpMax()) {
             throw new IllegalArgumentException("chunk size exponent must be "
                     + contentSuite.chunkSizeExpMin() + " to " + contentSuite.chunkSizeExpMax());

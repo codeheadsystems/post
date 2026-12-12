@@ -105,7 +105,7 @@ type registry struct {
 
 var (
 	id16Pattern    = regexp.MustCompile(`^0x[0-9a-f]{4}$`)
-	namePattern    = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]*$`)
+	namePattern    = regexp.MustCompile(`^[A-Z0-9][A-Za-z0-9-]*$`)
 	semverPattern  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 	specVerPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 	states         = map[string]string{

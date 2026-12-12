@@ -485,10 +485,10 @@ public final class VectorGenerator {
                         aliceStanza.enc().length, aliceStanza.enc(), 47, Arrays.copyOf(aliceStanza.sealedDek(), 47))))),
                 alice, "default", "format"));
         ByteArrayOutputStream unknownSig = new ByteArrayOutputStream();
-        Bytes.writeU16(unknownSig, 0x0002);
+        Bytes.writeU16(unknownSig, 0xff01); // private use: never registered (0x0002 is S-0x0002 from 0.3)
         Bytes.writeU8(unknownSig, keys.keyId("sam-s0001").length());
         unknownSig.writeBytes(keys.keyId("sam-s0001").raw());
-        out.add(neg("neg-unknown-signature-suite", "Signature suite 0x0002 is not registered.",
+        out.add(neg("neg-unknown-signature-suite", "Signature suite 0xff01 (private use) is not registered.",
                 withHeader(base, header(bh.preamble(), bh.contentHeader(), 1, List.of(rawStanza(aliceStanza)),
                         unknownSig.toByteArray(), base.dek(), base.objectId(), 0)), alice, "default", "format"));
         out.add(neg("neg-empty-signer-key-id", "A signature declaration for ML-DSA-87 with signer_key_id_length 0.",
@@ -681,7 +681,7 @@ public final class VectorGenerator {
             int footer = h.signatureSuite().signatureLength();
             byte[] body = Arrays.copyOfRange(t, h.bytes().length, t.length - footer);
             byte[] message = Bytes.concat(KeySchedule.sha384(h.bytes()), KeySchedule.sha384(body));
-            byte[] wrong = MlDsaOps.sign(keys.signer("sam-s0001").key().parameter(), Wire.signatureContext(0), message,
+            byte[] wrong = SignatureOps.sign(keys.signer("sam-s0001").key(), Wire.signatureContext(0), message,
                     ScriptedRandomSource.generating("neg-old-context/sign").secureRandom());
             return Bytes.concat(Arrays.copyOf(t, t.length - footer), wrong);
         } catch (IOException e) {

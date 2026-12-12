@@ -243,7 +243,7 @@ final class ObjectReader implements AutoCloseable {
                 byte[] body = new byte[bodyDigest.getDigestSize()];
                 bodyDigest.doFinal(body, 0);
                 byte[] message = Bytes.concat(KeySchedule.sha384(header.bytes()), body);
-                if (!MlDsaOps.verify(verificationKey.parameter(), Wire.signatureContext(header.formatMajor()),
+                if (!SignatureOps.verify(verificationKey, Wire.signatureContext(header.formatMajor()),
                         message, footer)) {
                     Bytes.zero(plaintext);
                     throw Fail.authentication();

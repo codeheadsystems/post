@@ -63,6 +63,7 @@
       "default": true,
       "test_only": false,
       "state": "active",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -102,6 +103,7 @@
       "default": false,
       "test_only": false,
       "state": "active",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -140,6 +142,7 @@
       "default": false,
       "test_only": false,
       "state": "active",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -179,6 +182,7 @@
       "default": false,
       "test_only": true,
       "state": "withdrawn",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -231,6 +235,7 @@
       "default": true,
       "test_only": false,
       "state": "active",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -267,6 +272,7 @@
       "default": true,
       "test_only": false,
       "state": "active",
+      "tier": "core",
       "history": [
         {
           "state": "active",
@@ -286,6 +292,58 @@
         "vectors/negative.json"
       ],
       "notes": "Pure ML-DSA-87 with a context string, as a footer over the header and body (ADR 0025). Private keys are the 32-byte seed."
+    },
+    {
+      "id": "0x0002",
+      "name": "SLH-DSA-SHAKE-256s",
+      "algorithm": "SLH-DSA-SHAKE-256s",
+      "public_key_length": 64,
+      "private_key_length": 96,
+      "signature_length": 29792,
+      "security_class": 5,
+      "default": false,
+      "test_only": false,
+      "state": "proposed",
+      "tier": "core",
+      "upstream": {
+        "name": "FIPS 205",
+        "revision": "FIPS 205 (2024-08-13), SLH-DSA-SHAKE-256s, pure, with context",
+        "url": "https://doi.org/10.6028/NIST.FIPS.205"
+      },
+      "kats": [
+        {
+          "name": "NIST ACVP SLH-DSA-keyGen-FIPS205 (group 10)",
+          "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-keyGen-FIPS205/internalProjection.json",
+          "sha256": "37e3005b8c9592ea602157e46eb7d9cd17d95455b9c5fc0c1a1a4726609c8592"
+        },
+        {
+          "name": "NIST ACVP SLH-DSA-sigGen-FIPS205 (groups 29 and 65)",
+          "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-sigGen-FIPS205/internalProjection.json",
+          "sha256": "88ebee9d9aa95a38cd4ecf6c0bb63668782c3af9a931acbcd6364f86e6693347"
+        },
+        {
+          "name": "NIST ACVP SLH-DSA-sigVer-FIPS205 (group 29)",
+          "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json",
+          "sha256": "fc63f0985992bad1e68d24a74b3eec2b82199b4a94b06ba7195b61c44ec092d0"
+        }
+      ],
+      "review_date": "2026-12-12",
+      "history": [
+        {
+          "state": "proposed",
+          "date": "2026-12-12",
+          "spec_version": "0.3",
+          "adr": "0059"
+        }
+      ],
+      "follows": [
+        "FIPS 205"
+      ],
+      "min_library_versions": {},
+      "vectors": [
+        "vectors/trial/s-0x0002.json"
+      ],
+      "notes": "Trial T1 (ADR 0057, ADR 0059). Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header and body, like S-0x0001. Private keys are the 96-byte seed SK.seed || SK.prf || PK.seed. Proposed: readers admit it only by an allow-list entry naming it; only test builds write it."
     }
   ],
   "extensions": []

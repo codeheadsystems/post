@@ -208,7 +208,7 @@ class ProviderConformanceTest {
         for (Object o : list(f, "sigVer")) {
             Map<String, Object> t = Json.asObject(o);
             MLDSAPublicKeyParameters pk = new MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_87, hex(t, "pk"));
-            boolean ok = MlDsaOps.verify(pk, hex(t, "context"), hex(t, "message"), hex(t, "signature"));
+            boolean ok = SignatureOps.verify(pk, hex(t, "context"), hex(t, "message"), hex(t, "signature"));
             assertEquals(Json.bool(t, "testPassed"), ok);
             if (!ok) {
                 rejected++;

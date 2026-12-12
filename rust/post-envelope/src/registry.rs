@@ -405,16 +405,27 @@ pub enum SignatureSuite {
     /// Pure ML-DSA-87 with a context string, as a footer over the header and body
     /// (ADR 0025). Private keys are the 32-byte seed.
     MlDsa87,
+    /// S-0x0002 `SLH-DSA-SHAKE-256s`.
+    ///
+    /// Trial T1 (ADR 0057, ADR 0059). Pure SLH-DSA-SHAKE-256s with a context
+    /// string, as a footer over the header and body, like S-0x0001. Private keys
+    /// are the 96-byte seed SK.seed || SK.prf || PK.seed. Proposed: readers admit
+    /// it only by an allow-list entry naming it; only test builds write it.
+    SlhDsaShake256s,
 }
 
 impl SignatureSuite {
     /// Every suite of this kind in the registry snapshot, in ID order.
-    pub const ALL: &'static [SignatureSuite] = &[SignatureSuite::MlDsa87];
+    pub const ALL: &'static [SignatureSuite] = &[
+        SignatureSuite::MlDsa87,
+        SignatureSuite::SlhDsaShake256s,
+    ];
 
     /// The suite with this ID, if the registry snapshot has one.
     pub const fn from_id(id: u16) -> Option<Self> {
         match id {
             0x0001 => Some(SignatureSuite::MlDsa87),
+            0x0002 => Some(SignatureSuite::SlhDsaShake256s),
             _ => None,
         }
     }
@@ -423,6 +434,7 @@ impl SignatureSuite {
     pub const fn id(self) -> u16 {
         match self {
             SignatureSuite::MlDsa87 => 0x0001,
+            SignatureSuite::SlhDsaShake256s => 0x0002,
         }
     }
 
@@ -430,6 +442,7 @@ impl SignatureSuite {
     pub const fn name(self) -> &'static str {
         match self {
             SignatureSuite::MlDsa87 => "ML-DSA-87",
+            SignatureSuite::SlhDsaShake256s => "SLH-DSA-SHAKE-256s",
         }
     }
 
@@ -437,6 +450,7 @@ impl SignatureSuite {
     pub const fn public_key_length(self) -> usize {
         match self {
             SignatureSuite::MlDsa87 => 2592,
+            SignatureSuite::SlhDsaShake256s => 64,
         }
     }
 
@@ -444,6 +458,7 @@ impl SignatureSuite {
     pub const fn private_key_length(self) -> usize {
         match self {
             SignatureSuite::MlDsa87 => 32,
+            SignatureSuite::SlhDsaShake256s => 96,
         }
     }
 
@@ -451,6 +466,7 @@ impl SignatureSuite {
     pub const fn signature_length(self) -> usize {
         match self {
             SignatureSuite::MlDsa87 => 4627,
+            SignatureSuite::SlhDsaShake256s => 29792,
         }
     }
 
@@ -458,6 +474,7 @@ impl SignatureSuite {
     pub const fn security_class(self) -> u8 {
         match self {
             SignatureSuite::MlDsa87 => 5,
+            SignatureSuite::SlhDsaShake256s => 5,
         }
     }
 
@@ -465,6 +482,7 @@ impl SignatureSuite {
     pub const fn is_default(self) -> bool {
         match self {
             SignatureSuite::MlDsa87 => true,
+            SignatureSuite::SlhDsaShake256s => false,
         }
     }
 
@@ -472,6 +490,7 @@ impl SignatureSuite {
     pub const fn is_test_only(self) -> bool {
         match self {
             SignatureSuite::MlDsa87 => false,
+            SignatureSuite::SlhDsaShake256s => false,
         }
     }
 
@@ -479,6 +498,7 @@ impl SignatureSuite {
     pub const fn state(self) -> SuiteState {
         match self {
             SignatureSuite::MlDsa87 => SuiteState::Active,
+            SignatureSuite::SlhDsaShake256s => SuiteState::Proposed,
         }
     }
 }

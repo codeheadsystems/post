@@ -3,20 +3,20 @@
 
 package com.codeheadsystems.post;
 
-import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters;
+import org.bouncycastle.crypto.params.AsymmetricKeyParameter;
 
-/** A signer's verification key: the raw ML-DSA public key and its key ID. */
+/** A signer's verification key: the raw public key and its key ID. */
 public final class SignerPublicKey {
 
     private final SignatureSuite suite;
     private final byte[] encoded;
     private final KeyId keyId;
-    private final MLDSAPublicKeyParameters parameter;
+    private final AsymmetricKeyParameter parameter;
 
     private SignerPublicKey(SignatureSuite suite, byte[] encoded) {
         this.suite = suite;
         this.encoded = encoded.clone();
-        this.parameter = MlDsaOps.publicKey(suite, this.encoded);
+        this.parameter = SignatureOps.publicKey(suite, this.encoded);
         this.keyId = KeySchedule.keyId(Wire.KEY_ID_KIND_SIGNER, suite.id(), this.encoded, new byte[0]);
     }
 
@@ -47,7 +47,7 @@ public final class SignerPublicKey {
         return keyId;
     }
 
-    MLDSAPublicKeyParameters parameter() {
+    AsymmetricKeyParameter parameter() {
         return parameter;
     }
 

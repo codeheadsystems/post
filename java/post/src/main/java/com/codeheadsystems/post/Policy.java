@@ -24,6 +24,8 @@ public final class Policy {
     private final boolean requireSignature;
     private final int maxChunkSizeExp;
     private final int maxRecipients;
+    private final Set<Enum<?>> allowedTrialSuites;
+    private final boolean optionalTier;
 
     private Policy(Builder b) {
         this.allowedStates = Set.copyOf(b.allowedStates);
@@ -35,6 +37,8 @@ public final class Policy {
         this.requireSignature = b.requireSignature;
         this.maxChunkSizeExp = b.maxChunkSizeExp;
         this.maxRecipients = b.maxRecipients;
+        this.allowedTrialSuites = Set.copyOf(b.allowedTrialSuites);
+        this.optionalTier = b.optionalTier;
     }
 
     /** Active and Deprecated suites and format versions, class 5, no experimental suites, signatures optional. */
@@ -59,7 +63,9 @@ public final class Policy {
     /**
      * The upgrade tool's source policy: every known suite and format version in
      * any released state (Active, Deprecated, Retired, Withdrawn; not Proposed),
-     * experimental suites included, any security class.
+     * experimental suites included, any security class. It admits no trial
+     * suite (ADR 0057): add {@link Builder#optionalTier(boolean)} or
+     * {@link Builder#allowSuite(SignatureSuite)} for that.
      */
     public static Policy upgradeSource() {
         return builder()
@@ -84,15 +90,17 @@ public final class Policy {
         if (!allowedStates.contains(header.format().state())) {
             throw Fail.policy(); // the format version passes the same state check as a suite (spec 11.3)
         }
-        checkSuite(header.contentSuite().id(), header.contentSuite().state(), header.contentSuite().securityClass(),
-                contentSuites.contains(header.contentSuite()));
+        ContentSuite c = header.contentSuite();
+        checkSuite(c, c.id(), c.state(), c.securityClass(), c.tier(), c.upstreamRevision().isPresent(),
+                contentSuites.contains(c));
         if (header.chunkSizeExp() > maxChunkSizeExp || header.stanzas().size() > maxRecipients) {
             throw Fail.policy();
         }
         int stanzaClass = -1;
         for (Stanza s : header.stanzas()) {
             WrapSuite w = WrapSuite.fromId(s.wrapSuiteId()).orElseThrow(Fail::format);
-            checkSuite(w.id(), w.state(), w.securityClass(), wrapSuites.contains(w));
+            checkSuite(w, w.id(), w.state(), w.securityClass(), w.tier(), w.upstreamRevision().isPresent(),
+                    wrapSuites.contains(w));
             if (stanzaClass != -1 && stanzaClass != w.securityClass()) {
                 throw Fail.policy(); // every stanza must meet the same security class
             }
@@ -100,16 +108,35 @@ public final class Policy {
         }
         if (header.signed()) {
             SignatureSuite s = header.signatureSuite();
-            checkSuite(s.id(), s.state(), s.securityClass(), signatureSuites.contains(s));
+            checkSuite(s, s.id(), s.state(), s.securityClass(), s.tier(), s.upstreamRevision().isPresent(),
+                    signatureSuites.contains(s));
         } else if (requireSignature) {
             throw Fail.policy();
         }
     }
 
-    private void checkSuite(int id, SuiteState state, int securityClass, boolean listed) {
+    /**
+     * The state, experimental-range, minimum-class and allowed-set checks
+     * (spec 11.3). A trial suite (a tier other than core, or one that records
+     * an upstream revision: ADR 0057, ADR 0059) is refused unless this policy
+     * names it, or, for the Optional tier, has the tier switch on; once
+     * admitted it also passes in state Proposed and in the experimental range.
+     * {@code allowExperimental} never admits a trial suite.
+     */
+    private void checkSuite(Enum<?> suite, int id, SuiteState state, int securityClass, SuiteTier tier,
+            boolean recordsUpstream, boolean listed) {
+        if (!listed || securityClass < minimumSecurityClass) {
+            throw Fail.policy();
+        }
+        if (tier != SuiteTier.CORE || recordsUpstream) {
+            boolean admitted = allowedTrialSuites.contains(suite) || (tier == SuiteTier.OPTIONAL && optionalTier);
+            if (!admitted || (state != SuiteState.PROPOSED && !allowedStates.contains(state))) {
+                throw Fail.policy();
+            }
+            return;
+        }
         boolean experimental = id >= 0x8000 && id <= 0xFEFF;
-        if (!listed || !allowedStates.contains(state) || (experimental && !allowExperimental)
-                || securityClass < minimumSecurityClass) {
+        if (!allowedStates.contains(state) || (experimental && !allowExperimental)) {
             throw Fail.policy();
         }
     }
@@ -125,8 +152,41 @@ public final class Policy {
         private boolean requireSignature = false;
         private int maxChunkSizeExp = 20;
         private int maxRecipients = Wire.MAX_RECIPIENTS;
+        private final Set<Enum<?>> allowedTrialSuites = new java.util.HashSet<>();
+        private boolean optionalTier = false;
 
         private Builder() {
+        }
+
+        /**
+         * Admits one trial suite by name (ADR 0057's {@code allowSuites}): the
+         * only way to admit an Experimental-tier suite or a Proposed core suite
+         * such as S-0x0002. Has no effect on other suites.
+         */
+        public Builder allowSuite(WrapSuite suite) {
+            allowedTrialSuites.add(java.util.Objects.requireNonNull(suite));
+            return this;
+        }
+
+        /** As {@link #allowSuite(WrapSuite)}, for a content suite. */
+        public Builder allowSuite(ContentSuite suite) {
+            allowedTrialSuites.add(java.util.Objects.requireNonNull(suite));
+            return this;
+        }
+
+        /** As {@link #allowSuite(WrapSuite)}, for a signature suite. */
+        public Builder allowSuite(SignatureSuite suite) {
+            allowedTrialSuites.add(java.util.Objects.requireNonNull(suite));
+            return this;
+        }
+
+        /**
+         * Admits every Optional-tier suite (ADR 0057). Never admits an
+         * Experimental-tier suite or a core suite.
+         */
+        public Builder optionalTier(boolean admit) {
+            this.optionalTier = admit;
+            return this;
         }
 
         /**
@@ -138,7 +198,11 @@ public final class Policy {
             return this;
         }
 
-        /** Accept experimental identifiers (0x8000 to 0xFEFF). */
+        /**
+         * Accept experimental identifiers (0x8000 to 0xFEFF) of the core tier,
+         * such as W-0x8001. Trial suites need {@link #allowSuite} or
+         * {@link #optionalTier} instead (ADR 0057).
+         */
         public Builder allowExperimental(boolean allow) {
             this.allowExperimental = allow;
             return this;

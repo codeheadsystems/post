@@ -66,10 +66,10 @@ public final class GenerateRegistry {
     }
 
     private static String constantName(String registryName) {
-        if (!registryName.matches("[A-Z0-9][A-Z0-9-]*")) {
+        if (!registryName.matches("[A-Z0-9][A-Za-z0-9-]*")) {
             throw new IllegalArgumentException("bad registry name " + registryName);
         }
-        return registryName.replace('-', '_');
+        return registryName.replace('-', '_').toUpperCase(java.util.Locale.ROOT);
     }
 
     private static String state(Map<String, Object> e) {
@@ -100,6 +100,56 @@ public final class GenerateRegistry {
             throw new IllegalArgumentException("bad security class " + c);
         }
         return (int) c;
+    }
+
+    /**
+     * The tier and trial metadata of a suite (ADR 0057, ADR 0059), as the
+     * constructor arguments {@code tier, upstreamRevision, reviewDate}. Suites
+     * whose tier is not core, and every Proposed suite, must record upstream,
+     * kats and review_date.
+     */
+    private static String trial(Map<String, Object> e) {
+        String name = Json.string(e, "name");
+        String tier = Json.string(e, "tier");
+        if (!Set.of("core", "optional", "experimental").contains(tier)) {
+            throw new IllegalArgumentException("bad tier " + tier + " for " + name);
+        }
+        boolean needs = !tier.equals("core") || Json.string(e, "state").equals("proposed");
+        String revision = null;
+        String reviewDate = null;
+        if (e.get("upstream") != null || needs) {
+            Map<String, Object> upstream = Json.object(e, "upstream");
+            revision = Json.string(upstream, "revision");
+            Json.string(upstream, "name");
+            Json.string(upstream, "url");
+            List<Object> kats = Json.array(e, "kats");
+            if (kats.isEmpty()) {
+                throw new IllegalArgumentException("kats must not be empty for " + name);
+            }
+            for (Object k : kats) {
+                Map<String, Object> kat = Json.asObject(k);
+                Json.string(kat, "name");
+                Json.string(kat, "url");
+                if (!Json.string(kat, "sha256").matches("[0-9a-f]{64}")) {
+                    throw new IllegalArgumentException("bad KAT SHA-256 for " + name);
+                }
+            }
+            reviewDate = Json.string(e, "review_date");
+            if (!reviewDate.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+                throw new IllegalArgumentException("bad review_date for " + name);
+            }
+        }
+        return "SuiteTier." + tier.toUpperCase(java.util.Locale.ROOT) + ", " + quote(revision) + ", " + quote(reviewDate);
+    }
+
+    private static String quote(String s) {
+        if (s == null) {
+            return "null";
+        }
+        if (!s.matches("[\\x20-\\x7e]*") || s.contains("\"") || s.contains("\\")) {
+            throw new IllegalArgumentException("registry text must be printable ASCII without quotes or backslashes: " + s);
+        }
+        return "\"" + s + "\"";
     }
 
     private static void checkUnique(Set<Integer> ids, Set<String> names, int id, String name, String kind) {
@@ -165,6 +215,21 @@ public final class GenerateRegistry {
                 /** True if the identifier is in the experimental range 0x8000 to 0xFEFF. */
                 public boolean isExperimental() {
                     return id >= 0x8000 && id <= 0xFEFF;
+                }
+
+                /** The tier (ADR 0057): core, optional or experimental. */
+                public SuiteTier tier() {
+                    return tier;
+                }
+
+                /** The pinned upstream revision, for trial suites (ADR 0057, ADR 0059). */
+                public Optional<String> upstreamRevision() {
+                    return Optional.ofNullable(upstreamRevision);
+                }
+
+                /** When the entry was last reviewed against upstream, for trial suites. */
+                public Optional<String> reviewDate() {
+                    return Optional.ofNullable(reviewDate);
                 }
 
             """;
@@ -280,13 +345,13 @@ public final class GenerateRegistry {
                 throw new IllegalArgumentException("bad HPKE mode " + mode);
             }
             sb.append(javadoc(e, id));
-            sb.append(String.format("    %s(0x%04x, \"%s\", 0x%04x, 0x%04x, 0x%04x, %s, %d, %d, %d, %d, %d, %s, %s, %s)%s\n",
+            sb.append(String.format("    %s(0x%04x, \"%s\", 0x%04x, 0x%04x, 0x%04x, %s, %d, %d, %d, %d, %d, %s, %s, %s, %s)%s\n",
                     constantName(name), id, name,
                     hex16(Json.string(hpke, "kem"), "kem"), hex16(Json.string(hpke, "kdf"), "kdf"), hex16(Json.string(hpke, "aead"), "aead"),
                     mode.equals("psk"),
                     Json.integer(e, "enc_length"), Json.integer(e, "public_key_length"),
                     Json.integer(e, "private_key_length"), Json.integer(e, "sealed_dek_length"),
-                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e),
+                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e), trial(e),
                     i + 1 < entries.size() ? "," : ";"));
         }
         sb.append("""
@@ -305,10 +370,14 @@ public final class GenerateRegistry {
                     private final boolean isDefault;
                     private final boolean testOnly;
                     private final SuiteState state;
+                    private final SuiteTier tier;
+                    private final String upstreamRevision;
+                    private final String reviewDate;
 
                     WrapSuite(int id, String registryName, int hpkeKem, int hpkeKdf, int hpkeAead, boolean pskMode,
                             int encLength, int publicKeyLength, int privateKeyLength, int sealedDekLength,
-                            int securityClass, boolean isDefault, boolean testOnly, SuiteState state) {
+                            int securityClass, boolean isDefault, boolean testOnly, SuiteState state,
+                            SuiteTier tier, String upstreamRevision, String reviewDate) {
                         this.id = id;
                         this.registryName = registryName;
                         this.hpkeKem = hpkeKem;
@@ -323,6 +392,9 @@ public final class GenerateRegistry {
                         this.isDefault = isDefault;
                         this.testOnly = testOnly;
                         this.state = state;
+                        this.tier = tier;
+                        this.upstreamRevision = upstreamRevision;
+                        this.reviewDate = reviewDate;
                     }
 
                 """);
@@ -387,12 +459,12 @@ public final class GenerateRegistry {
                 throw new IllegalArgumentException("chunk size exponents out of order for " + name);
             }
             sb.append(javadoc(e, id));
-            sb.append(String.format("    %s(0x%04x, \"%s\", %d, %d, %d, %d, %d, %d, %d, %d, %dL, %d, %s, %s, %s)%s\n",
+            sb.append(String.format("    %s(0x%04x, \"%s\", %d, %d, %d, %d, %d, %d, %d, %d, %dL, %d, %s, %s, %s, %s)%s\n",
                     constantName(name), id, name,
                     Json.integer(e, "dek_length"), Json.integer(e, "header_mac_length"), Json.integer(e, "body_key_length"),
                     Json.integer(e, "nonce_length"), Json.integer(e, "tag_length"), min, max, def,
                     Json.integer(e, "max_chunks"),
-                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e),
+                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e), trial(e),
                     i + 1 < entries.size() ? "," : ";"));
         }
         sb.append("""
@@ -412,10 +484,14 @@ public final class GenerateRegistry {
                     private final boolean isDefault;
                     private final boolean testOnly;
                     private final SuiteState state;
+                    private final SuiteTier tier;
+                    private final String upstreamRevision;
+                    private final String reviewDate;
 
                     ContentSuite(int id, String registryName, int dekLength, int headerMacLength, int bodyKeyLength,
                             int nonceLength, int tagLength, int chunkSizeExpMin, int chunkSizeExpMax, int chunkSizeExpDefault,
-                            long maxChunks, int securityClass, boolean isDefault, boolean testOnly, SuiteState state) {
+                            long maxChunks, int securityClass, boolean isDefault, boolean testOnly, SuiteState state,
+                            SuiteTier tier, String upstreamRevision, String reviewDate) {
                         this.id = id;
                         this.registryName = registryName;
                         this.dekLength = dekLength;
@@ -431,6 +507,9 @@ public final class GenerateRegistry {
                         this.isDefault = isDefault;
                         this.testOnly = testOnly;
                         this.state = state;
+                        this.tier = tier;
+                        this.upstreamRevision = upstreamRevision;
+                        this.reviewDate = reviewDate;
                     }
 
                 """);
@@ -494,10 +573,10 @@ public final class GenerateRegistry {
             String name = Json.string(e, "name");
             checkUnique(ids, names, id, name, "signature");
             sb.append(javadoc(e, id));
-            sb.append(String.format("    %s(0x%04x, \"%s\", %d, %d, %d, %d, %s, %s, %s)%s\n",
+            sb.append(String.format("    %s(0x%04x, \"%s\", %d, %d, %d, %d, %s, %s, %s, %s)%s\n",
                     constantName(name), id, name,
                     Json.integer(e, "public_key_length"), Json.integer(e, "private_key_length"), Json.integer(e, "signature_length"),
-                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e),
+                    securityClass(e), Json.bool(e, "default"), Json.bool(e, "test_only"), state(e), trial(e),
                     i + 1 < entries.size() ? "," : ";"));
         }
         sb.append("""
@@ -511,9 +590,13 @@ public final class GenerateRegistry {
                     private final boolean isDefault;
                     private final boolean testOnly;
                     private final SuiteState state;
+                    private final SuiteTier tier;
+                    private final String upstreamRevision;
+                    private final String reviewDate;
 
                     SignatureSuite(int id, String registryName, int publicKeyLength, int privateKeyLength, int signatureLength,
-                            int securityClass, boolean isDefault, boolean testOnly, SuiteState state) {
+                            int securityClass, boolean isDefault, boolean testOnly, SuiteState state,
+                            SuiteTier tier, String upstreamRevision, String reviewDate) {
                         this.id = id;
                         this.registryName = registryName;
                         this.publicKeyLength = publicKeyLength;
@@ -523,6 +606,9 @@ public final class GenerateRegistry {
                         this.isDefault = isDefault;
                         this.testOnly = testOnly;
                         this.state = state;
+                        this.tier = tier;
+                        this.upstreamRevision = upstreamRevision;
+                        this.reviewDate = reviewDate;
                     }
 
                 """);

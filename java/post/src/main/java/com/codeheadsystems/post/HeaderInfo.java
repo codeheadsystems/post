@@ -41,6 +41,22 @@ public record HeaderInfo(
     public record SignatureInfo(SignatureSuite suite, KeyId signerKeyId) {
     }
 
+    /**
+     * A trial suite the header uses (ADR 0057, ADR 0059), with the registry
+     * metadata an operator needs: its tier, lifecycle state, pinned upstream
+     * revision and last review date.
+     *
+     * @param suite the suite reference, for example {@code S-0x0002}
+     * @param name the registry name
+     * @param tier the tier
+     * @param state the lifecycle state
+     * @param upstreamRevision the pinned upstream revision
+     * @param reviewDate when the registry entry was last reviewed against upstream
+     */
+    public record TrialSuiteInfo(String suite, String name, SuiteTier tier, SuiteState state, String upstreamRevision,
+            String reviewDate) {
+    }
+
     public HeaderInfo {
         extensions = List.copyOf(extensions);
         recipients = List.copyOf(recipients);
@@ -51,6 +67,31 @@ public record HeaderInfo(
         return contentSuite.state() == SuiteState.DEPRECATED
                 || recipients.stream().anyMatch(r -> r.suite().state() == SuiteState.DEPRECATED)
                 || signature.map(s -> s.suite().state() == SuiteState.DEPRECATED).orElse(false);
+    }
+
+    /**
+     * The trial suites this header uses, in the order content suite, wrap
+     * suites (each once, in wire order), signature suite. Every suite that
+     * records an upstream revision is listed (ADR 0059). Empty for objects
+     * that use only released core suites.
+     */
+    public List<TrialSuiteInfo> trialSuites() {
+        List<TrialSuiteInfo> out = new java.util.ArrayList<>();
+        trial(out, "C", contentSuite.id(), contentSuite.registryName(), contentSuite.tier(), contentSuite.state(),
+                contentSuite.upstreamRevision(), contentSuite.reviewDate());
+        recipients.stream().map(RecipientInfo::suite).distinct().forEach(w -> trial(out, "W", w.id(), w.registryName(),
+                w.tier(), w.state(), w.upstreamRevision(), w.reviewDate()));
+        signature.ifPresent(sig -> trial(out, "S", sig.suite().id(), sig.suite().registryName(), sig.suite().tier(),
+                sig.suite().state(), sig.suite().upstreamRevision(), sig.suite().reviewDate()));
+        return List.copyOf(out);
+    }
+
+    private static void trial(List<TrialSuiteInfo> out, String kind, int id, String name, SuiteTier tier,
+            SuiteState state, Optional<String> upstreamRevision, Optional<String> reviewDate) {
+        if (tier != SuiteTier.CORE || upstreamRevision.isPresent()) {
+            out.add(new TrialSuiteInfo(String.format("%s-0x%04x", kind, id), name, tier, state,
+                    upstreamRevision.orElse(""), reviewDate.orElse("")));
+        }
     }
 
     static HeaderInfo of(Header h) {

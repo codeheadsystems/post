@@ -257,7 +257,7 @@ public final class Upgrader {
             byte[] body = new byte[bodyDigest.getDigestSize()];
             bodyDigest.doFinal(body, 0);
             byte[] message = Bytes.concat(KeySchedule.sha384(header), body);
-            sink.write(MlDsaOps.sign(signerKey.parameter(), Wire.signatureContext(formatMajor), message,
+            sink.write(SignatureOps.sign(signerKey, Wire.signatureContext(formatMajor), message,
                     random.secureRandom()));
         }
         sink.flush();

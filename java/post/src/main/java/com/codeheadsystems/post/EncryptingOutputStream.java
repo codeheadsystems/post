@@ -126,7 +126,7 @@ final class EncryptingOutputStream extends OutputStream {
                 byte[] body = new byte[bodyDigest.getDigestSize()];
                 bodyDigest.doFinal(body, 0);
                 byte[] message = Bytes.concat(headerDigest, body);
-                sink.write(MlDsaOps.sign(signer.parameter(), signatureContext, message, signingRandom));
+                sink.write(SignatureOps.sign(signer, signatureContext, message, signingRandom));
             }
         } finally {
             cipher.destroy();

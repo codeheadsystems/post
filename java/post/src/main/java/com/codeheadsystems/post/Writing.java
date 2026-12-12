@@ -33,18 +33,25 @@ final class Writing {
         FIXTURES
     }
 
-    /** The writer rules for a suite (spec section 7.1, ADR 0036). */
-    static void checkWritable(int id, SuiteState state, boolean testOnly, Gate gate, String name) {
+    /**
+     * The writer rules for a suite (spec section 7.1, ADR 0036). A trial suite
+     * (ADR 0057, ADR 0059) is written only by test builds, and may be Proposed.
+     */
+    static void checkWritable(int id, SuiteState state, boolean testOnly, boolean trial, Gate gate, String name) {
         if (gate == Gate.FIXTURES) {
             return;
         }
         boolean experimental = id >= 0x8000 && id <= 0xFEFF;
-        if (state != SuiteState.ACTIVE) {
+        if (state != SuiteState.ACTIVE && !(trial && state == SuiteState.PROPOSED)) {
             throw new IllegalArgumentException(name + " is " + state + "; writers produce only Active suites");
         }
-        if ((testOnly || experimental) && gate != Gate.TEST_ONLY) {
+        if ((testOnly || experimental || trial) && gate != Gate.TEST_ONLY) {
             throw new IllegalArgumentException(name + " is test only");
         }
+    }
+
+    static boolean isTrial(SuiteTier tier, java.util.Optional<String> upstreamRevision) {
+        return tier != SuiteTier.CORE || upstreamRevision.isPresent();
     }
 
     /** The writer rules for a format version (spec section 7.1, ADR 0039). */
@@ -84,7 +91,8 @@ final class Writing {
                 throw new IllegalStateException("key provider returned a key with a different key ID for " + id);
             }
             WrapSuite suite = key.suite();
-            checkWritable(suite.id(), suite.state(), suite.isTestOnly(), gate, suite.registryName());
+            checkWritable(suite.id(), suite.state(), suite.isTestOnly(), isTrial(suite.tier(), suite.upstreamRevision()), gate,
+                suite.registryName());
             classes.add(suite.securityClass());
             PreSharedKey psk = null;
             if (suite.usesPsk()) {
@@ -127,7 +135,8 @@ final class Writing {
             throw new IllegalStateException("key provider returned a signing key with a different key ID for " + id);
         }
         SignatureSuite suite = key.suite();
-        checkWritable(suite.id(), suite.state(), suite.isTestOnly(), gate, suite.registryName());
+        checkWritable(suite.id(), suite.state(), suite.isTestOnly(), isTrial(suite.tier(), suite.upstreamRevision()), gate,
+                suite.registryName());
         return key;
     }
 }

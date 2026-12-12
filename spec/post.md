@@ -103,6 +103,7 @@ post defines no new primitive and no new combiner. It uses:
 | SHA-384 | FIPS 180-4 | Key IDs, object context, signature input |
 | AES-GCM | NIST SP 800-38D, AES-256, 96-bit nonce, 128-bit tag | Body chunks |
 | ML-DSA | FIPS 204, ML-DSA-87, pure (external) interface with a context string | Optional signatures |
+| SLH-DSA | FIPS 205, SLH-DSA-SHAKE-256s, pure (external) interface with a context string | Optional signatures, trial suite S-0x0002 (ADR 0059) |
 
 Each registry entry records the documents and revisions it follows (section
 11). If a draft changes behaviour on its way to RFC, the changed behaviour
@@ -436,6 +437,16 @@ can be reproduced with FIPS 204's internal signing function; they do not use
 the deterministic variant (`rnd` all zero). Verification is
 `ML-DSA.Verify(pk, M, signature, ctx)` (FIPS 204, Algorithm 3).
 
+Signature suite S-0x0002 (SLH-DSA-SHAKE-256s, a trial suite: section 11.3,
+ADR 0059) signs the same `M` with the same `ctx`:
+`signature = slh_sign(M, ctx, SK)` (FIPS 205, Algorithm 22, pure), 29,792
+bytes. Writers SHOULD use hedged signing: the 32 bytes `opt_rand` come from a
+cryptographically secure random number generator, and test vectors record
+them as `signature_rnd`. Verification is `slh_verify(M, signature, ctx, PK)`
+(FIPS 205, Algorithm 24). In the processing steps of sections 7 and 12,
+`ML-DSA.Sign` and `ML-DSA.Verify` stand for the declared suite's signing and
+verification.
+
 ### 6.8 Erasure
 
 `DEK`, `K_hdr`, `K_body`, PSKs and private key seeds MUST be erased after use
@@ -452,7 +463,9 @@ encrypt(recipients, plaintext, content_suite = C-0x0001, chunk_size_exp = 16,
     require 1 <= len(recipients) <= 64, key IDs distinct
     require the format version, every wrap suite, the content suite and any
         signature suite to be Active; a test-only one or one with an
-        experimental ID only in test builds (ADR 0036, ADR 0039)
+        experimental ID only in test builds (ADR 0036, ADR 0039); a trial
+        suite (section 11.3) only in test builds, and in state Proposed or
+        Active (ADR 0057)
     require every recipient's wrap suite to have the same security class
     validate every pkR (HPKE DeserializePublicKey checks)
 
@@ -545,8 +558,10 @@ An inspector parses the header exactly as in section 7.2 (and rejects what the
 parser rejects) but uses no keys and applies no policy. It reports
 `format_major`, the content suite, `object_id`, the chunk size, the extensions
 (number, critical bit, length), each stanza's wrap suite and key ID, the
-signature declaration and the header length. Nothing it reports is
-authenticated.
+signature declaration and the header length. For every trial suite the header
+uses (section 11.3), it also reports the tier, the lifecycle state, the
+pinned upstream revision and the review date, from its registry snapshot
+(ADR 0057). Nothing it reports is authenticated.
 
 ### 7.4 Errors
 
@@ -579,6 +594,7 @@ anything about an object's contents.
 | W-0x0003 (ML-KEM-1024) | 1568-byte encapsulation key | 64-byte seed `(d, z)` |
 | W-0x8001 (MLKEM768-P256) | 1249 bytes | 32-byte seed |
 | S-0x0001 (ML-DSA-87) | 2592-byte public key | 32-byte seed `xi` (FIPS 204) |
+| S-0x0002 (SLH-DSA-SHAKE-256s) | 64 bytes: `PK.seed \|\| PK.root` (FIPS 205) | 96-byte seed `SK.seed \|\| SK.prf \|\| PK.seed`, the inputs of `slh_keygen_internal` (FIPS 205, Algorithm 18) |
 
 Keys have no ASN.1 or X.509 wrapping. Writers MUST validate recipient public
 keys with HPKE `DeserializePublicKey` (which includes the ML-KEM modulus check
@@ -621,10 +637,10 @@ Keys are distributed as JWKs (RFC 7517) of key type `AKP` (RFC 9964):
 | Member | Recipient key (any wrap suite) | Signer key (S-0x0001) |
 | --- | --- | --- |
 | `kty` | `"AKP"` | `"AKP"` |
-| `alg` | `"post-W-0x0001"` (`post-W-0x`, then the wrap suite ID as exactly four lower-case hex digits) | The signature suite's registry name: `"ML-DSA-87"` (registered by RFC 9964) |
+| `alg` | `"post-W-0x0001"` (`post-W-0x`, then the wrap suite ID as exactly four lower-case hex digits) | The signature suite's registry name: `"ML-DSA-87"` (registered by RFC 9964) or `"SLH-DSA-SHAKE-256s"` (FIPS 205's parameter-set name) |
 | `use` | `"enc"` | `"sig"` |
 | `pub` | base64url (no padding) of the public key | base64url of the public key |
-| `priv` | base64url of the private key seed (private JWKs only) | base64url of the 32-byte seed (private JWKs only) |
+| `priv` | base64url of the private key seed (private JWKs only) | base64url of the seed of section 8.1 (private JWKs only) |
 | `kid` | base64url of the post key ID (section 8.2) | base64url of the post key ID |
 | `post_psk_id` | base64url of the PSK identifier (PSK suites only) | absent |
 
@@ -676,7 +692,7 @@ error, not an absent member. Other members are ignored, whatever their type
   alphabet (including `=`, `+`, `/`, white space and line breaks), a length
   that is 1 modulo 4, or non-zero unused bits in the last character.
 - `pub` does not have the length of section 8.1 or fails HPKE
-  `DeserializePublicKey` (ML-DSA public keys: the length only);
+  `DeserializePublicKey` (ML-DSA and SLH-DSA public keys: the length only);
   `post_psk_id` is not 1 to 255 bytes.
 - `kid` differs from the key ID (section 8.2) recomputed from `alg`, `pub` and
   `post_psk_id`.
@@ -779,6 +795,7 @@ policy; `0xff00`-`0xffff` private use.
 | W-0x8001 | TEST-MLKEM768-P256-BASE | HPKE KEM 0x0050, 0x0001 (HKDF-SHA256), 0x0001 (AES-128-GCM), base | 3 | Withdrawn in 0.2 (ADR 0027, ADR 0041) |
 | C-0x0001 | AES-256-GCM-STREAM | sections 6.5 and 6.6; HMAC-SHA-384 header MAC; chunk exponent 12 to 20, default 16 | 5 | Active, default |
 | S-0x0001 | ML-DSA-87 | FIPS 204 pure ML-DSA-87 with context string; 4627-byte signature | 5 | Active, optional |
+| S-0x0002 | SLH-DSA-SHAKE-256s | FIPS 205 pure SLH-DSA-SHAKE-256s with context string; 29,792-byte signature | 5 | Proposed, trial (ADR 0059) |
 
 The KDF and AEAD pairings of W-0x0001, W-0x0003 and W-0x8001 are exactly those
 for which draft-ietf-hpke-pq-05 publishes test vectors (Appendices A.6, A.3 and
@@ -788,7 +805,7 @@ A.4).
 
 | State | Writers | Readers (default policy) | Upgrade tool |
 | --- | --- | --- | --- |
-| Proposed | No | Refuse | Refuse |
+| Proposed | No (trial suites: test builds only) | Refuse (trial suites: unless admitted, below) | Refuse (trial suites: unless admitted) |
 | Active | Yes | Accept | Source and target |
 | Deprecated | Refuse | Accept (implementations SHOULD warn) | Source |
 | Retired | No | Refuse unless the legacy setting is on | Source |
@@ -821,6 +838,24 @@ Every policy, including custom ones, enforces:
   wrap suite and any signature suite pass the state, experimental-range,
   minimum-class and allowed-set checks;
 - a required signature is present.
+
+**Trial suites (ADR 0057, ADR 0059).** Every registry entry has a *tier*:
+`core`, `optional` (pending a final standard, experimental IDs) or
+`experimental` (experimental IDs). A *trial suite* is one whose tier is not
+`core`, or one that records an upstream revision (today S-0x0002, a core
+suite in state Proposed). Trial suites record their upstream revision, the
+known-answer files used and a review date in the registry. A trial suite is
+refused by every policy unless the policy admits it:
+
+- `allowSuites`, a set of suite references, admits each suite it names; it is
+  the only way to admit an Experimental-tier suite or a Proposed core suite;
+- `optionalTier` admits every Optional-tier suite, and nothing else.
+
+An admitted trial suite passes the state check in state Proposed as well as
+in the states the policy accepts, and passes the experimental-range check;
+it must pass the minimum-class, allowed-set and same-class checks. The
+range-wide experimental setting (`allow-experimental`) admits only core-tier
+suites. Writers produce trial suites only in test builds.
 
 Policies MAY narrow the limits of section 5.10 (for example a lower maximum
 chunk size or fewer recipients) but MUST NOT widen them. Named policies used by
@@ -1045,8 +1080,8 @@ numbers, and an absent value is `null`. Every file has the top-level members
   `intermediates` and `object`.
   - `inputs`: `object_id`; `dek`; `stanza_ikme`, the HPKE encapsulation
     randomness `ikmE` of each stanza in wire order, as defined by
-    draft-ietf-hpke-pq-05 Appendix A; `signature_rnd`, the 32-byte ML-DSA
-    randomness (`null` if unsigned).
+    draft-ietf-hpke-pq-05 Appendix A; `signature_rnd`, the 32-byte signing
+    randomness: ML-DSA's `rnd` or SLH-DSA's `opt_rand` (`null` if unsigned).
   - `intermediates` (section 6): `object_context`, `object_context_hash`,
     `stanza_info`, `k_hdr`, `k_body`, `header_length`, `header_mac`,
     `signature_message` (`null` if unsigned). `k_hdr`, `header_mac` and the
@@ -1115,6 +1150,11 @@ numbers, and an absent value is `null`. Every file has the top-level members
 | `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
 | `require-signature` | The default policy, plus a required signature. |
 | `upgrade-source` | Every known suite and format version in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
+| `allow:<suite>` | The default policy, plus `allowSuites` = {suite}, for example `allow:S-0x0002` (ADR 0057). |
+| `optional-tier` | The default policy, plus `optionalTier`. |
+| `upgrade-source+optional-tier` | `upgrade-source`, plus `optionalTier`. |
+
+None of the other named policies admits a trial suite.
 
 From 0.2, W-0x8001 is Withdrawn: of these policies, only `upgrade-source`
 accepts it.
@@ -1137,6 +1177,12 @@ it reads JWKs, reading every `jwk.json` vector as specified) and
 interoperates in the cross-language matrix (every library decrypts every other
 library's corpus). Each library declares the specification version and
 registry snapshot it implements.
+
+Trial-suite vectors are in `/vectors/trial/`, one file per trial suite, in
+the formats of section 15.1, with the keys they use in
+`/vectors/trial/keys.json`. A library that implements a trial suite MUST pass
+that suite's file. A library that does not implement it still conforms, and
+MUST refuse objects that use it (ADR 0059).
 
 ## Appendix A. Decision records
 
@@ -1164,6 +1210,7 @@ registry snapshot it implements.
 | W-0x8001 withdrawn (emergency path) | 0041 |
 | Upgrade runner | 0042 |
 | Re-signing unverified sources | 0043 |
+| Trial suites: tiers, admission and S-0x0002 | 0057, 0059 |
 
 ## Appendix B. Worked example
 
@@ -1216,3 +1263,10 @@ regeneration.
   whose `alg` names a wrap suite the reader does not know is skipped, not
   fatal; every other defect still rejects the set (8.5; ADR 0053). No
   wire-format change.
+- **0.3 draft, trial branch (2026-12-12):** registry tiers and trial
+  metadata; the trial-suite policy settings `allowSuites` and `optionalTier`,
+  the named policies `allow:<suite>`, `optional-tier` and
+  `upgrade-source+optional-tier`; inspection of trial suites (7.3, 11.3,
+  15.2; ADR 0057). Signature suite S-0x0002 SLH-DSA-SHAKE-256s, Proposed, as
+  trial T1 (3, 6.7, 8.1, 8.4, 11.2, 15.3; ADR 0059). The negative vector
+  `neg-unknown-signature-suite` now uses the unregistered ID 0xff01.
