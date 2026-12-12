@@ -23,6 +23,10 @@ acvp=https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a20
 fetch $acvp/ML-DSA-keyGen-FIPS204/internalProjection.json ML-DSA-keyGen-FIPS204.json d4f2771fcb883f8cb77503b6e10416b0e2d4f7c20f5cd4998fa387a3b8ac9c8c
 fetch $acvp/ML-DSA-sigGen-FIPS204/internalProjection.json ML-DSA-sigGen-FIPS204.json ba88872cab864233a00a440bd8702fc6592ab28c46f556d608c82e36a6b0d3b6
 fetch $acvp/ML-DSA-sigVer-FIPS204/internalProjection.json ML-DSA-sigVer-FIPS204.json 4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a
+# Trial T1 (ADR 0059): SLH-DSA-SHAKE-256s, used only by tools/provider-vectors/extract.py.
+fetch $acvp/SLH-DSA-keyGen-FIPS205/internalProjection.json SLH-DSA-keyGen-FIPS205.json 37e3005b8c9592ea602157e46eb7d9cd17d95455b9c5fc0c1a1a4726609c8592
+fetch $acvp/SLH-DSA-sigGen-FIPS205/internalProjection.json SLH-DSA-sigGen-FIPS205.json 88ebee9d9aa95a38cd4ecf6c0bb63668782c3af9a931acbcd6364f86e6693347
+fetch $acvp/SLH-DSA-sigVer-FIPS205/internalProjection.json SLH-DSA-sigVer-FIPS205.json fc63f0985992bad1e68d24a74b3eec2b82199b4a94b06ba7195b61c44ec092d0
 wp=https://raw.githubusercontent.com/C2SP/wycheproof/e0df04e0c033f2d25c5051dd06230336c7822358/testvectors_v1
 fetch $wp/hkdf_sha384_test.json hkdf_sha384_test.json 69ff6ea3657bb9c1b8cdffbbb4e7832353d08fd15c0d9997b03f7a6b180e3678
 fetch $wp/hmac_sha384_test.json hmac_sha384_test.json 28b9776e979dd755d852ca471043ea6cedce8b15f7a28abdf6ea9efd982b43c0

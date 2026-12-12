@@ -19,12 +19,14 @@ keeps its upstream license.
 | `rfc9180-psk.json` | RFC 9180 test vectors, [cfrg/draft-irtf-cfrg-hpke](https://github.com/cfrg/draft-irtf-cfrg-hpke) @ `5f503c56`: every PSK-mode vector, first three encryptions | BSD-3-Clause (as above) |
 | `hpke-psk-cross-check.json` | Produced in Phase 0: PSK mode for KEMs 0x0042 and 0x0051 on which Bouncy Castle 1.87, Rust `hpke` 0.15.2 and `hpke-rs` 0.8.1 agree byte for byte; key material from `hpke-pq-05.json` | MIT |
 | `mldsa87-acvp.json` | NIST ACVP ML-DSA keyGen, sigGen, sigVer (ML-DSA-87, pure, external interface), [usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server) @ `c719d09b` | NIST software notice, below |
+| `slhdsa-shake-256s-acvp.json` | NIST ACVP SLH-DSA keyGen (first 3), sigGen (pure, external interface, first 3 deterministic and 3 hedged) and sigVer (pure, external interface: the first 8 and every valid case), SLH-DSA-SHAKE-256s only, [usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server) @ `c719d09b`. Trial T1 (ADR 0059) | NIST software notice, below |
 | `wycheproof-*.json` | [C2SP/wycheproof](https://github.com/C2SP/wycheproof) @ `e0df04e0`: HKDF-SHA-384, HMAC-SHA-384, AES-256-GCM (96-bit IV, 128-bit tag) | Apache-2.0 |
 
 Changes made: only subsetting, and removal of the `comment` and `flags`
-fields from Wycheproof tests (2026-12-05).
+fields from Wycheproof tests (2026-12-05); the SLH-DSA subset was added on
+2026-12-12, by subsetting only.
 
-## NIST notice for `mldsa87-acvp.json`
+## NIST notice for `mldsa87-acvp.json` and `slhdsa-shake-256s-acvp.json`
 
 NIST-developed software is provided by NIST as a public service. You may use,
 copy, and distribute copies of the software in any medium, provided that you

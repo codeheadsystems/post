@@ -89,6 +89,27 @@ for g in load('ML-DSA-sigVer-FIPS204.json')['testGroups']:
 save('mldsa87-acvp.json', {'source': 'usnistgov/ACVP-Server@c719d09b ML-DSA-{keyGen,sigGen,sigVer}-FIPS204',
                            'keyGen': kg, 'sigGen': sg, 'sigVer': sv})
 
+# NIST ACVP SLH-DSA-SHAKE-256s, pure external interface (trial T1, ADR 0059).
+# Bouncy Castle 1.87's own tests cover only the internal interface.
+kg, sg, sv = [], [], []
+for g in load('SLH-DSA-keyGen-FIPS205.json')['testGroups']:
+    if g['parameterSet'] == 'SLH-DSA-SHAKE-256s':
+        kg += [{'skSeed': t['skSeed'], 'skPrf': t['skPrf'], 'pkSeed': t['pkSeed'], 'pk': t['pk'], 'sk': t['sk']}
+               for t in g['tests'][:3]]
+for g in load('SLH-DSA-sigGen-FIPS205.json')['testGroups']:
+    if g['parameterSet'] == 'SLH-DSA-SHAKE-256s' and g['signatureInterface'] == 'external' and g['preHash'] == 'pure':
+        for t in g['tests'][:3]:
+            sg.append({'deterministic': g['deterministic'], 'additionalRandomness': t.get('additionalRandomness'),
+                       'sk': t['sk'], 'message': t['message'], 'context': t['context'], 'signature': t['signature']})
+for g in load('SLH-DSA-sigVer-FIPS205.json')['testGroups']:
+    if g['parameterSet'] == 'SLH-DSA-SHAKE-256s' and g['signatureInterface'] == 'external' and g['preHash'] == 'pure':
+        for i, t in enumerate(g['tests']):
+            if i < 8 or t['testPassed']:
+                sv.append({'testPassed': t['testPassed'], 'reason': t['reason'], 'pk': t['pk'],
+                           'message': t['message'], 'context': t['context'], 'signature': t['signature']})
+save('slhdsa-shake-256s-acvp.json', {'source': 'usnistgov/ACVP-Server@c719d09b SLH-DSA-{keyGen,sigGen,sigVer}-FIPS205',
+                                     'keyGen': kg, 'sigGen': sg, 'sigVer': sv})
+
 # Wycheproof.
 def wp(name, flt=lambda g: True):
     tests = []

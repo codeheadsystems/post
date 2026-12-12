@@ -39,6 +39,7 @@ import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters;
 import org.bouncycastle.crypto.params.ParametersWithContext;
 import org.bouncycastle.crypto.params.ParametersWithRandom;
 import org.bouncycastle.crypto.signers.MLDSASigner;
+import org.bouncycastle.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -215,6 +216,48 @@ class ProviderConformanceTest {
             }
         }
         assertTrue(rejected > 0, "the subset must include rejections");
+    }
+
+    /**
+     * SLH-DSA-SHAKE-256s through the library's own key derivation, signing and
+     * verification (ADR 0059): NIST ACVP, pure external interface with a context.
+     * The library's 96-byte seed is the first 96 bytes of FIPS 205's private key.
+     */
+    @Test
+    void slhDsaShake256sMatchesAcvp() throws Exception {
+        Map<String, Object> f = resource("slhdsa-shake-256s-acvp.json");
+        SignatureSuite suite = SignatureSuite.SLH_DSA_SHAKE_256S;
+        for (Object o : list(f, "keyGen")) {
+            Map<String, Object> t = Json.asObject(o);
+            byte[] seed = Arrays.concatenate(hex(t, "skSeed"), hex(t, "skPrf"), hex(t, "pkSeed"));
+            SignerPrivateKey key = SignerPrivateKey.fromSeed(suite, seed);
+            assertArrayEquals(hex(t, "pk"), key.publicKey().encoded());
+            assertArrayEquals(seed, Arrays.copyOf(hex(t, "sk"), 96));
+        }
+        for (Object o : list(f, "sigGen")) {
+            Map<String, Object> t = Json.asObject(o);
+            byte[] sk = hex(t, "sk");
+            SignerPrivateKey key = SignerPrivateKey.fromSeed(suite, Arrays.copyOf(sk, 96));
+            // FIPS 205: the deterministic variant's opt_rand is PK.seed.
+            byte[] optRand = Json.bool(t, "deterministic") ? Arrays.copyOfRange(sk, 64, 96)
+                    : hex(t, "additionalRandomness");
+            byte[] signature = SignatureOps.sign(key, hex(t, "context"), hex(t, "message"), fixed(optRand));
+            assertArrayEquals(hex(t, "signature"), signature);
+        }
+        int rejected = 0;
+        int accepted = 0;
+        for (Object o : list(f, "sigVer")) {
+            Map<String, Object> t = Json.asObject(o);
+            SignerPublicKey pk = SignerPublicKey.of(suite, hex(t, "pk"));
+            boolean ok = SignatureOps.verify(pk, hex(t, "context"), hex(t, "message"), hex(t, "signature"));
+            assertEquals(Json.bool(t, "testPassed"), ok, Json.string(t, "reason"));
+            if (ok) {
+                accepted++;
+            } else {
+                rejected++;
+            }
+        }
+        assertTrue(rejected > 0 && accepted > 0, "the subset must include acceptances and rejections");
     }
 
     @Test

@@ -54,7 +54,7 @@ SPDX-FileCopyrightText = ["2026 The post authors", "IETF Trust and the persons i
 SPDX-License-Identifier = "MIT AND BSD-3-Clause"
 
 [[annotations]]
-path = ["tools/provider-vectors/data/mldsa87-acvp.json"]
+path = ["tools/provider-vectors/data/mldsa87-acvp.json", "tools/provider-vectors/data/slhdsa-shake-256s-acvp.json"]
 SPDX-FileCopyrightText = "National Institute of Standards and Technology"
 SPDX-License-Identifier = "NIST-Software"
 
