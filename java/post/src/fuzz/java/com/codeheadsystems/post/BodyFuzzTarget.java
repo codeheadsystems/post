@@ -11,7 +11,9 @@ import java.util.List;
 
 /**
  * Jazzer fuzz target for the body reader (spec section 7.2): a fixed, valid
- * header (unsigned or signed) followed by fuzzer-controlled body bytes, either
+ * header (unsigned, signed with ML-DSA-87, or signed with the trial suite
+ * SLH-DSA-SHAKE-256s, read under {@code allow:S-0x0002}) followed by
+ * fuzzer-controlled body bytes, either
  * replacing the body or mutating the real one. Run with
  * {@code ./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180}.
  *
@@ -22,8 +24,10 @@ import java.util.List;
 public final class BodyFuzzTarget {
 
     private static final LocalKeyProvider KEYS;
-    private static final byte[][] HEADERS = new byte[2][];
-    private static final byte[][] BODIES = new byte[2][];
+    private static final int VARIANTS = 3;
+    private static final byte[][] HEADERS = new byte[VARIANTS][];
+    private static final byte[][] BODIES = new byte[VARIANTS][];
+    private static final Policy POLICY = Policy.builder().allowSuite(SignatureSuite.SLH_DSA_SHAKE_256S).build();
 
     static {
         byte[] seed = new byte[64];
@@ -32,16 +36,22 @@ public final class BodyFuzzTarget {
         Arrays.fill(signerSeed, (byte) 0x24);
         RecipientPrivateKey key = RecipientPrivateKey.fromSeed(WrapSuite.MLKEM1024_BASE, seed);
         SignerPrivateKey signer = SignerPrivateKey.fromSeed(SignatureSuite.ML_DSA_87, signerSeed);
-        KEYS = LocalKeyProvider.builder().recipientPrivateKey(key).signerPrivateKey(signer).build();
+        byte[] slhSeed = new byte[96];
+        Arrays.fill(slhSeed, (byte) 0x25);
+        SignerPrivateKey slhSigner = SignerPrivateKey.fromSeed(SignatureSuite.SLH_DSA_SHAKE_256S, slhSeed);
+        KEYS = LocalKeyProvider.builder().recipientPrivateKey(key).signerPrivateKey(signer)
+                .signerPrivateKey(slhSigner).build();
         byte[] plaintext = new byte[2 * 4096 + 100];
         for (int i = 0; i < plaintext.length; i++) {
             plaintext[i] = (byte) i;
         }
         try {
-            for (int signed = 0; signed < 2; signed++) {
+            for (int signed = 0; signed < VARIANTS; signed++) {
                 Encryptor.Builder b = Encryptor.builder(KEYS).recipients(List.of(key.keyId())).chunkSizeExp(12);
                 if (signed == 1) {
                     b.signer(signer.keyId());
+                } else if (signed == 2) {
+                    b.signer(slhSigner.keyId()).allowTestOnlySuites(true);
                 }
                 byte[] object = b.build().encrypt(plaintext);
                 int headerLength = Inspector.inspect(object).headerLength();
@@ -60,9 +70,9 @@ public final class BodyFuzzTarget {
         if (data.length < 2) {
             return;
         }
-        int variant = data[0] & 1;
+        int variant = (data[0] & 0xff) % VARIANTS;
         byte[] body;
-        if ((data[0] & 2) == 0) {
+        if (((data[0] & 0xff) / VARIANTS & 1) == 0) {
             body = Arrays.copyOfRange(data, 1, data.length);
         } else {
             // Mutate the real body: resize by a signed delta, then XOR the rest of the input into it.
@@ -73,7 +83,7 @@ public final class BodyFuzzTarget {
             }
         }
         byte[] object = Bytes.concat(HEADERS[variant], body);
-        Decryptor decryptor = Decryptor.builder(KEYS).build();
+        Decryptor decryptor = Decryptor.builder(KEYS).policy(POLICY).build();
         try (DecryptingInputStream in = decryptor.decrypt(new ByteArrayInputStream(object))) {
             in.readAllBytes();
             if (!Arrays.equals(body, BODIES[variant])) {
