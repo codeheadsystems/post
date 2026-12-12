@@ -69,3 +69,7 @@ add a line below. Every registry change needs an ADR.
 | [0052](0052-cyclonedx-sboms-from-ci-only-tools.md) | Write CycloneDX SBOMs with each ecosystem's CycloneDX tool, run only in the release workflow | Accepted |
 | [0053](0053-skip-unknown-wrap-suites-in-jwk-sets.md) | Skip JWKs of unknown wrap suites in JWK Sets | Accepted |
 | [0054](0054-maven-central-with-organization-secrets.md) | Publish to Maven Central with the codeheadsystems organization's secrets | Accepted |
+| [0055](0055-hybrid-kem-combiner-for-non-lattice-wrap-suites.md) | Combine HQC and FrodoKEM with P-384 by the UG framework of draft-irtf-cfrg-hybrid-kems-12 | Proposed |
+| [0056](0056-size-limits-for-large-kem-ciphertexts.md) | Keep the format 0 limits for the trials; raise the header limit in format 1 | Proposed |
+| [0057](0057-optional-and-experimental-suite-policy.md) | Admit Optional and Experimental suites only by name or by tier switch | Proposed |
+| [0058](0058-one-signature-or-two.md) | Two signatures: a signature list in format 1, not a composite suite | Proposed |
