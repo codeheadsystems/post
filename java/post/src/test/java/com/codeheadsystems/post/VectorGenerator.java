@@ -43,7 +43,9 @@ public final class VectorGenerator {
         Map<String, String> files = g.generate();
         Files.createDirectories(vectorsDir);
         for (Map.Entry<String, String> f : files.entrySet()) {
-            Files.writeString(vectorsDir.resolve(f.getKey()), f.getValue(), StandardCharsets.UTF_8);
+            Path file = vectorsDir.resolve(f.getKey());
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, f.getValue(), StandardCharsets.UTF_8);
         }
         writeSeeds(seedsDir, g.fuzzSeeds());
         writeSeeds(jwkSeedsDir, g.jwkFuzzSeeds());
@@ -72,6 +74,8 @@ public final class VectorGenerator {
         files.put("negative.json", Json.write(file("post-negative", negatives())));
         files.put("upgrade.json", Json.write(file("post-upgrade", upgrades())));
         files.put("jwk.json", Json.write(file("post-jwk", jwkVectors.generate())));
+        files.put("trial/keys.json", Json.write(trialKeysFile()));
+        files.put("trial/s-0x0002.json", Json.write(trialS0002()));
         return files;
     }
 
@@ -86,13 +90,46 @@ public final class VectorGenerator {
 
     // ------------------------------------------------------------------ policies
 
-    /** The named policies of spec section 15.2. */
+    /**
+     * The named policies of spec section 15.2. A name may join a base policy
+     * and the trial-suite settings with {@code +}: {@code allow:S-0x0002},
+     * {@code require-signature+allow:S-0x0002}, {@code upgrade-source+optional-tier}.
+     */
     static Policy policy(String name) {
+        String[] parts = name.split("\\+", -1);
+        int first = isTrialSetting(parts[0]) ? 0 : 1;
+        Policy.Builder b = (first == 0 ? Policy.defaults() : basePolicy(parts[0])).toBuilder();
+        for (int i = first; i < parts.length; i++) {
+            String part = parts[i];
+            if (part.equals("optional-tier")) {
+                b.optionalTier(true);
+            } else if (part.startsWith("allow:") && part.length() == 14) {
+                int id = Integer.parseInt(part.substring(10), 16);
+                switch (part.substring(6, 10)) {
+                    case "W-0x" -> b.allowSuite(WrapSuite.fromId(id).orElseThrow());
+                    case "C-0x" -> b.allowSuite(ContentSuite.fromId(id).orElseThrow());
+                    case "S-0x" -> b.allowSuite(SignatureSuite.fromId(id).orElseThrow());
+                    default -> throw new IllegalArgumentException("unknown policy " + name);
+                }
+            } else {
+                throw new IllegalArgumentException("unknown policy " + name);
+            }
+        }
+        return b.build();
+    }
+
+    private static boolean isTrialSetting(String part) {
+        return part.equals("optional-tier") || part.startsWith("allow:");
+    }
+
+    private static Policy basePolicy(String name) {
         return switch (name) {
             case "default" -> Policy.defaults();
             case "allow-experimental" -> Policy.builder().allowExperimental(true).minimumSecurityClass(3).build();
             case "require-signature" -> Policy.builder().requireSignature(true).build();
             case "upgrade-source" -> Policy.upgradeSource();
+            case "strict" -> Policy.strict();
+            case "cnsa" -> Policy.cnsa();
             default -> throw new IllegalArgumentException("unknown policy " + name);
         };
     }
@@ -123,16 +160,7 @@ public final class VectorGenerator {
             m.put("key_id", r.key().keyId().toHex());
             recipients.add(m);
         }
-        List<Object> signers = new ArrayList<>();
-        for (TestKeys.Signer s : keys.signers()) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("name", s.name());
-            m.put("signature_suite", String.format("0x%04x", s.key().suite().id()));
-            m.put("private_seed", Bytes.hex(s.key().seed()));
-            m.put("public_key", Bytes.hex(s.key().publicKey().encoded()));
-            m.put("key_id", s.key().keyId().toHex());
-            signers.add(m);
-        }
+        List<Object> signers = signerEntries(keys.signers());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("format", "post-test-keys");
         m.put("version", FILE_VERSION);
@@ -142,6 +170,117 @@ public final class VectorGenerator {
         m.put("recipients", recipients);
         m.put("signers", signers);
         return m;
+    }
+
+    private static List<Object> signerEntries(java.util.Collection<TestKeys.Signer> list) {
+        List<Object> signers = new ArrayList<>();
+        for (TestKeys.Signer s : list) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", s.name());
+            m.put("signature_suite", String.format("0x%04x", s.key().suite().id()));
+            m.put("private_seed", Bytes.hex(s.key().seed()));
+            m.put("public_key", Bytes.hex(s.key().publicKey().encoded()));
+            m.put("key_id", s.key().keyId().toHex());
+            signers.add(m);
+        }
+        return signers;
+    }
+
+    /** The keys of the trial suites (spec 15.3, ADR 0059), in the format of keys.json. */
+    private Map<String, Object> trialKeysFile() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("format", "post-test-keys");
+        m.put("version", FILE_VERSION);
+        m.put("spec_version", RegistryInfo.SPEC_VERSION);
+        m.put("license", "MIT");
+        m.put("notes", "Test keys of the trial suites only, used with ../keys.json. Every key is derived from its"
+                + " name; never use them for real data.");
+        m.put("recipients", List.of());
+        m.put("signers", signerEntries(keys.trialSigners()));
+        return m;
+    }
+
+    // ------------------------------------------------------------------ trial suites
+
+    /**
+     * Trial T1: S-0x0002 SLH-DSA-SHAKE-256s (ADR 0059). Known-answer,
+     * negative and upgrade vectors in one file, each list in the format of
+     * kat.json, negative.json and upgrade.json.
+     */
+    private Map<String, Object> trialS0002() {
+        String allow = "allow:S-0x0002";
+        List<String> aliceTess = List.of("alice-w0001", "tess-s0002");
+        List<Object> kat = new ArrayList<>();
+        kat.add(kat("trial-s0002-empty", "Signed with SLH-DSA-SHAKE-256s (S-0x0002); empty plaintext.",
+                List.of("alice-w0001"), "tess-s0002", EXP, List.of(), 0, allow, aliceTess));
+        kat.add(kat("trial-s0002-single-chunk", "Signed with SLH-DSA-SHAKE-256s (S-0x0002); 100 bytes in one chunk.",
+                List.of("alice-w0001"), "tess-s0002", EXP, List.of(), 100, allow, aliceTess));
+        kat.add(kat("trial-s0002-multi-chunk",
+                "Signed with SLH-DSA-SHAKE-256s (S-0x0002); 4 KiB chunks; 9192 bytes in three chunks.",
+                List.of("alice-w0001"), "tess-s0002", EXP, List.of(), MULTI, allow, aliceTess));
+
+        List<Object> neg = new ArrayList<>();
+        Made signed = make("trial-s0002-neg", List.of("alice-w0001"), "tess-s0002", EXP, List.of(),
+                plaintext("trial-s0002-neg", MULTI));
+        byte[] object = signed.object();
+        neg.add(neg("trial-s0002-neg-default-policy",
+                "An S-0x0002 object under the default policy: Proposed and not named, so refused.",
+                object, aliceTess, "default", "policy"));
+        neg.add(neg("trial-s0002-neg-optional-tier-switch",
+                "An S-0x0002 object under optional-tier alone: the tier switch never admits a core suite.",
+                object, aliceTess, "optional-tier", "policy"));
+        neg.add(neg("trial-s0002-neg-allow-experimental",
+                "An S-0x0002 object under allow-experimental: the range-wide switch admits no trial suite.",
+                object, aliceTess, "allow-experimental", "policy"));
+        neg.add(neg("trial-s0002-neg-upgrade-source",
+                "An S-0x0002 object under upgrade-source: Proposed suites are not released, so refused.",
+                object, aliceTess, "upgrade-source", "policy"));
+        neg.add(neg("trial-s0002-neg-wrong-recipient-key",
+                "An S-0x0002 object read with mallory's key instead of alice's.",
+                object, List.of("mallory-w0001", "tess-s0002"), allow, "key-unavailable"));
+        neg.add(neg("trial-s0002-neg-wrong-signer-key",
+                "An S-0x0002 object signed by tess, read with trent's verification key under a policy that"
+                        + " requires a signature.",
+                object, List.of("alice-w0001", "trent-s0002"), "require-signature+" + allow, "key-unavailable"));
+        Header h = signed.header();
+        byte[] corruptKem = object.clone();
+        corruptKem[firstEncOffset(h)] ^= 0x01;
+        neg.add(neg("trial-s0002-neg-corrupted-kem-ciphertext",
+                "One bit of the stanza's KEM ciphertext flipped in an S-0x0002 object.",
+                corruptKem, aliceTess, allow, "authentication"));
+        byte[] corruptSig = object.clone();
+        corruptSig[object.length - 1000] ^= 0x01;
+        neg.add(neg("trial-s0002-neg-corrupted-signature",
+                "One bit of the SLH-DSA-SHAKE-256s signature flipped.",
+                corruptSig, aliceTess, allow, "authentication"));
+        neg.add(neg("trial-s0002-neg-truncated-signature",
+                "The last byte of the 29,792-byte signature removed.",
+                Arrays.copyOf(object, object.length - 1), aliceTess, allow, "authentication"));
+
+        List<Object> upgrade = new ArrayList<>();
+        upgrade.add(rewrap("trial-s0002-rewrap-to-s0001", FormatVersion.V0, "upgrade-source+" + allow,
+                "Re-wrap an object signed with S-0x0002 from alice to bob, re-signed with ML-DSA-87 (S-0x0001):"
+                        + " the object leaves the trial suite.",
+                List.of("alice-w0001"), "tess-s0002", List.of(), List.of("bob-w0001"), "sam-s0001"));
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("format", "post-trial");
+        m.put("version", FILE_VERSION);
+        m.put("spec_version", RegistryInfo.SPEC_VERSION);
+        m.put("registry_version", RegistryInfo.REGISTRY_VERSION);
+        m.put("license", "MIT");
+        m.put("suite", "S-0x0002");
+        m.put("keys", "trial/keys.json");
+        m.put("kat", kat);
+        m.put("negative", neg);
+        m.put("upgrade", upgrade);
+        return m;
+    }
+
+    /** The offset of the first byte of the first stanza's enc (spec 5.5: wrap id, key ID, enc length, enc). */
+    private static int firstEncOffset(Header h) {
+        Stanza s = h.stanzas().get(0);
+        return h.contentHeaderEnd() + 1 + 2 + 1 + s.keyId().length() + 2;
     }
 
     // ------------------------------------------------------------------ making objects
@@ -815,6 +954,13 @@ public final class VectorGenerator {
     private Map<String, Object> rewrap(String id, FormatVersion sourceFormat, String description,
             List<String> sourceRecipients, String sourceSigner, List<Extension> extensions, List<String> newRecipients,
             String newSigner) {
+        return rewrap(id, sourceFormat, "upgrade-source", description, sourceRecipients, sourceSigner, extensions,
+                newRecipients, newSigner);
+    }
+
+    private Map<String, Object> rewrap(String id, FormatVersion sourceFormat, String sourcePolicy, String description,
+            List<String> sourceRecipients, String sourceSigner, List<Extension> extensions, List<String> newRecipients,
+            String newSigner) {
         byte[] pt = plaintext(id, MULTI);
         Made source = make(id + "/source", sourceFormat, sourceRecipients, sourceSigner, EXP, extensions, pt);
         List<String> all = withSigner(withSigner(sourceRecipients, sourceSigner), newSigner);
@@ -826,12 +972,13 @@ public final class VectorGenerator {
         ScriptedRandomSource rs = ScriptedRandomSource.generating(id);
         byte[] expected;
         try {
-            expected = Upgrader.builder(keys.provider(all)).randomSource(rs).build()
+            expected = Upgrader.builder(keys.provider(all)).sourcePolicy(policy(sourcePolicy)).randomSource(rs).build()
                     .rewrap(source.object(), keys.keyIds(newRecipients), newSigner == null ? null : keys.keyId(newSigner));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         Map<String, Object> v = upgradeHead(id, description, "rewrap", withSigner(sourceRecipients, sourceSigner));
+        v.put("source_policy", sourcePolicy);
         v.put("new_recipients", newRecipients);
         Map<String, Object> inputs = new LinkedHashMap<>();
         inputs.put("stanza_ikme", rs.drawnIkme().stream().map(Bytes::hex).toList());

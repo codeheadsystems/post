@@ -14,9 +14,10 @@ byte-identical files, and CI checks that.
 | --- | --- |
 | [`keys.json`](keys.json) | Every test key by name: recipient keys (wrap suite, private seed, public key, PSK identifier and PSK, key ID) and signer keys. Test keys only. |
 | [`kat.json`](kat.json) | 17 known-answer vectors: every Active suite with empty, single-chunk and multi-chunk bodies, a plaintext of exactly two chunks, the default 64 KiB and the largest 1 MiB chunk sizes, a signed object, three recipients with an unknown non-critical extension, the withdrawn test-only suite W-0x8001 (read under `upgrade-source` from v0.2), and two objects in format 1, the test-only preview of 1.0 (one of them signed). Each lists its `format_major`, its inputs (`object_id`, `dek`, each stanza's `ikmE`, the signature randomness) and the intermediate values of spec section 6. |
-| [`negative.json`](negative.json) | 47 objects that must be rejected, each with the expected error type: 24 `format`, 17 `authentication`, 4 `policy`, 2 `key-unavailable`. v0.2 added a format 1 header MACed with the format 0 label, a transformed object signed with the old version's context, and W-0x8001 under `allow-experimental`; the unknown format version is now 2. |
+| [`negative.json`](negative.json) | 47 objects that must be rejected, each with the expected error type: 24 `format`, 17 `authentication`, 4 `policy`, 2 `key-unavailable`. v0.2 added a format 1 header MACed with the format 0 label, a transformed object signed with the old version's context, and W-0x8001 under `allow-experimental`; the unknown format version is now 2. The unknown signature suite is 0xff01 (it was 0x0002 until S-0x0002 was registered). |
 | [`jwk.json`](jwk.json) | 204 JWK and JWK Set vectors (spec sections 8.4 and 8.5): 31 valid (public and private JWKs of every registered wrap suite and S-0x0001, sets of public and of mixed keys, an empty set, optional `use`, unknown members, escapes, white space, the shortest and longest PSK identifiers, the 32-level nesting limit, the 1 MiB size limit, and JWKs of unknown wrap suites skipped in sets) and 173 that must be rejected with `format` (`kty`, `alg`, `use`, `pub`, `priv`, `kid` and `post_psk_id` errors, wrong key kinds, duplicate members (also written once raw and once escaped) and key IDs, strict base64url, JSON syntax, UTF-8 and surrogates, nesting and size over the limits, malformed sets, and skipped JWKs that break a rule that does not depend on the suite). |
 | [`upgrade.json`](upgrade.json) | 14 upgrade vectors (spec section 12): 5 re-wraps (W-0x8001 to W-0x0001, W-0x0003 to W-0x0001 keeping an unknown extension, re-wrap with a new signature, and a format 1 object unsigned and re-signed, which keeps format 1); 6 header transforms (from format 0 to 1: unsigned, re-signed, a signed source made unsigned, and stanzas for W-0x0001 and W-0x0002 with an unknown extension; from format 1 back to 0: unsigned and re-signed); 3 re-encrypts (W-0x0003 to W-0x0001 with another chunk size, a signed object to format 1 signed, and W-0x8001 to W-0x0002). |
+| [`trial/`](trial/) | Trial-suite vectors (spec section 15.3, ADR 0057). Only a library that implements a trial suite runs its file; every other library must refuse objects that use it. [`trial/keys.json`](trial/keys.json) holds the trial keys (`tess-s0002`, `trent-s0002`); [`trial/s-0x0002.json`](trial/s-0x0002.json) is trial T1, SLH-DSA-SHAKE-256s (ADR 0059): 3 known-answer vectors (empty, single-chunk and multi-chunk, under `allow:S-0x0002`), 9 negative vectors (refused under `default`, `optional-tier`, `allow-experimental` and `upgrade-source`; wrong recipient key; wrong signer key under `require-signature+allow:S-0x0002`; a corrupted KEM ciphertext, a corrupted and a truncated signature) and 1 upgrade vector (a re-wrap that re-signs with ML-DSA-87). |
 
 ## Using them
 
@@ -29,6 +30,12 @@ byte-identical files, and CI checks that.
   | `allow-experimental` | `default` plus experimental IDs, minimum class 3 |
   | `require-signature` | `default` plus a required, verified signature |
   | `upgrade-source` | every known suite and format version in any released state (not Proposed), experimental allowed, minimum class 1; from v0.2 the only one that reads W-0x8001 |
+  | `allow:<suite>` | `default` plus the named trial suite, for example `allow:S-0x0002` |
+  | `optional-tier` | `default` plus every Optional-tier suite |
+
+  Names join with `+`: a base policy, then trial settings, for example
+  `require-signature+allow:S-0x0002` or `upgrade-source+allow:S-0x0002`
+  (spec section 15.2).
 
 - **Known-answer:** decrypt `object` and compare with `plaintext`. A library
   that can derandomize HPKE encapsulation should also rebuild `object` byte for

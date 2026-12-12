@@ -80,6 +80,24 @@ public final class Policy {
         return new Builder();
     }
 
+    /** A builder that starts from this policy's settings. */
+    public Builder toBuilder() {
+        Builder b = new Builder();
+        b.allowedStates = EnumSet.noneOf(SuiteState.class);
+        b.allowedStates.addAll(allowedStates);
+        b.allowExperimental = allowExperimental;
+        b.minimumSecurityClass = minimumSecurityClass;
+        b.wrapSuites = Builder.copy(wrapSuites, WrapSuite.class);
+        b.contentSuites = Builder.copy(contentSuites, ContentSuite.class);
+        b.signatureSuites = Builder.copy(signatureSuites, SignatureSuite.class);
+        b.requireSignature = requireSignature;
+        b.maxChunkSizeExp = maxChunkSizeExp;
+        b.maxRecipients = maxRecipients;
+        b.allowedTrialSuites.addAll(allowedTrialSuites);
+        b.optionalTier = optionalTier;
+        return b;
+    }
+
     /** True if signed objects are required. */
     public boolean requiresSignature() {
         return requireSignature;

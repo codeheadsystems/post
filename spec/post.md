@@ -1152,9 +1152,12 @@ numbers, and an absent value is `null`. Every file has the top-level members
 | `upgrade-source` | Every known suite and format version in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
 | `allow:<suite>` | The default policy, plus `allowSuites` = {suite}, for example `allow:S-0x0002` (ADR 0057). |
 | `optional-tier` | The default policy, plus `optionalTier`. |
-| `upgrade-source+optional-tier` | `upgrade-source`, plus `optionalTier`. |
 
-None of the other named policies admits a trial suite.
+None of the other named policies admits a trial suite. Names join with `+`:
+a base policy from these tables (the default policy if the first part is a
+trial setting), then any number of `allow:<suite>` and `optional-tier`
+settings, for example `upgrade-source+optional-tier` or
+`require-signature+allow:S-0x0002`.
 
 From 0.2, W-0x8001 is Withdrawn: of these policies, only `upgrade-source`
 accepts it.
@@ -1178,9 +1181,12 @@ interoperates in the cross-language matrix (every library decrypts every other
 library's corpus). Each library declares the specification version and
 registry snapshot it implements.
 
-Trial-suite vectors are in `/vectors/trial/`, one file per trial suite, in
-the formats of section 15.1, with the keys they use in
-`/vectors/trial/keys.json`. A library that implements a trial suite MUST pass
+Trial-suite vectors are in `/vectors/trial/`, one file per trial suite
+(format `post-trial`), with the keys they use in `/vectors/trial/keys.json`
+(in the format of `keys.json`; names do not repeat those of `keys.json`). A
+trial file has the members of section 15.1's common header, `suite` (for
+example `"S-0x0002"`), and the lists `kat`, `negative` and `upgrade`, whose
+vectors have the members of `kat.json`, `negative.json` and `upgrade.json`. A library that implements a trial suite MUST pass
 that suite's file. A library that does not implement it still conforms, and
 MUST refuse objects that use it (ADR 0059).
 

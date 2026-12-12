@@ -29,18 +29,26 @@ final class KeysFile {
         this.entries = Collections.unmodifiableMap(entries);
     }
 
-    static KeysFile load(Path file) throws IOException {
-        Map<String, Object> f = Json.asObject(Json.parse(Files.readString(file, StandardCharsets.UTF_8)));
+    /** Loads one or more keys files (keys.json, then trial/keys.json); names must be unique across them. */
+    static KeysFile load(Path... files) throws IOException {
         Map<String, Entry> entries = new LinkedHashMap<>();
-        for (Object o : Json.array(f, "recipients")) {
-            Map<String, Object> e = Json.asObject(o);
-            entries.put(Json.string(e, "name"), new Entry(Json.string(e, "name"), e, false));
-        }
-        for (Object o : Json.array(f, "signers")) {
-            Map<String, Object> e = Json.asObject(o);
-            entries.put(Json.string(e, "name"), new Entry(Json.string(e, "name"), e, true));
+        for (Path file : files) {
+            Map<String, Object> f = Json.asObject(Json.parse(Files.readString(file, StandardCharsets.UTF_8)));
+            for (Object o : Json.array(f, "recipients")) {
+                add(entries, Json.asObject(o), false);
+            }
+            for (Object o : Json.array(f, "signers")) {
+                add(entries, Json.asObject(o), true);
+            }
         }
         return new KeysFile(entries);
+    }
+
+    private static void add(Map<String, Entry> entries, Map<String, Object> e, boolean signer) {
+        String name = Json.string(e, "name");
+        if (entries.put(name, new Entry(name, e, signer)) != null) {
+            throw new IllegalArgumentException("duplicate key name " + name);
+        }
     }
 
     Collection<Entry> entries() {

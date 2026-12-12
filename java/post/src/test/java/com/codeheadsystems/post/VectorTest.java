@@ -58,7 +58,7 @@ class VectorTest {
 
     static {
         try {
-            KEYS = KeysFile.load(DIR.resolve("keys.json"));
+            KEYS = KeysFile.load(DIR.resolve("keys.json"), DIR.resolve("trial/keys.json"));
         } catch (IOException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -178,20 +178,59 @@ class VectorTest {
 
     @TestFactory
     Stream<DynamicTest> negativeVectors() throws IOException {
-        return vectors("negative.json").stream().map(v -> DynamicTest.dynamicTest(Json.string(v, "id"), () -> {
-            Decryptor d = Decryptor.builder(provider(names(v, "decrypt_with")))
-                    .policy(VectorGenerator.policy(Json.string(v, "policy"))).build();
-            PostException e = assertThrows(PostException.class, () -> d.decrypt(hex(v, "object")));
-            assertEquals(Json.string(v, "expected_error"), e.vectorName());
-            assertEquals(null, e.getCause());
-            // The same through a source that returns only a few bytes per read.
-            PostException t = assertThrows(PostException.class, () -> {
-                try (DecryptingInputStream in = d.decrypt(new TrickleInputStream(hex(v, "object")))) {
-                    in.readAllBytes();
+        return vectors("negative.json").stream()
+                .map(v -> DynamicTest.dynamicTest(Json.string(v, "id"), () -> negative(v)));
+    }
+
+    static void negative(Map<String, Object> v) {
+        Decryptor d = Decryptor.builder(provider(names(v, "decrypt_with")))
+                .policy(VectorGenerator.policy(Json.string(v, "policy"))).build();
+        PostException e = assertThrows(PostException.class, () -> d.decrypt(hex(v, "object")));
+        assertEquals(Json.string(v, "expected_error"), e.vectorName());
+        assertEquals(null, e.getCause());
+        // The same through a source that returns only a few bytes per read.
+        PostException t = assertThrows(PostException.class, () -> {
+            try (DecryptingInputStream in = d.decrypt(new TrickleInputStream(hex(v, "object")))) {
+                in.readAllBytes();
+            }
+        });
+        assertEquals(Json.string(v, "expected_error"), t.vectorName());
+    }
+
+    // ------------------------------------------------------------------ trial suites (spec 15.3)
+
+    /** Every file in vectors/trial/ except keys.json: known-answer, negative and upgrade vectors of one trial suite. */
+    @TestFactory
+    Stream<DynamicTest> trialVectors() throws IOException {
+        List<DynamicTest> tests = new ArrayList<>();
+        try (Stream<Path> files = Files.list(DIR.resolve("trial"))) {
+            for (Path f : files.sorted().filter(f -> !f.getFileName().toString().equals("keys.json")).toList()) {
+                Map<String, Object> file = load("trial/" + f.getFileName());
+                assertEquals("post-trial", Json.string(file, "format"));
+                for (Object o : Json.array(file, "kat")) {
+                    Map<String, Object> v = Json.asObject(o);
+                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> {
+                        kat(v);
+                        // The Inspector reports the trial suite with its tier, state and pinned revision.
+                        HeaderInfo info = Inspector.inspect(hex(v, "object"));
+                        HeaderInfo.TrialSuiteInfo t = info.trialSuites().stream()
+                                .filter(x -> x.suite().equals(Json.string(file, "suite"))).findFirst().orElseThrow();
+                        assertFalse(t.upstreamRevision().isEmpty());
+                        assertFalse(t.reviewDate().isEmpty());
+                    }));
                 }
-            });
-            assertEquals(Json.string(v, "expected_error"), t.vectorName());
-        }));
+                for (Object o : Json.array(file, "negative")) {
+                    Map<String, Object> v = Json.asObject(o);
+                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> negative(v)));
+                }
+                for (Object o : Json.array(file, "upgrade")) {
+                    Map<String, Object> v = Json.asObject(o);
+                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> upgrade(v)));
+                }
+            }
+        }
+        assertFalse(tests.isEmpty());
+        return tests.stream();
     }
 
     // ------------------------------------------------------------------ upgrade

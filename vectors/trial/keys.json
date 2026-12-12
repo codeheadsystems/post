@@ -1,0 +1,24 @@
+{
+  "format": "post-test-keys",
+  "version": 1,
+  "spec_version": "0.2",
+  "license": "MIT",
+  "notes": "Test keys of the trial suites only, used with ../keys.json. Every key is derived from its name; never use them for real data.",
+  "recipients": [],
+  "signers": [
+    {
+      "name": "tess-s0002",
+      "signature_suite": "0x0002",
+      "private_seed": "8f10336766758e33154bf0fca82e0c21ee712e66182d45ebc73327c296c54b0a83cae8c0b429d93ae16d99cc441053dbfc9a793f54bc992a6ca6833c76eb51708ef38cbd7cc391b57444c9c92b2f4a1206c2474c10fc1934fb972b2ce15fddaa",
+      "public_key": "8ef38cbd7cc391b57444c9c92b2f4a1206c2474c10fc1934fb972b2ce15fddaafbcecb9491ee0e41a68ec18dfea34d5335bc942b4f5834b98245a9a3b935b32e",
+      "key_id": "9a47c887e7cc17b8ea7468f36fec281f2f5a4b4b24f5c3cd295c60a7968a270f"
+    },
+    {
+      "name": "trent-s0002",
+      "signature_suite": "0x0002",
+      "private_seed": "2d5c1ee23ab6fa101d36f42693047ccb677d681518704fd929951b7b24f3a7e5f29bf170c4f42144eeb5e9a47d902ce6346e532abfadc925adf82a1a97892a59bfec15b50cd092783110a1404b27055aef65907428d81dee23ccbe63af394e67",
+      "public_key": "bfec15b50cd092783110a1404b27055aef65907428d81dee23ccbe63af394e67fe972fc6e3db8b34d65e939f7e1ca5956eb603c4ceea6455c20d6e9f4019ab5e",
+      "key_id": "29a25a6ebc937e2a8d826f97ba32710d115ee5b4e0ffa01bb45cd91c89903f8e"
+    }
+  ]
+}
