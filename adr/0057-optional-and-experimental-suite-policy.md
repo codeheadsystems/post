@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0057. Admit Optional and Experimental suites only by name or by tier switch
 
-- **Status:** Proposed (for the maintainer's review at Gate 1 of the optional-suites trials)
+- **Status:** Accepted (by the maintainer, 2026-12-12, at Gate 1 of the optional-suites trials); supersedes ADR 0036's Proposed rule for suites with a non-core tier
 - **Date:** 2026-12-11
 - **Related:** ADR 0012, ADR 0019, ADR 0023, ADR 0032, ADR 0036, ADR 0055,
   ADR 0056, ADR 0058; spec sections 7.3, 11.1, 11.3, 11.4, 15.2; registry IDs

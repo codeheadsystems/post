@@ -51,7 +51,7 @@ add a line below. Every registry change needs an ADR.
 | [0033](0033-go-library-setup.md) | Build the Go library on the standard library alone | Accepted |
 | [0034](0034-rust-library-setup.md) | Build the Rust library on the hpke crate and RustCrypto | Accepted (license clause superseded by 0037) |
 | [0035](0035-interop-matrix-and-ci.md) | Run a cross-language interop matrix from one corpus, in CI | Accepted |
-| [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted |
+| [0036](0036-writers-produce-only-active-suites.md) | Writers produce only Active suites; candidates are tested as test-only entries | Accepted (Proposed rule superseded by 0057 for tiered suites) |
 | [0037](0037-permissive-dependency-licenses.md) | Accept permissive licenses in dependency trees, never copyleft | Accepted |
 | [0038](0038-signature-verification-and-dependabot.md) | Verify Java dependency signatures, and let Dependabot propose updates | Accepted |
 | [0039](0039-format-versions-and-format-1-preview.md) | Register format versions, and define format 1 as a test-only preview of 1.0 | Accepted |
@@ -69,7 +69,7 @@ add a line below. Every registry change needs an ADR.
 | [0052](0052-cyclonedx-sboms-from-ci-only-tools.md) | Write CycloneDX SBOMs with each ecosystem's CycloneDX tool, run only in the release workflow | Accepted |
 | [0053](0053-skip-unknown-wrap-suites-in-jwk-sets.md) | Skip JWKs of unknown wrap suites in JWK Sets | Accepted |
 | [0054](0054-maven-central-with-organization-secrets.md) | Publish to Maven Central with the codeheadsystems organization's secrets | Accepted |
-| [0055](0055-hybrid-kem-combiner-for-non-lattice-wrap-suites.md) | Combine HQC and FrodoKEM with P-384 by the UG framework of draft-irtf-cfrg-hybrid-kems-12 | Proposed |
+| [0055](0055-hybrid-kem-combiner-for-non-lattice-wrap-suites.md) | Combine HQC and FrodoKEM with P-384 by the UG framework of draft-irtf-cfrg-hybrid-kems-12 | Proposed (on hold until vectors exist) |
 | [0056](0056-size-limits-for-large-kem-ciphertexts.md) | Keep the format 0 limits for the trials; raise the header limit in format 1 | Proposed |
-| [0057](0057-optional-and-experimental-suite-policy.md) | Admit Optional and Experimental suites only by name or by tier switch | Proposed |
+| [0057](0057-optional-and-experimental-suite-policy.md) | Admit Optional and Experimental suites only by name or by tier switch | Accepted (supersedes 0036's Proposed rule for tiered suites) |
 | [0058](0058-one-signature-or-two.md) | Two signatures: a signature list in format 1, not a composite suite | Proposed |

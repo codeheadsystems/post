@@ -155,3 +155,16 @@ independent audit for them.
 3. **Lifecycle and ranges.** The task's "state Proposed" and S-0x0002 in the standard range conflict with spec 11.3, 11.4 and ADR 0036. ADR 0057 proposes how to reconcile them.
 4. **The combiner rule.** ADR 0055 needs an exception to CLAUDE.md's combiner rule, because the generic framework has no published vectors.
 5. **Go SLH-DSA.** A port needs circl, which would be the Go library's first dependency outside the standard library (ADR 0033).
+
+## Gate 1 decisions (2026-12-12)
+
+- **ADR 0055 is not approved.** The maintainer requires published test
+  vectors for the hybrid combiner before any implementation. T2
+  (FrodoKEM) and T3 (HQC) wait for them.
+- **ADR 0057 is accepted.**
+- **HQC pin:** v5.1 as of the 2026-11-09 specification, reference
+  implementation `v5.1.0`, as recommended in point 1. This replaces the
+  task's 2026-10-12 pin.
+- **Go stays out of the trials.** No circl dependency.
+- **ADR 0056:** pending; the maintainer asked for more detail on its
+  consequences.

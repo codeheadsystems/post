@@ -5,7 +5,9 @@ SPDX-License-Identifier: MIT
 
 # 0055. Combine HQC and FrodoKEM with P-384 by the UG framework of draft-irtf-cfrg-hybrid-kems-12
 
-- **Status:** Proposed (needs the maintainer's approval at Gate 1: it relaxes a hard rule and adds a construction)
+- **Status:** Proposed; not approved at Gate 1 (2026-12-12). The maintainer
+  requires published test vectors for the combined HQC and FrodoKEM hybrids
+  before any implementation; T2 and T3 wait for them
 - **Date:** 2026-12-11
 - **Related:** ADR 0006, ADR 0026, ADR 0056, ADR 0057; spec sections 3,
   6.4, 8.1, 8.2, 11.4; registry IDs W-0x0001, W-0x8101, W-0x8103
