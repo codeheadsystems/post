@@ -73,3 +73,4 @@ add a line below. Every registry change needs an ADR.
 | [0056](0056-size-limits-for-large-kem-ciphertexts.md) | Keep the format 0 limits for the trials; raise the header limit in format 1 | Proposed |
 | [0057](0057-optional-and-experimental-suite-policy.md) | Admit Optional and Experimental suites only by name or by tier switch | Accepted (supersedes 0036's Proposed rule for tiered suites) |
 | [0058](0058-one-signature-or-two.md) | Two signatures: a signature list in format 1, not a composite suite | Proposed |
+| [0059](0059-slh-dsa-shake-256s-as-s-0x0002.md) | SLH-DSA-SHAKE-256s as S-0x0002: a Proposed core suite admitted only by name | Accepted |
