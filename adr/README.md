@@ -65,7 +65,7 @@ add a line below. Every registry change needs an ADR.
 | [0048](0048-read-jwks-strictly.md) | Read JWKs and JWK Sets strictly, with one error type | Accepted (set rule superseded by 0053 for unknown wrap suites) |
 | [0049](0049-strict-json-reader-for-jwks.md) | Parse JWK JSON with a small strict reader in each library | Accepted |
 | [0050](0050-post-command-line-contract.md) | Define the `post` command-line contract for keygen, encrypt and decrypt | Accepted |
-| [0051](0051-release-process-and-artifacts.md) | Release 0.x from a tag, attest every artifact, and publish only after approval | Accepted (Maven Central secrets and signing superseded by 0054) |
+| [0051](0051-release-process-and-artifacts.md) | Release 0.x from a tag, attest every artifact, and publish only after approval | Accepted (Maven Central secrets and signing superseded by 0054; crates.io token by 0060) |
 | [0052](0052-cyclonedx-sboms-from-ci-only-tools.md) | Write CycloneDX SBOMs with each ecosystem's CycloneDX tool, run only in the release workflow | Accepted |
 | [0053](0053-skip-unknown-wrap-suites-in-jwk-sets.md) | Skip JWKs of unknown wrap suites in JWK Sets | Accepted |
 | [0054](0054-maven-central-with-organization-secrets.md) | Publish to Maven Central with the codeheadsystems organization's secrets | Accepted |
@@ -74,3 +74,4 @@ add a line below. Every registry change needs an ADR.
 | [0057](0057-optional-and-experimental-suite-policy.md) | Admit Optional and Experimental suites only by name or by tier switch | Accepted (supersedes 0036's Proposed rule for tiered suites) |
 | [0058](0058-one-signature-or-two.md) | Two signatures: a signature list in format 1, not a composite suite | Proposed |
 | [0059](0059-slh-dsa-shake-256s-as-s-0x0002.md) | SLH-DSA-SHAKE-256s as S-0x0002: a Proposed core suite admitted only by name | Accepted |
+| [0060](0060-crates-io-token-as-an-organization-secret.md) | Publish to crates.io with an organization secret | Accepted |

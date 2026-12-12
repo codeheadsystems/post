@@ -86,15 +86,17 @@ named exactly `release-maven`, `release-crates` and `release-go`. For each:
 | `release-maven` | `GPG_PRIVATE_KEY` (organization) | base64 of the exported PGP secret key that signs the Maven publication |
 | `release-maven` | `GPG_PASSPHRASE` (organization) | Its passphrase |
 | `release-maven` | `GPG_KEY_ID` (organization) | The key ID or fingerprint gpg signs with |
-| `release-crates` | `CARGO_REGISTRY_TOKEN` (environment) | A crates.io API token |
+| `release-crates` | `CARGO_REGISTRY_TOKEN` (organization) | A crates.io API token for `post-envelope` and `post-cli` |
 | `release-go` | (none) | The job tags with the workflow's own token |
 
-The Maven Central secrets are the codeheadsystems organization's, shared
-with hofmann-elimination (ADR 0054); only the `release-maven` jobs name
-them. In the organization's **Settings, Secrets and variables, Actions**,
-each one's repository access must include `post`. Add
-`CARGO_REGISTRY_TOKEN` as an **environment secret** of `release-crates`,
-never as a repository secret.
+Every release secret is an organization secret of codeheadsystems. The
+Maven Central secrets are shared with hofmann-elimination (ADR 0054); only
+the `release-maven` jobs name them. `CARGO_REGISTRY_TOKEN` is post's own
+(ADR 0060); only the `publish-crates` job names it. In the organization's
+**Settings, Secrets and variables, Actions**, each one's repository access
+must include `post`, and should include only the repositories that need
+it. Do not also create a repository or environment secret of the same
+name: GitHub would use that one instead.
 
 The three environments were created on 2026-12-11 with the maintainer as
 required reviewer and a `v*` tag rule.
@@ -167,17 +169,20 @@ in the same change.
 
 1. Log in at <https://crates.io> with the GitHub account that should own the
    crates, and verify an e-mail address.
-2. Create an API token scoped to `publish-new` and `publish-update`. For the
-   first release it cannot be limited to crate names that do not exist yet;
-   afterwards, replace it with one limited to `post-envelope` and
-   `post-cli`. Store it as `CARGO_REGISTRY_TOKEN`:
-   `gh secret set CARGO_REGISTRY_TOKEN --env release-crates --repo codeheadsystems/post`
-   (it prompts for the value).
+2. Under **Account Settings, API Tokens, New Token**, create a token with
+   only the scopes `publish-new` and `publish-update`, limited to the crates
+   `post-envelope` and `post-cli` (or the pattern `post-*` if the form
+   refuses names that do not exist yet), with an expiry. crates.io shows it
+   once. Store it as the organization secret `CARGO_REGISTRY_TOKEN`
+   (ADR 0060), with repository access limited to post:
+   `gh secret set CARGO_REGISTRY_TOKEN --org codeheadsystems --visibility selected --repos post`
+   (it prompts for the value; it needs an organization admin). Before it
+   expires, create a new one and replace the secret.
 3. The crates belong to the account that published them. After the first
    publish, add a co-owner (`cargo owner --add github:codeheadsystems:TEAM`
    or another maintainer) so the crates do not depend on one account.
 4. After the first publish, consider crates.io trusted publishing (OIDC) to
-   replace the token (a change to ADR 0051).
+   replace the token (a change to ADR 0051 and ADR 0060).
 
 ### 6. The repository
 
