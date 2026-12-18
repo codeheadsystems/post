@@ -14,6 +14,12 @@ workflow refuses to publish without a heading of that form.
 Versions: the libraries' `MAJOR.MINOR` is the specification version they
 implement (libraries 0.2.x implement specification 0.2).
 
+## Unreleased
+
+- `post`: an option's value may start with `--`. A `kid` is base64url, so
+  about one key in 4,096 has a `kid` that starts with `--`; `--to` and
+  `--signer` refused such keys as a missing value (exit status 2).
+
 ## 0.2.0 (2026-12-12)
 
 The first published release: specification 0.2, registry 0.2.0, and the

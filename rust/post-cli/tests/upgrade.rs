@@ -1176,3 +1176,82 @@ fn a_result_with_other_plaintext_fails_verification() {
         assert_eq!(&f.get(name), bytes, "{name} replaced");
     }
 }
+
+/// Keys whose `kid`s start with `--` (key IDs starting 0xfb 0xe_), found once
+/// by trying PSK identifiers and seeds. A `kid` is base64url, so about one key
+/// in 4,096 is like this; the option parser once took such a value for a
+/// missing one.
+fn dash_keys() -> (RecipientPrivateKey, SignerPrivateKey) {
+    let recipient = RecipientPrivateKey::from_seed_with_psk_identifier(
+        WrapSuite::Mlkem1024P384Psk,
+        &[0x2d; 32],
+        b"kms/dash-2477",
+    )
+    .expect("recipient");
+    let mut seed = [0u8; 32];
+    seed[..4].copy_from_slice(&2862u32.to_be_bytes());
+    let signer = SignerPrivateKey::from_seed(SignatureSuite::MlDsa87, &seed).expect("signer");
+    (recipient, signer)
+}
+
+#[test]
+fn kids_that_start_with_two_dashes_are_option_values() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let (recipient, signer) = dash_keys();
+    let to = kid(recipient.key_id());
+    let by = kid(signer.key_id());
+    assert!(to.starts_with("--") && by.starts_with("--"), "{to} {by}");
+
+    // Add both keys, and the recipient's PSK, to the fixture's key files.
+    let psk = [0x3c; 48];
+    let mut jwks: Value =
+        serde_json::from_str(&std::fs::read_to_string(&f.jwks).expect("jwks")).expect("JSON");
+    let list = jwks["keys"].as_array_mut().expect("keys");
+    list.push(json!({
+        "kty": "AKP",
+        "alg": format!("post-W-0x{:04x}", recipient.suite().id()),
+        "use": "enc",
+        "pub": b64(recipient.public_key().encoded()),
+        "priv": b64(recipient.seed()),
+        "kid": to,
+        "post_psk_id": b64(b"kms/dash-2477"),
+    }));
+    list.push(json!({
+        "kty": "AKP",
+        "alg": "ML-DSA-87",
+        "use": "sig",
+        "pub": b64(signer.public_key().encoded()),
+        "priv": b64(signer.seed()),
+        "kid": by,
+    }));
+    std::fs::write(&f.jwks, jwks.to_string()).expect("jwks");
+    let mut psks: Value =
+        serde_json::from_str(&std::fs::read_to_string(&f.psks).expect("psks")).expect("JSON");
+    psks[&to] = Value::from(b64(&psk));
+    std::fs::write(&f.psks, psks.to_string()).expect("psks");
+
+    let pt = plaintext(9, 3000);
+    f.put("a.post", &encrypt(&keys, &[&keys.dave], false, &pt));
+    for sub in ["plan", "run"] {
+        let out = f.post(sub, &["--to", &to, "--signer", &by]);
+        assert!(
+            out.status.success(),
+            "{sub}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let upgraded = f.get("a.post");
+    assert!(recipients_of(&upgraded) == vec![recipient.key_id().clone()]);
+    let signature = Inspector::inspect(&upgraded).expect("inspects").signature;
+    assert!(signature.is_some_and(|s| &s.key_id == signer.key_id()));
+    let mut p = LocalKeyProvider::new();
+    p.add_recipient_private_key(recipient.clone());
+    p.add_pre_shared_key(
+        recipient.key_id().clone(),
+        PreSharedKey::new(&psk).expect("psk"),
+    );
+    p.add_signer_public_key(signer.public_key().clone());
+    assert_eq!(Decryptor::new(p).decrypt(&upgraded).expect("decrypts"), pt);
+}

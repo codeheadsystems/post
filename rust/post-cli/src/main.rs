@@ -71,6 +71,10 @@ const RUN_FLAGS: [&str; 3] = ["test-corrupt", "test-substitute", "test-touch-sou
 /// Parses options against the subcommand's lists. An unknown option, a
 /// repeated one (other than those in `lists_allowed`), or a missing value is
 /// an error (exit status 2) before anything is read or written.
+///
+/// An option that takes a value takes the next argument, whatever it starts
+/// with: a `kid` is base64url, so about one key in 4,096 has a `kid` that
+/// starts with `--`.
 pub fn parse_options(
     args: &[String],
     values_allowed: &[&str],
@@ -97,7 +101,6 @@ pub fn parse_options(
         }
         let value = args
             .get(i + 1)
-            .filter(|v| !v.starts_with("--"))
             .ok_or_else(|| format!("--{name} needs a value"))?;
         if lists_allowed.contains(&name) {
             lists
@@ -452,5 +455,46 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => usage(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, String> {
+        let args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        parse_options(&args, &["to", "signer"], &["recipients"], &["force"])
+    }
+
+    #[test]
+    fn a_value_may_start_with_two_dashes() {
+        // A base64url kid can start with "--".
+        let args = parse(&[
+            "--to",
+            "--3vsW",
+            "--recipients",
+            "--x",
+            "--signer",
+            "--force",
+        ])
+        .expect("parses");
+        assert_eq!(args.get("to"), Some("--3vsW"));
+        assert_eq!(args.get("signer"), Some("--force"));
+        assert_eq!(args.list("recipients"), ["--x".to_string()]);
+        assert!(!args.flag("force"));
+    }
+
+    #[test]
+    fn missing_values_and_strays_are_still_errors() {
+        assert_eq!(
+            parse(&["--to"]).err().as_deref(),
+            Some("--to needs a value")
+        );
+        // The value is taken, and what follows it is a stray argument.
+        assert!(parse(&["--to", "--force", "x"]).is_err());
+        assert!(parse(&["--to", "a", "--to", "b"]).is_err());
+        assert!(parse(&["--force", "--force"]).is_err());
+        assert!(parse(&["--unknown", "a"]).is_err());
     }
 }
