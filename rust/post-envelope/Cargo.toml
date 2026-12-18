@@ -19,7 +19,7 @@ categories = ["cryptography"]
 # provider conformance tests and the byte-for-byte vector tests to pass.
 [dependencies]
 hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "mlkem", "nistp", "aes", "hkdfsha2"] }
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"] }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 hkdf = { version = "=0.13.0", default-features = false }
@@ -27,7 +27,7 @@ hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
 sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
-getrandom = { version = "=0.4.3", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }
 rand_core = { version = "=0.10.1", default-features = false }
 
 [features]
