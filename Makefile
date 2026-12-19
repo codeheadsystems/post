@@ -22,6 +22,15 @@ GRADLEW ?= ./gradlew
 FUZZ_SECONDS ?= 30
 RUST_NIGHTLY ?= nightly
 
+# tools/interop/run.py and tools/drill/run.py run `go` from PATH. When GO names
+# a Go other than the one on PATH, put its directory first so they use it too.
+GO_BIN := $(shell command -v $(GO) 2>/dev/null)
+ifneq ($(GO_BIN),$(shell command -v go 2>/dev/null))
+ifneq ($(GO_BIN),)
+export PATH := $(patsubst %/,%,$(dir $(GO_BIN))):$(PATH)
+endif
+endif
+
 .DEFAULT_GOAL := test
 
 .PHONY: all test lint interop drill fuzz \
