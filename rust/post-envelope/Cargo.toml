@@ -18,7 +18,7 @@ categories = ["cryptography"]
 # Every dependency is pinned exactly (ADR 0034). Changing one requires the
 # provider conformance tests and the byte-for-byte vector tests to pass.
 [dependencies]
-hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "mlkem", "nistp", "aes", "hkdfsha2"] }
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "mlkem", "nistp", "aes", "hkdfsha2"] }
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"] }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
