@@ -6,7 +6,8 @@ SPDX-License-Identifier: MIT
 # 0059. SLH-DSA-SHAKE-256s as S-0x0002: a Proposed core suite admitted only by name
 
 - **Status:** Accepted (decided while implementing trial T1, 2026-12-12; the
-  maintainer approved starting T1 in Java and Rust)
+  maintainer approved starting T1 in Java and Rust); admission, the
+  Inspector rule and the location of the vectors superseded by ADR 0061
 - **Date:** 2026-12-12
 - **Related:** ADR 0010, ADR 0022, ADR 0023, ADR 0025, ADR 0034, ADR 0036,
   ADR 0037, ADR 0048, ADR 0057; spec sections 3, 6.7, 7.3, 8.1, 8.4, 11.2,

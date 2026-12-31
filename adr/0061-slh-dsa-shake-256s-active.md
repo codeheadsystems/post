@@ -5,13 +5,13 @@ SPDX-License-Identifier: MIT
 
 # 0061. Move SLH-DSA-SHAKE-256s (S-0x0002) to Active, and let a library leave it out
 
-- **Status:** Proposed (Step 1 review; decisions 1 to 3 below are the
-  maintainer's and settled, the rest is proposed)
+- **Status:** Accepted (by the maintainer, 2026-12-31, at the Step 1 review);
+  not yet implemented
 - **Date:** 2026-12-31
 - **Related:** ADR 0010, 0032, 0033, 0036, 0044, 0053, 0057, 0058, 0059;
   spec sections 6.7, 7.3, 8.5, 11.2 to 11.4, 15.2, 15.3; registry IDs
   S-0x0001, S-0x0002; `reports/slh-dsa-active-survey.md`
-- **Supersedes, once accepted:** in ADR 0059, the "Admission" decision, the
+- **Supersedes:** in ADR 0059, the "Admission" decision, the
   sentence that ties the Inspector's report to `upstream`, the location of
   the vectors, and the statement that a 0.2 reader reports a format error.
   The keys, signing, name and library decisions of ADR 0059 stand. In ADR
@@ -41,7 +41,7 @@ Changing the registry state alone would be wrong in both directions:
 
 ## Decision
 
-**Settled by the maintainer.**
+**Set by the maintainer before the survey.**
 
 1. S-0x0002 moves to **Active** in the next minor release, 0.3.0. Its ID,
    encodings, context string and signature format do not change.
@@ -51,12 +51,12 @@ Changing the registry state alone would be wrong in both directions:
    constant-time claim. The README, SECURITY.md, the changelog and the crate
    documentation say so.
 
-**Recommendation to users (proposed).** ML-DSA-87 (S-0x0001) stays the
+**Recommendation to users.** ML-DSA-87 (S-0x0001) stays the
 registry default and the suite post recommends. S-0x0002 is for long-lived
 archives: signing takes 1.4 s in Java and 1.2 s in Rust, and a signature is
 29,792 bytes.
 
-**Trial suites (proposed).** A suite is a trial suite if and only if
+**Trial suites.** A suite is a trial suite if and only if
 
     tier != core  or  state == proposed
 
@@ -76,7 +76,7 @@ the spec text and some comments change. Consequences of the rule:
   `require-signature`, `allow-experimental` and `upgrade-source` policies
   admit it. `cnsa` does not, because it lists S-0x0001 only.
 
-**Suites a library may leave out (proposed).** Spec section 11.2 marks the
+**Suites a library may leave out.** Spec section 11.2 marks the
 Active suites that a library may leave out. Today that is S-0x0002 only.
 (The spec says "may be left out", not "optional", because `optional` is
 already the name of a tier.) Spec 15.3 then requires of a library that leaves
@@ -98,7 +98,7 @@ from the registry. A suite that a regenerated registry adds is therefore
 refused until someone adds it to the list. The check covers wrap, content and
 signature suites.
 
-**JWK Sets (proposed).** In a JWK Set, a reader skips a key of a signature
+**JWK Sets.** In a JWK Set, a reader skips a key of a signature
 suite that is in its registry and that it leaves out, as ADR 0053 does for
 unknown wrap suites. The suite is registered, so the reader still checks
 everything except that `priv` derives `pub`: `use`, the lengths, the base64url
@@ -106,7 +106,7 @@ form, the `kid`, and duplicates. A single such JWK is still a `format` error.
 Without this rule, one SLH-DSA key in a shared JWK Set makes Go reject every
 key in it, which is the lock-out ADR 0053 was written to prevent.
 
-**Vectors (proposed).** `vectors/trial/s-0x0002.json` becomes
+**Vectors.** `vectors/trial/s-0x0002.json` becomes
 `vectors/s-0x0002.json`, one file for the suite, so that a library which
 leaves the suite out has one file to treat differently. The two signer keys
 are appended to `vectors/keys.json`. Every object, input and intermediate
@@ -114,12 +114,12 @@ value keeps its bytes. The vector IDs lose the prefix `trial-`, and `policy`
 values change where the survey lists them. `vectors/trial/` goes away until
 there is another trial suite.
 
-**Registry (proposed).** `state: active`, a history entry citing this ADR, and
+**Registry.** `state: active`, a history entry citing this ADR, and
 `min_library_versions` `{"java": "0.3.0", "rust": "0.3.0"}`. Go is absent
 because it does not implement the suite. Registry and specification become
 0.3.
 
-**Java signing (proposed).** Do not cache an expanded key. Bouncy Castle's
+**Java signing.** Do not cache an expanded key. Bouncy Castle's
 `SLHDSAPrivateKeyParameters` has a constructor that takes the three seed
 parts and `PK.root`, and `SignerPrivateKey` already holds `PK.root` in its
 public key. Building the parameters from those skips the 109 ms derivation.
