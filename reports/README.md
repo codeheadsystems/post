@@ -27,3 +27,6 @@ Phase reports and the evidence behind them.
   engineering; no 1.0 freeze, ADR 0044).
 - [`phase4-report.md`](phase4-report.md): what Phase 4 built, the gate, the
   reviews, deviations, and open issues for Phase 5.
+- [`slh-dsa-active-survey.md`](slh-dsa-active-survey.md): Step 1 of moving
+  S-0x0002 (SLH-DSA-SHAKE-256s) to Active: the evidence behind ADR 0061, the
+  places and vectors to change, and the open questions of ADR 0058.

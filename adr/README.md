@@ -75,3 +75,4 @@ add a line below. Every registry change needs an ADR.
 | [0058](0058-one-signature-or-two.md) | Two signatures: a signature list in format 1, not a composite suite | Proposed |
 | [0059](0059-slh-dsa-shake-256s-as-s-0x0002.md) | SLH-DSA-SHAKE-256s as S-0x0002: a Proposed core suite admitted only by name | Accepted |
 | [0060](0060-crates-io-token-as-an-organization-secret.md) | Publish to crates.io with an organization secret | Accepted |
+| [0061](0061-slh-dsa-shake-256s-active.md) | Move SLH-DSA-SHAKE-256s (S-0x0002) to Active, and let a library leave it out | Proposed |
