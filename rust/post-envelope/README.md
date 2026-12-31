@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # post-envelope
 
 The Rust library for **post**, a post-quantum envelope encryption format:
-specification v0.2, `format_major = 0`, registry 0.2.0.
+specification v0.3, `format_major = 0`, registry 0.3.0.
 
 > **Pre-1.0.** The format may still change before 1.0 (ADR 0044). Do not
 > protect real data with it.
@@ -15,7 +15,13 @@ A fresh data encryption key (DEK) encrypts the content in authenticated
 AES-256-GCM chunks; the DEK is sealed to each recipient with HPKE and a
 post-quantum or hybrid KEM (MLKEM1024-P384, ML-KEM-1024, or MLKEM1024-P384
 in PSK mode); an HMAC-SHA-384 header MAC commits the object to one DEK; an
-optional ML-DSA-87 signature covers the header and the body.
+optional signature covers the header and the body.
+
+> **Signatures.** ML-DSA-87 is the recommended suite. SLH-DSA-SHAKE-256s is for
+> long-lived archives: signing takes about a second and a signature is 29,792
+> bytes. The `slh-dsa` crate behind it (0.2.0) has had no independent audit and
+> makes no constant-time claim, so do not sign with it where an attacker can
+> measure timing.
 
 ```sh
 cargo add post-envelope@0.2.0

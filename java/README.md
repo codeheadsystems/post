@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # post for Java
 
 The Java library for post, and the reference implementation: specification
-0.2, registry snapshot 0.2.0. Pre-1.0: do not protect real data with it. It
+0.3, registry snapshot 0.3.0. Pre-1.0: do not protect real data with it. It
 reads format versions 0 and 1 and writes 0; format 1 is a test-only preview
 of 1.0 (ADR 0039).
 
@@ -43,6 +43,8 @@ Every read failure is a `PostFormatException`, `PostPolicyException`,
 subclasses of the checked `PostException` (an `IOException`). Signing:
 `SignerPrivateKey.generate(SignatureSuite.ML_DSA_87)`, added to the key
 provider with `signerPrivateKey`, then `Encryptor.Builder.signer(keyId)`.
+`SignatureSuite.SLH_DSA_SHAKE_256S` is for long-lived archives: signing takes
+over a second, a signature is 29,792 bytes, and Go readers refuse the object.
 Keys from JWKs: `RecipientPrivateKey.fromJwk(json)`, or
 `JwkSet.parse(json).addTo(LocalKeyProvider.builder())`. Upgrades:
 `Upgrader.builder(keys).build().rewrap(object, recipients, signerOrNull)`.

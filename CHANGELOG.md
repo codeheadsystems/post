@@ -21,6 +21,27 @@ implement (libraries 0.2.x implement specification 0.2).
   their policies accept it, except `cnsa`. The Go library leaves it out and
   refuses objects that use it under every policy (ADR 0061). The wire format
   is unchanged. Its vectors moved to `vectors/s-0x0002.json`.
+- **Before you sign with S-0x0002:**
+  - ML-DSA-87 (S-0x0001) stays the recommended suite. S-0x0002 is for
+    long-lived archives. Signing takes 1 to 1.4 seconds per object, and a
+    signature is 29,792 bytes.
+  - The Rust library and `post` use the `slh-dsa` crate 0.2.0, which is
+    unaudited and makes no constant-time claim.
+  - Upgrade every reader first. 0.2 readers report `policy` for these objects
+    by default, `post` 0.2 has no option to accept them, and Go refuses them
+    in every version.
+  - Do not put S-0x0002 keys into a JWK Set that Go 0.2 reads: it rejects the
+    whole set. Go 0.3 checks such keys and skips them.
+- **Default policies now accept a second signature suite.** To accept only
+  ML-DSA-87, restrict the policy's signature suites.
+- **Security fix, Go:** the library refuses every suite it does not implement,
+  whatever the policy. Go 0.2.0 returned plaintext without checking an
+  S-0x0002 signature if a custom policy's allowed states included Proposed.
+  No preset policy was affected.
+- A suite is a trial suite only if its tier is not `core` or its state is
+  Proposed. Recording an upstream revision no longer makes it one, so
+  S-0x0002 is no longer reported as a trial suite, and naming it in
+  `allowSuite` or `allow_suite` has no effect.
 - `post`: `keygen`, `encrypt`, `decrypt`, `inspect` and `upgrade` work with
   S-0x0002 keys and signatures. `encrypt` and `upgrade run` print a `note: `
   line on standard error before signing with it, since each signature takes

@@ -25,8 +25,10 @@ site at <https://codeheadsystems.github.io/post/>.
 - **Post-quantum by default.** The default wrap suite is the hybrid
   MLKEM1024-P384 KEM through HPKE; a pure ML-KEM-1024 suite serves the CNSA 2.0
   profile.
-- **No new primitives.** ML-KEM, ECDH, HPKE, AES-GCM, HKDF, HMAC and ML-DSA
-  come from vetted providers. post writes the format layer only.
+- **No new primitives.** ML-KEM, ECDH, HPKE, AES-GCM, HKDF, HMAC, ML-DSA
+  and SLH-DSA come from providers, checked against upstream test vectors. post
+  writes the format layer only. The Rust SLH-DSA crate is unaudited: see
+  [Signatures](#signatures).
 - **No import from other formats.** post never reads JWE, CMS, age, AWS
   Encryption SDK or Tink objects.
 
@@ -56,6 +58,26 @@ each language's page has an example.
 | Go 1.27+ | `go get github.com/codeheadsystems/post/go@v0.2.0`; the package is named `post` | [`go/README.md`](go/README.md) |
 | Rust 1.88+ | `cargo add post-envelope@0.2.0` | [`rust/post-envelope/README.md`](rust/post-envelope/README.md) |
 | Command line | `cargo install --locked post-cli` (the `post` binary), or a binary from the GitHub release | [`rust/post-cli/README.md`](rust/post-cli/README.md) |
+
+### Signatures
+
+Signing is optional. From 0.3 there are two signature suites:
+
+| Suite | Use it for | Signature | Time to sign | Libraries |
+| --- | --- | --- | --- | --- |
+| S-0x0001 ML-DSA-87 | **Recommended.** Everything, unless you need the other | 4,627 bytes | Fast | Java, Go, Rust, `post` |
+| S-0x0002 SLH-DSA-SHAKE-256s | Long-lived archives that should not depend on lattice cryptography alone | 29,792 bytes | 1 to 1.4 s per object | Java, Rust, `post`. **Go refuses these objects** |
+
+Before you sign with S-0x0002:
+
+- **The Rust implementation is unaudited.** The Rust library and `post` use the
+  `slh-dsa` crate 0.2.0, which has had no independent audit and makes no
+  constant-time claim. Do not sign where an attacker can measure timing. Java
+  uses Bouncy Castle.
+- **Upgrade every reader to 0.3 first.** 0.2 readers refuse these objects by
+  default, and Go readers refuse them in every version so far.
+- **Keep S-0x0002 keys out of JWK Sets that Go 0.2 reads.** One such key makes
+  Go 0.2 reject the whole set.
 
 **Streaming decryption, in every language.** Each chunk is authenticated
 before its plaintext is released, but the object is complete and authentic
@@ -99,6 +121,7 @@ last checked on 2026-12-11 ([upstream checks](RELEASING.md#upstream-checks)).
 | [draft-ietf-hpke-hpke](https://datatracker.ietf.org/doc/draft-ietf-hpke-hpke/) (RFC 9180bis) | Not yet followed; -06 (2026-11-18) | In the RFC Editor queue, Proposed Standard | Expected to replace RFC 9180 as the HPKE reference | None yet |
 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | Final (2024) | NIST standard | ML-KEM inside both KEMs | Through the hpke-pq vectors |
 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | Final (2024) | NIST standard | ML-DSA-87 signatures (S-0x0001) | `usnistgov/ACVP-Server@c719d09b` ML-DSA keyGen, sigGen, sigVer |
+| [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) | Final (2024) | NIST standard | SLH-DSA-SHAKE-256s signatures (S-0x0002) | `usnistgov/ACVP-Server@c719d09b` SLH-DSA keyGen, sigGen, sigVer |
 | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Final | NIST standard | SHA-384 | None |
 | [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) | Final (2007) | NIST standard | AES-256-GCM body chunks | `C2SP/wycheproof@e0df04e0` `aes_gcm_test.json` |
 | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) | Published | RFC | HKDF-SHA-384 | `C2SP/wycheproof@e0df04e0` `hkdf_sha384_test.json` |

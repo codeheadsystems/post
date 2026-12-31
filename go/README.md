@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # post for Go
 
 The Go library for post (tier 1): module `github.com/codeheadsystems/post/go`,
-package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
+package `post`, specification 0.3, registry snapshot 0.3.0. Pre-1.0: do not
 protect real data with it. It reads format versions 0 and 1 and writes 0;
 format 1 is a test-only preview of 1.0 (ADR 0039).
 
