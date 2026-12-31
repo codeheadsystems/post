@@ -23,6 +23,7 @@ tagged or published.
 | `7b57956` | `post` signs, verifies and upgrades with S-0x0002, and says that signing is slow |
 | `2f739e2` | Interop: Java and Rust in both directions, and Go refuses |
 | `3cff722`, `cbf361a` | README, SECURITY.md, changelog, library READMEs, RELEASING.md |
+| `e037b49`, `0cc9087` | Java erases expanded signer keys, and W-0x0003 recipient keys, after use |
 
 The Go refusal came before the registry change, so in no commit does a preset
 Go policy accept an S-0x0002 signature that nobody checked.
@@ -42,8 +43,9 @@ Go policy accept an S-0x0002 signature that nobody checked.
   With Go's list deliberately wrong, the matrix failed with 11 problems.
 - **Upgrade drill, licences, REUSE and release-tool tests** pass.
 - **Fuzzing**, 10 minutes each at `7c4e28f`, no findings: header parser and
-  body reader in Java, Go and Rust, and Go's JWK reader. No library code has
-  changed since that commit.
+  body reader in Java, Go and Rust, and Go's JWK reader. Only Java library code
+  has changed since. The Java body reader was fuzzed again for 10 minutes at
+  `0cc9087`, and the interop matrix rerun, with no findings.
 - **Review:** an independent review of the branch found no serious defect. Its
   two documentation points are fixed.
 
