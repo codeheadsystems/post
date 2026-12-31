@@ -79,9 +79,15 @@ def write_key_files(out):
 
 def build_store(out, commands):
     store = out / "store"
+    # Every library must read every object, so the store has none of a suite
+    # that a library leaves out (ADR 0061).
+    corpus = interop.Corpus()
+    cases = out / "cases.json"
+    cases.write_text(json.dumps(dict(corpus.cases, encrypt=[
+        c for c in corpus.cases["encrypt"] if not any(corpus.leaves_out(i, c) for i in interop.IMPLS)])))
     for impl in IMPLS:
         target = store / impl
-        results, status, stderr = interop.run_tool(commands[impl], ["encrypt", "--out", str(target)])
+        results, status, stderr = interop.run_tool(commands[impl], ["encrypt", "--out", str(target)], cases)
         check(status == 0, f"{impl} encrypt failed: {results} {stderr[:500]}")
     vectors = store / "vectors"
     vectors.mkdir(parents=True)

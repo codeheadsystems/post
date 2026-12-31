@@ -223,9 +223,9 @@ func id16(s string) (uint16, error) {
 }
 
 // provider returns a key provider holding the named keys, and their key IDs.
-// It does not hold signer keys of S-0x0002, which the library leaves out (ADR
-// 0061): reading such an object gives "policy", and signing with such a key
-// fails as with any key that is not held.
+// It does not hold a signer key that the library refuses, which is every key of
+// a suite it leaves out (ADR 0061, S-0x0002 today), but still returns its key
+// ID: signing with it then fails as with any key that is not held.
 func (k keyring) provider(names ...string) (*post.LocalKeyProvider, map[string]post.KeyID, error) {
 	p := post.NewLocalKeyProvider()
 	ids := map[string]post.KeyID{}
@@ -247,18 +247,12 @@ func (k keyring) provider(names ...string) (*post.LocalKeyProvider, map[string]p
 			if !ok {
 				return nil, nil, fmt.Errorf("unknown signature suite %s", e.SignatureSuite)
 			}
-			if suite == post.SignatureSLHDSAShake256s {
-				if ids[n], err = post.ParseKeyID(e.KeyID); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			sk, err := post.NewSignerPrivateKey(suite, seed)
-			if err != nil {
+			if ids[n], err = post.ParseKeyID(e.KeyID); err != nil {
 				return nil, nil, err
 			}
-			p.AddSignerPrivateKey(sk)
-			ids[n] = sk.KeyID()
+			if sk, err := post.NewSignerPrivateKey(suite, seed); err == nil {
+				p.AddSignerPrivateKey(sk)
+			}
 			continue
 		}
 		id, err := id16(e.WrapSuite)
@@ -329,6 +323,19 @@ func refuseTestOnlyTargets(cases []upgradeCase) {
 	}
 }
 
+// partialOutput is the result of a "policy" refusal that came after plaintext
+// or output had been returned. A library refuses a suite it leaves out before
+// that (ADR 0061), so the matrix does not take this for a refusal.
+const partialOutput = "partial-output"
+
+// refusal is errorResult for a failure after n bytes of plaintext or output.
+func refusal(err error, n int) string {
+	if n > 0 && errors.Is(err, post.ErrPolicy) {
+		return partialOutput
+	}
+	return errorResult(err)
+}
+
 // errorResult names a failure as the interop contract does.
 func errorResult(err error) string {
 	if k := post.KindOf(err); k != 0 {
@@ -388,13 +395,8 @@ func encryptOne(keys keyring, c encryptCase, outDir string) string {
 	if err != nil {
 		return errorResult(err)
 	}
-	f, err := os.Create(filepath.Join(outDir, c.Name+".post"))
-	if err != nil {
-		return "error"
-	}
-	defer f.Close()
-	bw := bufio.NewWriter(f)
-	enc, err := e.Encrypt(bw)
+	var out bytes.Buffer
+	enc, err := e.Encrypt(&out)
 	if err != nil {
 		return errorResult(err)
 	}
@@ -404,7 +406,7 @@ func encryptOne(keys keyring, c encryptCase, outDir string) string {
 	if err := enc.Close(); err != nil {
 		return errorResult(err)
 	}
-	if err := bw.Flush(); err != nil {
+	if err := os.WriteFile(filepath.Join(outDir, c.Name+".post"), out.Bytes(), 0o644); err != nil {
 		return "error"
 	}
 	return "ok"
@@ -480,7 +482,7 @@ func upgradeOne(keys keyring, op string, c upgradeCase, inDir, outDir string) st
 		err = u.Reencrypt(&out, in, names(ids, c.NewRecipients), opts...)
 	}
 	if err != nil {
-		return errorResult(err)
+		return refusal(err, out.Len())
 	}
 	if err := os.WriteFile(filepath.Join(outDir, c.Name+".post"), out.Bytes(), 0o644); err != nil {
 		return "error"
@@ -541,7 +543,7 @@ func decryptOne(keys keyring, name, policyName string, decryptWith []string, sig
 	defer r.Close()
 	pt, err := io.ReadAll(r)
 	if err != nil {
-		return errorResult(err)
+		return refusal(err, len(pt))
 	}
 	if !r.Complete() || !bytes.Equal(pt, plaintext(length)) {
 		return "mismatch"

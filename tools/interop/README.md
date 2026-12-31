@@ -21,9 +21,34 @@ tools/interop/run.py --operations rewrap,transform   # a subset of operations
 
 The driver needs Python 3 (standard library only), a JDK 21 or newer, Go and
 Rust. It builds each tool, runs the matrix in `build/interop`, prints the
-tables (encrypt then decrypt; for each operation, encrypt, upgrade, then
-decrypt), writes `build/interop/results.json`, and exits with status 1 if any
-cell fails.
+tables (encrypt then decrypt; encrypt then read with a wrong key or a damaged
+signature; for each operation, encrypt, upgrade, then decrypt) and the counts
+of what it checked, writes `build/interop/results.json`, and exits with status
+1 if any case gives another result than the one expected.
+
+## Suites a library leaves out
+
+A library may leave out S-0x0002 (SLH-DSA-SHAKE-256s), and Go does (ADR 0061,
+spec section 15.3). The table `LEAVES_OUT` in `run.py` says which library
+leaves out which suites; nothing else in the driver depends on it. For a
+library and a suite in the table, the matrix checks the refusal in place of
+the round trip:
+
+- decrypting an object that uses the suite must give exactly `policy`, with
+  no plaintext, also with a wrong key, without the signer's key and with a
+  damaged signature;
+- upgrading such an object must give exactly `policy`;
+- writing the suite, in a new object or as an upgrade's new signature, must
+  give `error` and leave no object.
+
+Any other error fails the matrix, and so does a success. Cells with such
+refusals are marked `*`. A case whose source the library could not write is
+left out of that library's row, so its cells have fewer cases.
+
+The refusals on decrypt need another writer in the run: with `--impls go` the
+post tool is one, and with `--impls go --no-cli` there is none, so only the
+refusals to write are checked. The refusals of an upgrade source need Java or
+Rust. The Go tests cover both with the shared vectors.
 
 ## The post command-line tool
 
@@ -46,7 +71,8 @@ command line:
   is read twice: from a file to a file (`--in`, `--out`), then from standard
   input to standard output. Both must give the plaintext and exit status 0,
   and for a case with a `signer`, the report must say the signature
-  `verified` by that key.
+  `verified` by that key. For a case that must fail, both must give the
+  expected error, and `--out` must not exist.
 
 The keys are those of `vectors/keys.json`, written as one private and one
 public JWK Set per key (spec 8.4) in `build/interop/cli/keys`. `post upgrade`
@@ -58,6 +84,12 @@ is not in the matrix; the upgrade drill (`tools/drill`) covers it.
   `signer` (keys from `vectors/keys.json`), its `chunk_size_exp` and
   `plaintext_length`, and how to read it back: `decrypt_with` (the keys the
   reader holds) and `policy` (a named policy from spec section 15.2).
+- `read`: more ways to read the object written for the `source` case. Each
+  case has its own `decrypt_with` and `policy`, and the `result` expected: a
+  wrong signer key, a damaged signature (`damage` `last-byte` flips a bit of
+  the object's last byte, which is the signature's), and no signer key, which
+  is not an error under a policy that does not require a signature. The driver
+  makes the objects and passes the cases to the tools as an `encrypt` set.
 - `rewrap`, `transform`, `reencrypt`: upgrade operations. Each takes the
   object written for the `source` case, reads it holding `source_decrypt_with`
   under `source_policy`, applies the operation (signed by `signer` when not
@@ -108,7 +140,12 @@ TOOL digest     --keys KEYS --decrypt-with NAME,NAME,... --policy POLICY --in DI
   standard output. `result` is `ok`, one of the four error types (`format`,
   `policy`, `key-unavailable`, `authentication`), `mismatch` (wrong
   plaintext or incomplete stream), `signer-mismatch`, `missing` (input file
-  absent) or `error` (anything else).
+  absent) or `error` (anything else, such as a configuration error). The tool
+  of a library that leaves out a suite also reports `partial-output`: a
+  `policy` refusal that came after plaintext, or an upgrade's output, had
+  already been returned.
+- A tool does not hold a signer key that its library refuses. Signing with it
+  is then an `error`.
 - Exit status: 0 if every result is `ok`, 1 if any is not, 2 on a usage
   error.
 
