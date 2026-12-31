@@ -71,6 +71,13 @@ with them. The support policy for older versions will be published with 1.0.
   where an attacker can measure timing. Verification uses no secrets. Java
   uses Bouncy Castle. S-0x0001 (ML-DSA-87) is the recommended signature suite.
   See [ADR 0061](adr/0061-slh-dsa-shake-256s-active.md).
+- **Java cannot erase expanded hybrid recipient keys.** For W-0x0001 (the
+  default) and W-0x0002, Bouncy Castle 1.87 expands the recipient's seed into a
+  private key object that it gives no way to erase. This happens when a key is
+  created and each time an object is opened, and the copy stays in memory until
+  it is garbage collected and overwritten. It matters if an attacker can read
+  the process's memory, a heap dump or swap. post erases its own copy of the
+  seed when the key is destroyed. W-0x0003 is not affected.
 - **Go 0.2.0 can skip an S-0x0002 signature.** With a custom policy whose
   allowed states include Proposed, Go 0.2.0 returns the plaintext of an object
   signed with S-0x0002 without checking the signature. No preset policy does

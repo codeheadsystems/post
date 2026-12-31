@@ -41,6 +41,9 @@ implement (libraries 0.2.x implement specification 0.2).
 - Java: creating a `SignerPrivateKey` erases the expanded private key that it
   derives to compute the public key. It used to stay in memory until garbage
   collected. The seed was and is erased by `destroy()`.
+- Java: the expanded ML-KEM private key of a W-0x0003 recipient is erased after
+  the key is made and after each stanza is opened. Bouncy Castle 1.87 offers no
+  way to erase the hybrid keys of W-0x0001 and W-0x0002 (see SECURITY.md).
 - A suite is a trial suite only if its tier is not `core` or its state is
   Proposed. Recording an upstream revision no longer makes it one, so
   S-0x0002 is no longer reported as a trial suite, and naming it in

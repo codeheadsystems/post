@@ -183,7 +183,8 @@ final class SignatureOps {
         }
     }
 
-    private static void erase(CipherParameters key) {
+    /** Erases an expanded private key where Bouncy Castle allows. */
+    static void erase(CipherParameters key) {
         if (key instanceof Destroyable d) {
             try {
                 d.destroy();
