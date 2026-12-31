@@ -1583,3 +1583,183 @@ fn inspect_reports_an_slh_dsa_signature_and_no_trial_suite() {
         assert!(line.get("trial_suites").is_none(), "{line}");
     }
 }
+
+/// The note `encrypt` prints before it signs with S-0x0002.
+const SLOW: &str =
+    "note: signing with SLH-DSA-SHAKE-256s (S-0x0002) is slow: about a second per object";
+
+/// The length of an SLH-DSA-SHAKE-256s signature, the object's footer.
+const SLH_DSA_SIGNATURE: usize = 29_792;
+
+#[test]
+fn slh_dsa_from_keygen_to_verified_decryption() {
+    let f = Fixture::new();
+    for name in ["tess", "trent2"] {
+        let out = f.post(
+            &[
+                "keygen",
+                "--suite",
+                "S-0x0002",
+                "--private",
+                &format!("@{name}.priv"),
+                "--public",
+                &format!("@{name}.pub"),
+            ],
+            b"",
+        );
+        assert_eq!(status(&out), 0, "{}", stderr(&out));
+        assert!(out.stderr.is_empty(), "making a key is not signing");
+        let r = report(&out.stdout);
+        assert_eq!(r["suite"], "S-0x0002");
+        assert_eq!(r["alg"], "SLH-DSA-SHAKE-256s");
+    }
+    let tess = keys_of(&f.root.join("tess.priv"))[0].clone();
+    assert_eq!(tess["alg"], "SLH-DSA-SHAKE-256s");
+    assert_eq!(unb64(tess["priv"].as_str().expect("priv")).len(), 96);
+
+    // To a file: the report on standard output, only the note on standard error.
+    let pt = plaintext(10_000);
+    let input = f.put("plain", &pt);
+    let sign = |set: &str, out: &str| {
+        f.post(
+            &[
+                "encrypt",
+                "--recipients",
+                "@alice.pub",
+                "--sign",
+                set,
+                "--chunk-size-exp",
+                "12",
+                "--in",
+                &input,
+                "--out",
+                out,
+            ],
+            b"",
+        )
+    };
+    let out = sign("@tess.priv", "@out/obj.post");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(stderr(&out), format!("{SLOW}\n"));
+    let stdout = String::from_utf8(out.stdout.clone()).expect("UTF-8");
+    assert_eq!(stdout.lines().count(), 1);
+    assert_eq!(report(&out.stdout)["signer"], tess["kid"]);
+
+    // To standard output: the note first, the report still the last line.
+    let out = f.post(
+        &[
+            "encrypt",
+            "--recipients",
+            "@alice.pub",
+            "--sign",
+            "@tess.priv",
+        ],
+        &pt,
+    );
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    let text = stderr(&out);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(text.lines().next(), Some(SLOW));
+    assert_eq!(report(&out.stderr)["signer"], tess["kid"]);
+    let back = f.post(
+        &["decrypt", "--keys", "@alice.priv", "--verify", "@tess.pub"],
+        &out.stdout,
+    );
+    assert_eq!(status(&back), 0, "{}", stderr(&back));
+    assert_eq!(back.stdout, pt);
+    assert_eq!(stderr(&back).lines().count(), 1, "no note on decrypt");
+
+    let object = std::fs::read(f.root.join("out/obj.post")).expect("object");
+    let decrypt = |object: &str, extra: &[&str]| {
+        let mut args = vec![
+            "decrypt",
+            "--keys",
+            "@alice.priv",
+            "--in",
+            object,
+            "--out",
+            "@out/plain",
+        ];
+        args.extend(extra);
+        f.post(&args, b"")
+    };
+    let out = decrypt("@out/obj.post", &["--verify", "@tess.pub"]);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(std::fs::read(f.root.join("out/plain")).expect("plain"), pt);
+    let r = report(&out.stdout);
+    assert_eq!(r["signature"], "verified");
+    assert_eq!(r["signer"], tess["kid"]);
+
+    // Another key, a policy without the suite, and a signature damaged at
+    // either end: `--out` keeps what it held, even with --force.
+    let start = object.len() - SLH_DSA_SIGNATURE;
+    for (name, at) in [("first", start), ("last", object.len() - 1)] {
+        let mut damaged = object.clone();
+        damaged[at] ^= 0x01;
+        f.put(&format!("{name}.post"), &damaged);
+    }
+    let missing_byte = f.put("short.post", &object[..object.len() - 1]);
+    let tess_pub = ["--force", "--verify", "@tess.pub"];
+    for (object, extra, message) in [
+        ("@first.post", tess_pub.to_vec(), AUTHENTICATION),
+        ("@last.post", tess_pub.to_vec(), AUTHENTICATION),
+        (missing_byte.as_str(), tess_pub.to_vec(), AUTHENTICATION),
+        (
+            "@out/obj.post",
+            vec!["--force", "--verify", "@trent2.pub"],
+            KEY_UNAVAILABLE,
+        ),
+        (
+            "@out/obj.post",
+            vec!["--force", "--policy", "cnsa", "--verify", "@tess.pub"],
+            POLICY,
+        ),
+    ] {
+        std::fs::write(f.root.join("out/plain"), b"earlier").expect("write");
+        let out = decrypt(object, &extra);
+        assert_eq!(status(&out), 1, "{object} {extra:?}");
+        assert_eq!(stderr(&out), format!("{message}\n"), "{object} {extra:?}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            std::fs::read(f.root.join("out/plain")).expect("plain"),
+            b"earlier"
+        );
+        assert_eq!(f.out_entries(), ["obj.post", "plain"]);
+    }
+
+    let out = f.post(&["inspect", "@out/obj.post"], b"");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    let r = report(&out.stdout);
+    assert_eq!(r["signature_suite"], "0x0002");
+    assert_eq!(r["signer"], tess["kid"]);
+    assert!(r.get("trial_suites").is_none(), "{r}");
+
+    // A set of several signers: exactly one private key, of either suite.
+    let tess_public = keys_of(&f.root.join("tess.pub"))[0].clone();
+    let sam = |private| signer_jwk(&f.sam, private);
+    f.write_json("both", &json!({ "keys": [tess, sam(true)] }));
+    f.write_json("neither", &json!({ "keys": [tess_public, sam(false)] }));
+    f.write_json("slh", &json!({ "keys": [sam(false), tess] }));
+    f.write_json("mldsa", &json!({ "keys": [tess_public, sam(true)] }));
+    for set in ["both", "neither"] {
+        let out = sign(&format!("@{set}"), "@out/none.post");
+        assert_eq!(status(&out), 2, "{set}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "post: --sign {}: the file must hold exactly one signer private key \
+                 (ML-DSA-87 or SLH-DSA-SHAKE-256s)\n",
+                f.path(set)
+            )
+        );
+        assert!(!f.root.join("out/none.post").exists());
+    }
+    let out = sign("@slh", "@out/slh.post");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(report(&out.stdout)["signer"], tess["kid"]);
+    assert_eq!(stderr(&out), format!("{SLOW}\n"));
+    let out = sign("@mldsa", "@out/mldsa.post");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(report(&out.stdout)["signer"], kid(f.sam.key_id()));
+    assert!(out.stderr.is_empty(), "no note for ML-DSA-87");
+}

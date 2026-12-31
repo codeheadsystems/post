@@ -21,6 +21,10 @@ implement (libraries 0.2.x implement specification 0.2).
   their policies accept it, except `cnsa`. The Go library leaves it out and
   refuses objects that use it under every policy (ADR 0061). The wire format
   is unchanged. Its vectors moved to `vectors/s-0x0002.json`.
+- `post`: `keygen`, `encrypt`, `decrypt`, `inspect` and `upgrade` work with
+  S-0x0002 keys and signatures. `encrypt` and `upgrade run` print a `note: `
+  line on standard error before signing with it, since each signature takes
+  about a second.
 - `post`: an option's value may start with `--`. A `kid` is base64url, so
   about one key in 4,096 has a `kid` that starts with `--`; `--to` and
   `--signer` refused such keys as a missing value (exit status 2).

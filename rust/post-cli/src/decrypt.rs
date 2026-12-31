@@ -95,7 +95,7 @@ fn provider(
     } else {
         let v = KeyRing::load_sets(verify, None)?;
         if v.signers.is_empty() {
-            return Err("the --verify files hold no ML-DSA-87 key".into());
+            return Err("the --verify files hold no signer key".into());
         }
         v.signers
     };

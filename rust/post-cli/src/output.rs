@@ -9,6 +9,7 @@
 //! then, and on any failure, the destination is untouched and the temporary
 //! file is removed when the [`PendingFile`] is dropped.
 
+use post_envelope::SignatureSuite;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,19 @@ pub fn say(line: impl std::fmt::Display) {
 /// [`say`] on standard error.
 pub fn say_err(line: impl std::fmt::Display) {
     let _ = writeln!(io::stderr(), "{line}");
+}
+
+/// The start of the note printed on standard error before signing with a slow
+/// suite, or `None` for a fast one. Notes start with `note: `, since a line
+/// starting `post: ` is an error (ADR 0050), and come before any report.
+pub fn slow_signing(suite: SignatureSuite) -> Option<String> {
+    (suite == SignatureSuite::SlhDsaShake256s).then(|| {
+        format!(
+            "note: signing with {} (S-0x{:04x}) is slow: about a second",
+            suite.name(),
+            suite.id()
+        )
+    })
 }
 
 /// `--in` or `--out`: a file, or `-` (or absent) for the standard stream.
