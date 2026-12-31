@@ -116,8 +116,8 @@ read the last line still work.
 
 ## What ADR 0058 (two signatures) needs from the maintainer
 
-**Answered on 2026-12-31:** points 1, 2 and 4, each as recommended (ADR 0058).
-Points 3 and 5 are open.
+**Answered on 2026-12-31:** points 1 to 4, each as recommended (ADR 0058).
+Point 5 is open.
 
 It must be settled before 1.0 freezes format 1. ADR 0044 holds 1.0 until the
 HPKE drafts are RFCs, so there is time, but the format 1 vectors and all three

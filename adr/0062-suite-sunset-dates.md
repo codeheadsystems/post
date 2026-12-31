@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0062. Record planned write-stop and read-stop dates for suites
 
-- **Status:** Proposed (not to be implemented yet)
+- **Status:** Accepted (by the maintainer, 2026-12-31); not yet implemented
 - **Date:** 2026-12-31
 - **Related:** ADR 0012, 0019, 0032, 0036, 0041, 0061, 0063; spec sections
   11.1, 11.3, 12.6
@@ -37,7 +37,7 @@ to change, so an operator with a large store cannot plan from the registry.
 
 ## Decision
 
-Proposed: format versions and suites gain one optional registry object.
+Format versions and suites gain one optional registry object.
 
 ```json
 "sunset": {
