@@ -76,3 +76,5 @@ add a line below. Every registry change needs an ADR.
 | [0059](0059-slh-dsa-shake-256s-as-s-0x0002.md) | SLH-DSA-SHAKE-256s as S-0x0002: a Proposed core suite admitted only by name | Accepted |
 | [0060](0060-crates-io-token-as-an-organization-secret.md) | Publish to crates.io with an organization secret | Accepted |
 | [0061](0061-slh-dsa-shake-256s-active.md) | Move SLH-DSA-SHAKE-256s (S-0x0002) to Active, and let a library leave it out | Proposed |
+| [0062](0062-suite-sunset-dates.md) | Record planned write-stop and read-stop dates for suites | Proposed |
+| [0063](0063-kem-0x0051-and-nist-approval.md) | Make no FIPS claim for KEM 0x0051 until NIST settles its key generation | Proposed |
