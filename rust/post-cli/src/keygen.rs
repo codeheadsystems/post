@@ -150,7 +150,7 @@ fn generate(suite: Suite, psk_id: Option<&str>) -> Result<NewKey, String> {
             let key = SignerPrivateKey::generate(s)
                 .map_err(|e| format!("cannot generate the key: {e}"))?;
             Ok(NewKey {
-                alg: "ML-DSA-87".into(),
+                alg: s.name().into(),
                 use_: "sig",
                 kid: b64::encode(key.key_id().as_bytes()),
                 public: b64::encode(key.public_key().encoded()),
@@ -269,6 +269,7 @@ mod tests {
             (Suite::Wrap(WrapSuite::Mlkem1024P384Psk), Some("kms/carol")),
             (Suite::Wrap(WrapSuite::Mlkem1024Base), None),
             (Suite::Signature(SignatureSuite::MlDsa87), None),
+            (Suite::Signature(SignatureSuite::SlhDsaShake256s), None),
         ] {
             let key = generate(suite, psk_id).expect("generates");
             let (public_text, private_text) = jwk_texts(&key);
@@ -285,7 +286,8 @@ mod tests {
                         psk_id.map(str::as_bytes)
                     );
                 }
-                Suite::Signature(_) => {
+                Suite::Signature(s) => {
+                    assert_eq!(key.alg, s.name());
                     assert!(public.signers[&kid].private.is_none());
                     assert!(private.signers[&kid].private.is_some());
                 }

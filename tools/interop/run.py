@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = ("rewrap", "transform", "reencrypt")
 KEYS = ROOT / "vectors" / "keys.json"
 CASES = ROOT / "tools" / "interop" / "cases.json"
+REGISTRY = ROOT / "registry" / "post-registry.json"
 CLI = ROOT / "rust" / "target" / "release" / "post"
 CLI_BUILD = (["cargo", "build", "--release", "--locked", "-p", "post-cli"], ROOT / "rust")
 # The four fixed messages of `post decrypt` (ADR 0031, ADR 0050).
@@ -117,6 +118,11 @@ def plaintext(length):
     return bytes(i % 251 for i in range(length))
 
 
+def signature_algs():
+    """The JWK `alg` of each signature suite ID: its registry name (spec 8.4)."""
+    return {s["id"]: s["name"] for s in json.loads(REGISTRY.read_text())["signature_suites"]}
+
+
 class Cli:
     """The post command-line tool as a writer and a reader of the corpus.
 
@@ -131,13 +137,14 @@ class Cli:
         keys_dir = self.dir / "keys"
         keys_dir.mkdir(parents=True)
         data = json.loads(KEYS.read_text())
+        algs = signature_algs()
         for k in data["recipients"] + data["signers"]:
             if "wrap_suite" in k:
                 jwk = {"kty": "AKP", "alg": "post-W-" + k["wrap_suite"], "use": "enc"}
                 if k.get("psk_identifier"):
                     jwk["post_psk_id"] = b64u(k["psk_identifier"])
             else:
-                jwk = {"kty": "AKP", "alg": "ML-DSA-87", "use": "sig"}
+                jwk = {"kty": "AKP", "alg": algs[k["signature_suite"]], "use": "sig"}
             jwk.update({"kid": b64u(k["key_id"]), "pub": b64u(k["public_key"])})
             name = k["name"]
             (keys_dir / f"{name}.pub.jwks").write_text(json.dumps({"keys": [jwk]}))
