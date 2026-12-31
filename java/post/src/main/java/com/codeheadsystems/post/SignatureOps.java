@@ -62,13 +62,20 @@ final class SignatureOps {
         };
     }
 
-    /** The encoded public key of a private key from {@link #privateKey}. */
+    /**
+     * The encoded public key of a private key from {@link #privateKey}. Erases
+     * the private key, also on failure: the caller must not use it afterwards.
+     */
     static byte[] publicKeyOf(AsymmetricKeyParameter privateKey) {
-        return switch (privateKey) {
-            case MLDSAPrivateKeyParameters k -> k.getPublicKeyParameters().getEncoded();
-            case SLHDSAPrivateKeyParameters k -> k.getEncodedPublicKey();
-            default -> throw new IllegalArgumentException("not a signer private key");
-        };
+        try {
+            return switch (privateKey) {
+                case MLDSAPrivateKeyParameters k -> k.getPublicKeyParameters().getEncoded();
+                case SLHDSAPrivateKeyParameters k -> k.getEncodedPublicKey();
+                default -> throw new IllegalArgumentException("not a signer private key");
+            };
+        } finally {
+            erase(privateKey);
+        }
     }
 
     /** Validates and decodes a public key; throws IllegalArgumentException if invalid. */

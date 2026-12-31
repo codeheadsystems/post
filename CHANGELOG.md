@@ -38,6 +38,9 @@ implement (libraries 0.2.x implement specification 0.2).
   whatever the policy. Go 0.2.0 returned plaintext without checking an
   S-0x0002 signature if a custom policy's allowed states included Proposed.
   No preset policy was affected.
+- Java: creating a `SignerPrivateKey` erases the expanded private key that it
+  derives to compute the public key. It used to stay in memory until garbage
+  collected. The seed was and is erased by `destroy()`.
 - A suite is a trial suite only if its tier is not `core` or its state is
   Proposed. Recording an upstream revision no longer makes it one, so
   S-0x0002 is no longer reported as a trial suite, and naming it in
