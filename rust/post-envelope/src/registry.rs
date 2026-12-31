@@ -276,7 +276,7 @@ impl WrapSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             WrapSuite::Mlkem1024P384Base => None,
@@ -286,7 +286,7 @@ impl WrapSuite {
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             WrapSuite::Mlkem1024P384Base => None,
@@ -432,14 +432,14 @@ impl ContentSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             ContentSuite::Aes256GcmStream => None,
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             ContentSuite::Aes256GcmStream => None,
@@ -561,7 +561,7 @@ impl SignatureSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             SignatureSuite::MlDsa87 => None,
@@ -569,7 +569,7 @@ impl SignatureSuite {
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             SignatureSuite::MlDsa87 => None,

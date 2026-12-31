@@ -6,6 +6,7 @@
 use crate::error::{Error, post_error};
 use crate::header;
 use crate::keys::KeyId;
+use crate::policy::SuiteAttributes;
 use crate::{ContentSuite, SignatureSuite, SuiteRef, SuiteState, SuiteTier, WrapSuite};
 use std::io::{self, Read};
 
@@ -41,7 +42,7 @@ pub struct SignatureInfo {
     pub key_id: KeyId,
 }
 
-/// A trial suite a header uses (ADR 0057, ADR 0059), with the registry
+/// A trial suite a header uses (ADR 0057, ADR 0061), with the registry
 /// metadata an operator needs (spec section 7.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -85,7 +86,8 @@ pub struct HeaderInfo {
 impl HeaderInfo {
     /// The trial suites this header uses, in the order content suite, wrap
     /// suites (each once, in wire order), signature suite. Empty for objects
-    /// that use only released core suites.
+    /// that use no trial suite: a core suite that has left state Proposed is
+    /// not one (ADR 0061).
     pub fn trial_suites(&self) -> Vec<TrialSuiteInfo> {
         let mut suites = vec![SuiteRef::Content(self.content_suite)];
         for r in &self.recipients {
@@ -101,17 +103,22 @@ impl HeaderInfo {
         );
         suites
             .into_iter()
-            .filter(|s| s.is_trial())
-            .map(|suite| TrialSuiteInfo {
-                suite,
-                name: suite.name(),
-                tier: suite.tier(),
-                state: suite.state(),
-                upstream_revision: suite.upstream_revision().unwrap_or(""),
-                review_date: suite.review_date().unwrap_or(""),
-            })
+            .filter_map(|suite| trial_suite(suite, &suite.attributes()))
             .collect()
     }
+}
+
+/// What the inspector reports about `suite`, if its attributes make it a
+/// trial suite.
+pub(crate) fn trial_suite(suite: SuiteRef, a: &SuiteAttributes) -> Option<TrialSuiteInfo> {
+    a.is_trial().then(|| TrialSuiteInfo {
+        suite,
+        name: a.name,
+        tier: a.tier,
+        state: a.state,
+        upstream_revision: a.upstream_revision.unwrap_or(""),
+        review_date: a.review_date.unwrap_or(""),
+    })
 }
 
 /// Reads headers without keys (spec section 7.3). It rejects whatever the

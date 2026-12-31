@@ -3,8 +3,9 @@
 
 //! Unit tests that need crate-private access: the shared vectors (rebuilt
 //! byte for byte through the test-only randomness), provider conformance,
-//! the registry drift check, and API behaviour.
+//! the registry drift check, the admission rules, and API behaviour.
 
+mod admission;
 mod api;
 mod provider_conformance;
 mod registry_drift;

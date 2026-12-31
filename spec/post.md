@@ -852,13 +852,17 @@ Every policy, including custom ones, enforces:
   minimum-class and allowed-set checks;
 - a required signature is present.
 
-**Trial suites (ADR 0057, ADR 0059).** Every registry entry has a *tier*:
+**Trial suites (ADR 0057, ADR 0061).** Every registry entry has a *tier*:
 `core`, `optional` (pending a final standard, experimental IDs) or
-`experimental` (experimental IDs). A *trial suite* is one whose tier is not
-`core`, or one that records an upstream revision (today S-0x0002, a core
-suite in state Proposed). Trial suites record their upstream revision, the
-known-answer files used and a review date in the registry. A trial suite is
-refused by every policy unless the policy admits it:
+`experimental` (experimental IDs). A suite is a *trial suite* if and only if
+its tier is not `core` or its state is Proposed (today only S-0x0002, a core
+suite in state Proposed). A core suite therefore stops being a trial suite
+when it leaves Proposed, and then follows the table above like any other; an
+Optional or Experimental suite is a trial suite in every state. The registry
+MUST record a trial suite's upstream revision, the known-answer files used and
+a review date, and MAY keep them for other suites; they are provenance and
+never affect admission. A trial suite is refused by every policy unless the
+policy admits it:
 
 - `allowSuites`, a set of suite references, admits each suite it names; it is
   the only way to admit an Experimental-tier suite or a Proposed core suite;

@@ -68,7 +68,7 @@
     "common": {
       "type": "object",
       "required": ["id", "name", "security_class", "default", "test_only", "state", "tier", "history", "follows", "min_library_versions", "vectors", "notes"],
-      "description": "Suites whose tier is not core, and every suite in state proposed, also record upstream, kats and review_date (ADR 0057, ADR 0059).",
+      "description": "Trial suites (tier not core, or state proposed) must record upstream, kats and review_date; other suites may. These members are provenance: they never make a suite a trial suite (ADR 0057, ADR 0061).",
       "if": {
         "anyOf": [
           { "properties": { "tier": { "enum": ["optional", "experimental"] } }, "required": ["tier"] },

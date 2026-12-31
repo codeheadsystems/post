@@ -109,16 +109,14 @@ public final class Policy {
             throw Fail.policy(); // the format version passes the same state check as a suite (spec 11.3)
         }
         ContentSuite c = header.contentSuite();
-        checkSuite(c, c.id(), c.state(), c.securityClass(), c.tier(), c.upstreamRevision().isPresent(),
-                contentSuites.contains(c));
+        checkSuite(SuiteAttributes.of(c), allowedTrialSuites.contains(c), contentSuites.contains(c));
         if (header.chunkSizeExp() > maxChunkSizeExp || header.stanzas().size() > maxRecipients) {
             throw Fail.policy();
         }
         int stanzaClass = -1;
         for (Stanza s : header.stanzas()) {
             WrapSuite w = WrapSuite.fromId(s.wrapSuiteId()).orElseThrow(Fail::format);
-            checkSuite(w, w.id(), w.state(), w.securityClass(), w.tier(), w.upstreamRevision().isPresent(),
-                    wrapSuites.contains(w));
+            checkSuite(SuiteAttributes.of(w), allowedTrialSuites.contains(w), wrapSuites.contains(w));
             if (stanzaClass != -1 && stanzaClass != w.securityClass()) {
                 throw Fail.policy(); // every stanza must meet the same security class
             }
@@ -126,8 +124,7 @@ public final class Policy {
         }
         if (header.signed()) {
             SignatureSuite s = header.signatureSuite();
-            checkSuite(s, s.id(), s.state(), s.securityClass(), s.tier(), s.upstreamRevision().isPresent(),
-                    signatureSuites.contains(s));
+            checkSuite(SuiteAttributes.of(s), allowedTrialSuites.contains(s), signatureSuites.contains(s));
         } else if (requireSignature) {
             throw Fail.policy();
         }
@@ -135,26 +132,28 @@ public final class Policy {
 
     /**
      * The state, experimental-range, minimum-class and allowed-set checks
-     * (spec 11.3). A trial suite (a tier other than core, or one that records
-     * an upstream revision: ADR 0057, ADR 0059) is refused unless this policy
-     * names it, or, for the Optional tier, has the tier switch on; once
-     * admitted it also passes in state Proposed and in the experimental range.
-     * {@code allowExperimental} never admits a trial suite.
+     * (spec 11.3). A trial suite ({@link SuiteAttributes#isTrial()}) is refused
+     * unless this policy names it, or, for the Optional tier, has the tier
+     * switch on; once admitted it also passes in state Proposed and in the
+     * experimental range. {@code allowExperimental} never admits a trial suite
+     * (ADR 0057, ADR 0061).
+     *
+     * @param named whether {@code allowSuite} names the suite
+     * @param listed whether the allowed set for the suite's kind has it
      */
-    private void checkSuite(Enum<?> suite, int id, SuiteState state, int securityClass, SuiteTier tier,
-            boolean recordsUpstream, boolean listed) {
-        if (!listed || securityClass < minimumSecurityClass) {
+    void checkSuite(SuiteAttributes suite, boolean named, boolean listed) {
+        if (!listed || suite.securityClass() < minimumSecurityClass) {
             throw Fail.policy();
         }
-        if (tier != SuiteTier.CORE || recordsUpstream) {
-            boolean admitted = allowedTrialSuites.contains(suite) || (tier == SuiteTier.OPTIONAL && optionalTier);
+        SuiteState state = suite.state();
+        if (suite.isTrial()) {
+            boolean admitted = named || (suite.tier() == SuiteTier.OPTIONAL && optionalTier);
             if (!admitted || (state != SuiteState.PROPOSED && !allowedStates.contains(state))) {
                 throw Fail.policy();
             }
             return;
         }
-        boolean experimental = id >= 0x8000 && id <= 0xFEFF;
-        if (!allowedStates.contains(state) || (experimental && !allowExperimental)) {
+        if (!allowedStates.contains(state) || (suite.isExperimentalId() && !allowExperimental)) {
             throw Fail.policy();
         }
     }

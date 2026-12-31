@@ -5,6 +5,7 @@ package com.codeheadsystems.post;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * What a header says, read without keys (spec section 7.3). Unknown
@@ -42,7 +43,7 @@ public record HeaderInfo(
     }
 
     /**
-     * A trial suite the header uses (ADR 0057, ADR 0059), with the registry
+     * A trial suite the header uses (ADR 0057, ADR 0061), with the registry
      * metadata an operator needs: its tier, lifecycle state, pinned upstream
      * revision and last review date.
      *
@@ -71,27 +72,22 @@ public record HeaderInfo(
 
     /**
      * The trial suites this header uses, in the order content suite, wrap
-     * suites (each once, in wire order), signature suite. Every suite that
-     * records an upstream revision is listed (ADR 0059). Empty for objects
-     * that use only released core suites.
+     * suites (each once, in wire order), signature suite. Empty for objects
+     * that use no trial suite: a core suite that has left state Proposed is
+     * not one (ADR 0061).
      */
     public List<TrialSuiteInfo> trialSuites() {
-        List<TrialSuiteInfo> out = new java.util.ArrayList<>();
-        trial(out, "C", contentSuite.id(), contentSuite.registryName(), contentSuite.tier(), contentSuite.state(),
-                contentSuite.upstreamRevision(), contentSuite.reviewDate());
-        recipients.stream().map(RecipientInfo::suite).distinct().forEach(w -> trial(out, "W", w.id(), w.registryName(),
-                w.tier(), w.state(), w.upstreamRevision(), w.reviewDate()));
-        signature.ifPresent(sig -> trial(out, "S", sig.suite().id(), sig.suite().registryName(), sig.suite().tier(),
-                sig.suite().state(), sig.suite().upstreamRevision(), sig.suite().reviewDate()));
-        return List.copyOf(out);
+        return trialSuites(Stream.of(
+                Stream.of(SuiteAttributes.of(contentSuite)),
+                recipients.stream().map(RecipientInfo::suite).distinct().map(SuiteAttributes::of),
+                signature.stream().map(s -> SuiteAttributes.of(s.suite()))).flatMap(s -> s));
     }
 
-    private static void trial(List<TrialSuiteInfo> out, String kind, int id, String name, SuiteTier tier,
-            SuiteState state, Optional<String> upstreamRevision, Optional<String> reviewDate) {
-        if (tier != SuiteTier.CORE || upstreamRevision.isPresent()) {
-            out.add(new TrialSuiteInfo(String.format("%s-0x%04x", kind, id), name, tier, state,
-                    upstreamRevision.orElse(""), reviewDate.orElse("")));
-        }
+    static List<TrialSuiteInfo> trialSuites(Stream<SuiteAttributes> suites) {
+        return suites.filter(SuiteAttributes::isTrial)
+                .map(s -> new TrialSuiteInfo(s.reference(), s.name(), s.tier(), s.state(),
+                        s.upstreamRevision().orElse(""), s.reviewDate().orElse("")))
+                .toList();
     }
 
     static HeaderInfo of(Header h) {
