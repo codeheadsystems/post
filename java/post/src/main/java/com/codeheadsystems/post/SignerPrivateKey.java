@@ -75,7 +75,7 @@ public final class SignerPrivateKey implements Destroyable {
     /** A freshly expanded private key; the caller erases it. */
     AsymmetricKeyParameter parameter() {
         checkNotDestroyed();
-        return SignatureOps.privateKey(suite, seed);
+        return SignatureOps.privateKey(suite, seed, publicKey);
     }
 
     private void checkNotDestroyed() {

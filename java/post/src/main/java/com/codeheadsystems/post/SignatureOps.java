@@ -4,6 +4,7 @@
 package com.codeheadsystems.post;
 
 import java.security.SecureRandom;
+import java.util.Arrays;
 import javax.security.auth.DestroyFailedException;
 import javax.security.auth.Destroyable;
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
@@ -45,6 +46,19 @@ final class SignatureOps {
             // Bouncy Castle keeps the array it is given and erases it on destroy(): give it a copy.
             case ML_DSA_87 -> new MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_87, seed.clone());
             case SLH_DSA_SHAKE_256S -> slhKeyPair(seed).getPrivate();
+        };
+    }
+
+    /**
+     * As {@link #privateKey(SignatureSuite, byte[])}, for a seed whose public
+     * key is known. SLH-DSA then takes PK.root from {@code publicKey} instead
+     * of rebuilding the top Merkle tree (ADR 0061). {@code publicKey} must have
+     * been derived from {@code seed}: this does not check it.
+     */
+    static AsymmetricKeyParameter privateKey(SignatureSuite suite, byte[] seed, SignerPublicKey publicKey) {
+        return switch (suite) {
+            case ML_DSA_87 -> privateKey(suite, seed);
+            case SLH_DSA_SHAKE_256S -> slhPrivateKey(seed, publicKey.encoded());
         };
     }
 
@@ -134,11 +148,28 @@ final class SignatureOps {
         SLHDSAKeyPairGenerator generator = new SLHDSAKeyPairGenerator();
         // The generator's random source is not used by internalGenerateKeyPair.
         generator.init(new SLHDSAKeyGenerationParameters(NO_RANDOM, SLHDSAParameters.shake_256s));
-        byte[] skSeed = java.util.Arrays.copyOfRange(seed, 0, SLH_N);
-        byte[] skPrf = java.util.Arrays.copyOfRange(seed, SLH_N, 2 * SLH_N);
-        byte[] pkSeed = java.util.Arrays.copyOfRange(seed, 2 * SLH_N, 3 * SLH_N);
+        byte[] skSeed = Arrays.copyOfRange(seed, 0, SLH_N);
+        byte[] skPrf = Arrays.copyOfRange(seed, SLH_N, 2 * SLH_N);
+        byte[] pkSeed = Arrays.copyOfRange(seed, 2 * SLH_N, 3 * SLH_N);
         try {
             return generator.internalGenerateKeyPair(skSeed, skPrf, pkSeed);
+        } finally {
+            Bytes.zero(skSeed);
+            Bytes.zero(skPrf);
+        }
+    }
+
+    /** The private key SK.seed || SK.prf || PK.seed || PK.root (FIPS 205), from the seed and the public key. */
+    private static SLHDSAPrivateKeyParameters slhPrivateKey(byte[] seed, byte[] publicKey) {
+        byte[] skSeed = null;
+        byte[] skPrf = null;
+        try {
+            skSeed = Arrays.copyOfRange(seed, 0, SLH_N);
+            skPrf = Arrays.copyOfRange(seed, SLH_N, 2 * SLH_N);
+            byte[] pkSeed = Arrays.copyOfRange(seed, 2 * SLH_N, 3 * SLH_N);
+            byte[] pkRoot = Arrays.copyOfRange(publicKey, SLH_N, 2 * SLH_N);
+            // Bouncy Castle copies all four parts and erases its copies on destroy().
+            return new SLHDSAPrivateKeyParameters(SLHDSAParameters.shake_256s, skSeed, skPrf, pkSeed, pkRoot);
         } finally {
             Bytes.zero(skSeed);
             Bytes.zero(skPrf);
