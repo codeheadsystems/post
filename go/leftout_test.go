@@ -5,8 +5,11 @@ package post
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -374,5 +377,183 @@ func TestEveryRegisteredSuiteIsDecided(t *testing.T) {
 	}
 	for s := range leftOut {
 		t.Errorf("%s is listed as left out but is not registered", s)
+	}
+}
+
+// leftOutJWK returns a JWK of an S-0x0002 test key. Each edit
+// sets a member, or removes it if the value is nil.
+func leftOutJWK(t testing.TB, name string, private bool, edits map[string]any) string {
+	t.Helper()
+	k := slhDSAKey(t, name)
+	b64 := base64.RawURLEncoding.EncodeToString
+	jwk := map[string]any{"kty": "AKP", "alg": "SLH-DSA-SHAKE-256s", "use": "sig",
+		"pub": b64(unhex(t, k.PublicKey)), "kid": b64(unhex(t, k.KeyID))}
+	if private {
+		jwk["priv"] = b64(unhex(t, k.PrivateSeed))
+	}
+	for m, v := range edits {
+		if v == nil {
+			delete(jwk, m)
+		} else {
+			jwk[m] = v
+		}
+	}
+	out, err := json.Marshal(jwk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func jwkSetOf(jwks ...string) []byte { return []byte(`{"keys":[` + strings.Join(jwks, ",") + `]}`) }
+
+// TestLeftOutSuiteIsSkippedInJWKSets: a well-formed JWK of S-0x0002 gives no
+// key and does not cost the reader the set's other keys (ADR 0061).
+func TestLeftOutSuiteIsSkippedInJWKSets(t *testing.T) {
+	alice := string(aliceJWK(t))
+	b64 := base64.RawURLEncoding.EncodeToString
+	seed := unhex(t, slhDSAKey(t, "tess-s0002").PrivateSeed)
+	seed[0] ^= 1
+	public, private := leftOutJWK(t, "tess-s0002", false, nil), leftOutJWK(t, "tess-s0002", true, nil)
+	for _, c := range []struct {
+		name       string
+		set        []byte
+		alsoPublic bool // ParsePublicJWKSet accepts it too
+		recipients int
+	}{
+		{"public before", jwkSetOf(public, alice), true, 1},
+		{"public after", jwkSetOf(alice, public), true, 1},
+		{"private", jwkSetOf(alice, private), false, 1},
+		{"alone", jwkSetOf(public), true, 0},
+		{"two keys", jwkSetOf(public, alice, leftOutJWK(t, "trent-s0002", false, nil)), true, 1},
+		{"no use", jwkSetOf(alice, leftOutJWK(t, "tess-s0002", false, map[string]any{"use": nil})), true, 1},
+		{"unknown member", jwkSetOf(alice, leftOutJWK(t, "tess-s0002", false, map[string]any{"x": 1})), true, 1},
+		// The one check that needs the suite: priv is not matched with pub.
+		{"another key's priv", jwkSetOf(alice, leftOutJWK(t, "tess-s0002", true, map[string]any{"priv": b64(seed)})), false, 1},
+	} {
+		for _, state := range []SuiteState{StateProposed, StateActive} {
+			t.Run(c.name+"/"+state.String(), func(t *testing.T) {
+				setSignatureSuiteState(t, SignatureSLHDSAShake256s, state)
+				check := func(how string, s *JWKSet, err error) {
+					t.Helper()
+					if err != nil {
+						t.Errorf("%s: %v", how, err)
+						return
+					}
+					if len(s.RecipientPublicKeys) != c.recipients ||
+						len(s.RecipientPrivateKeys)+len(s.SignerPublicKeys)+len(s.SignerPrivateKeys) != 0 {
+						t.Errorf("%s: got %+v", how, s)
+					}
+				}
+				s, err := ParseJWKSet(c.set)
+				check("ParseJWKSet", s, err)
+				s, err = ParsePublicJWKSet(c.set)
+				if c.alsoPublic {
+					check("ParsePublicJWKSet", s, err)
+				} else if err != ErrFormat {
+					t.Errorf("ParsePublicJWKSet: got %v, want ErrFormat for a set with priv", err)
+				}
+			})
+		}
+	}
+}
+
+// TestMalformedLeftOutJWKRejectsTheSet: a skipped JWK is still checked for
+// everything except that priv derives pub.
+func TestMalformedLeftOutJWKRejectsTheSet(t *testing.T) {
+	b64 := base64.RawURLEncoding.EncodeToString
+	k, other := slhDSAKey(t, "tess-s0002"), slhDSAKey(t, "trent-s0002")
+	pub, seed, kid := unhex(t, k.PublicKey), unhex(t, k.PrivateSeed), unhex(t, k.KeyID)
+	// kidOf gives a public key of the wrong length the kid that matches it, so
+	// that only its length is wrong.
+	kidOf := func(pub []byte) string {
+		return b64(computeKeyID(keyKindSigner, SignatureSLHDSAShake256s.id, pub, nil).Bytes())
+	}
+	long := append(bytes.Clone(pub), 0)
+	for name, edits := range map[string]map[string]any{
+		"kty":                      {"kty": "OKP"},
+		"kty missing":              {"kty": nil},
+		"alg case":                 {"alg": "SLH-DSA-SHAKE-256S"},
+		"alg of no suite":          {"alg": "SLH-DSA-SHAKE-128s"},
+		"alg post-S":               {"alg": "post-S-0x0002"},
+		"use enc":                  {"use": "enc"},
+		"use not a string":         {"use": 1},
+		"pub missing":              {"pub": nil},
+		"pub not a string":         {"pub": []int{1}},
+		"pub short":                {"pub": b64(pub[:63]), "kid": kidOf(pub[:63])},
+		"pub long":                 {"pub": b64(long), "kid": kidOf(long)},
+		"pub empty":                {"pub": "", "kid": kidOf(nil)},
+		"pub padded":               {"pub": base64.URLEncoding.EncodeToString(pub)},
+		"pub unused bits":          {"pub": b64(pub)[:85] + nextBase64URL(b64(pub)[85])},
+		"kid missing":              {"kid": nil},
+		"kid not a string":         {"kid": 1},
+		"kid of another key":       {"kid": b64(unhex(t, other.KeyID))},
+		"kid short":                {"kid": b64(kid[:31])},
+		"kid empty":                {"kid": ""},
+		"kid padded":               {"kid": base64.URLEncoding.EncodeToString(kid)},
+		"kid of a recipient key":   {"kid": b64(computeKeyID(keyKindRecipient, SignatureSLHDSAShake256s.id, pub, nil).Bytes())},
+		"kid of another suite":     {"kid": b64(computeKeyID(keyKindSigner, SignatureMLDSA87.id, pub, nil).Bytes())},
+		"post_psk_id":              {"post_psk_id": b64([]byte("id"))},
+		"post_psk_id not a string": {"post_psk_id": 1},
+		"priv not a string":        {"priv": 1},
+		"priv short":               {"priv": b64(seed[:95])},
+		"priv long":                {"priv": b64(append(bytes.Clone(seed), 0))},
+		"priv empty":               {"priv": ""},
+		"priv bad character":       {"priv": "+" + b64(seed)[1:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := jwkSetOf(string(aliceJWK(t)), leftOutJWK(t, "tess-s0002", false, edits))
+			for how, parse := range map[string]func([]byte) (*JWKSet, error){
+				"ParseJWKSet": ParseJWKSet, "ParsePublicJWKSet": ParsePublicJWKSet,
+			} {
+				if s, err := parse(set); err != ErrFormat || s != nil {
+					t.Errorf("%s: got %v, want ErrFormat", how, err)
+				}
+			}
+		})
+	}
+
+	null := strings.Replace(leftOutJWK(t, "tess-s0002", false, map[string]any{"priv": "NULL"}), `"NULL"`, "null", 1)
+	public, private := leftOutJWK(t, "tess-s0002", false, nil), leftOutJWK(t, "tess-s0002", true, nil)
+	aliceKid := b64(loadTestKeys(t).keyID(t, "alice-w0001").Bytes())
+	unknownWrap := `{"kty":"AKP","alg":"post-W-0xff01","pub":"AA","kid":"` + b64(kid) + `"}`
+	for name, set := range map[string][]byte{
+		"priv null":                      jwkSetOf(null),
+		"repeated member":                jwkSetOf(strings.Replace(public, `{`, `{"use":"sig",`, 1)),
+		"duplicate, public":              jwkSetOf(public, public),
+		"duplicate, public and private":  jwkSetOf(public, private),
+		"duplicate, unknown wrap before": jwkSetOf(unknownWrap, public),
+		"duplicate, unknown wrap after":  jwkSetOf(public, unknownWrap),
+		"kid of a key that is read":      jwkSetOf(string(aliceJWK(t)), leftOutJWK(t, "tess-s0002", false, map[string]any{"kid": aliceKid})),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if s, err := ParseJWKSet(set); err != ErrFormat || s != nil {
+				t.Errorf("got %v, want ErrFormat", err)
+			}
+		})
+	}
+}
+
+// nextBase64URL sets the lowest, unused bit of a final base64url character.
+func nextBase64URL(c byte) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	return string(alphabet[strings.IndexByte(alphabet, c)|1])
+}
+
+// TestLeftOutJWKAloneIsRejected: only a set skips a JWK; one read by itself
+// gives no key, which is a format error.
+func TestLeftOutJWKAloneIsRejected(t *testing.T) {
+	for _, state := range allStates {
+		t.Run(state.String(), func(t *testing.T) {
+			setSignatureSuiteState(t, SignatureSLHDSAShake256s, state)
+			for _, private := range []bool{false, true} {
+				jwk := []byte(leftOutJWK(t, "tess-s0002", private, nil))
+				for _, as := range []string{"recipient-public", "recipient-private", "signer-public", "signer-private"} {
+					if keys, err := readAs(as, jwk); err != ErrFormat || keys != nil {
+						t.Errorf("%s, private %v: got %v, want ErrFormat", as, private, err)
+					}
+				}
+			}
+		})
 	}
 }

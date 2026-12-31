@@ -28,7 +28,8 @@ It leaves out one registered suite, the signature suite S-0x0002
 SLH-DSA-SHAKE-256s, because Go's standard library has no SLH-DSA (ADR 0061).
 It refuses every object that uses a suite it leaves out with
 `post.ErrPolicy`, under every policy, and it accepts no key of such a suite
-and never writes one. `post.Inspect` still describes these objects.
+and never writes one. `post.Inspect` still describes these objects. A JWK Set
+may hold keys of such a signature suite: they are checked and skipped.
 
 A key is made from a random seed of the suite's length (the package has no
 `Generate`), and kept by its seed: Go cannot write JWKs yet (`post keygen`

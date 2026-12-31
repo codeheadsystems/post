@@ -704,7 +704,7 @@ error, not an absent member. Other members are ignored, whatever their type
 
 **JWK Sets.** The input is not an object with a `keys` member that is an
 array of objects; any member of `keys` is not a valid JWK under the rules
-above, except a JWK of an unknown wrap suite as described below; or two JWKs,
+above, except a JWK that is skipped as described below; or two JWKs,
 skipped or not, have the same `kid`. A set read as public keys rejects any
 JWK with `priv`; a set read as key material may mix public and private JWKs.
 Other members of the set are ignored. An empty `keys` array is a valid, empty
@@ -724,6 +724,19 @@ derives `pub`, whether `post_psk_id` is required, and whether `kid` matches
 `pub` are not checked. Readers do not skip JWKs of unknown signature
 algorithms or of any other `alg` shape, and a single JWK (not in a set) of
 an unknown wrap suite is rejected.
+
+**Signature suites a library leaves out (ADR 0061).** A library may leave out
+a signature suite that is in its registry snapshot, and then accepts no key of
+it. Such a library MUST skip a member of `keys` whose `alg` is the registry
+name of that suite, giving no key, so that one such key does not cost the
+reader the rest of the set. The suite is known, so the JWK MUST still satisfy
+every rule above for a JWK of that suite, or the set is rejected, with one
+exception: whether `priv` derives `pub` is not checked. In particular `use`,
+the lengths of `pub` and `priv`, the base64url form, the recomputed `kid`, the
+absence of `post_psk_id`, and, in a set read as public keys, the absence of
+`priv` are checked. A single JWK (not in a set) of such a suite is rejected.
+A library that implements every signature suite in its registry snapshot skips
+no JWK under this rule.
 
 Readers MUST erase decoded private seeds, and the decoded text of `priv`,
 after use where the language allows (section 6.8).
