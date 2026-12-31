@@ -30,3 +30,5 @@ Phase reports and the evidence behind them.
 - [`slh-dsa-active-survey.md`](slh-dsa-active-survey.md): Step 1 of moving
   S-0x0002 (SLH-DSA-SHAKE-256s) to Active: the evidence behind ADR 0061, the
   places and vectors to change, and the open questions of ADR 0058.
+- [`slh-dsa-active-report.md`](slh-dsa-active-report.md): what moving S-0x0002
+  to Active changed, the evidence, deviations and open issues.
