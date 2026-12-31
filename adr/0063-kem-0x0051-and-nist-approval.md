@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0063. Make no FIPS claim for KEM 0x0051 until NIST settles its key generation
 
-- **Status:** Proposed
+- **Status:** Accepted (by the maintainer, 2026-12-31)
 - **Date:** 2026-12-31
 - **Related:** ADR 0006, 0008, 0014, 0044, 0062; spec sections 3, 6.4; wrap
   suites W-0x0001, W-0x0002, W-0x0003
@@ -80,8 +80,6 @@ This affects W-0x0003 as well, so switching to pure ML-KEM does not avoid it.
 whether KEM 0x0051 as a whole, or HPKE around it, is approved.
 
 ## Decision
-
-Proposed:
 
 - post makes no FIPS or "approved composite" claim for any wrap suite. No
   document may say that W-0x0001 stays allowed after 2032 because it is a

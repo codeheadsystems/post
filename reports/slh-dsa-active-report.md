@@ -71,17 +71,17 @@ Go policy accept an S-0x0002 signature that nobody checked.
 2. **Go 0.2.0 gap.** A custom Go policy that allows Proposed suites skips an
    S-0x0002 signature. 0.3.0 fixes it, and SECURITY.md describes it. Whether
    to publish an advisory or a 0.2.1 is the maintainer's decision.
-3. **Java recipient keys.** The Java library never erases the expanded
-   recipient private keys (ML-KEM and P-384) that it derives from the seed,
-   when a key is made and each time an object is opened. The same gap for
-   signer keys was fixed in `e037b49`. This is older than this work.
+3. **Java hybrid recipient keys.** Bouncy Castle 1.87 gives no way to erase the
+   expanded private keys of W-0x0001 and W-0x0002 (SECURITY.md). Signer keys
+   and W-0x0003 keys are now erased. The fix belongs in Bouncy Castle; a test
+   fails when a new version makes it possible.
 4. **JWK Sets and wrap suites.** A registered wrap suite that a library leaves
    out would still reject a whole set. No such suite exists.
 5. **Shared JWK vectors.** `jwk.json` has no set with an S-0x0002 key, because
    Go reads it differently. Each library tests its own behaviour.
 6. **ADR 0050** still names ML-DSA-87 as the only signature suite, and does not
    mention `note: ` lines.
-7. **ADR 0058.** One point is open: what an upgrade does with only some of the
-   signers.
-8. **ADR 0062** is accepted and not implemented. **ADR 0063** is Proposed and
-   waits for a decision.
+7. **Accepted, not implemented:** ADR 0058 (signature list, before 1.0 freezes
+   format 1) and ADR 0062 (planned end dates).
+8. **ADR 0063** asks the maintainer to put three questions to NIST and the HPKE
+   working group.

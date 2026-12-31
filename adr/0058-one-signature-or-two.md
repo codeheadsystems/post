@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # 0058. Two signatures: a signature list in format 1, not a composite suite
 
-- **Status:** Accepted for the four points under "Maintainer's decisions"
+- **Status:** Accepted for the five points under "Maintainer's decisions"
   (2026-12-31); the rest is still a recommendation. Not implemented; it must
   land before 1.0 freezes format 1
 - **Date:** 2026-12-11
@@ -54,8 +54,9 @@ whose layout can still change.
 4. **A reader reports which signatures it verified and which it did not.**
    Requiring both stays a matter of reader policy.
 
-Still open: what an upgrade does with only some of the signers
-(`reports/slh-dsa-active-survey.md`, point 5).
+5. **An upgrade does not silently drop one of two signatures.** It refuses
+   unless the operator supplies a signer for each, or names the signature to
+   drop (ADR 0043, applied per signature).
 
 ### Design
 
