@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Package post reads and writes post objects: post-quantum envelope
-// encryption as specified in spec/post.md (specification 0.2). It reads
+// encryption as specified in spec/post.md (specification 0.3). It reads
 // format_major 0 and 1 and writes 0; format 1 is a test-only preview of 1.0
 // (ADR 0039) that only this module's tests and tools can write. Do not
 // protect real data with a pre-1.0 version.

@@ -14,8 +14,13 @@ workflow refuses to publish without a heading of that form.
 Versions: the libraries' `MAJOR.MINOR` is the specification version they
 implement (libraries 0.2.x implement specification 0.2).
 
-## Unreleased
+## 0.3.0 (Unreleased)
 
+- Specification 0.3, registry 0.3.0. Signature suite S-0x0002
+  (SLH-DSA-SHAKE-256s) is Active: the Java and Rust libraries write it, and
+  their policies accept it, except `cnsa`. The Go library leaves it out and
+  refuses objects that use it under every policy (ADR 0061). The wire format
+  is unchanged. Its vectors moved to `vectors/s-0x0002.json`.
 - `post`: an option's value may start with `--`. A `kid` is base64url, so
   about one key in 4,096 has a `kid` that starts with `--`; `--to` and
   `--signer` refused such keys as a missing value (exit status 2).

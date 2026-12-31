@@ -27,8 +27,6 @@ final class TestKeys {
 
     private final Map<String, Recipient> recipients = new LinkedHashMap<>();
     private final Map<String, Signer> signers = new LinkedHashMap<>();
-    /** Signers of trial suites (ADR 0059): written to vectors/trial/keys.json, never to keys.json. */
-    private final Map<String, Signer> trialSigners = new LinkedHashMap<>();
 
     TestKeys() {
         recipient("alice-w0001", WrapSuite.MLKEM1024_P384_BASE, null, null);
@@ -39,14 +37,13 @@ final class TestKeys {
         recipient("dave-w0003", WrapSuite.MLKEM1024_BASE, null, null);
         recipient("erin-w8001", WrapSuite.TEST_MLKEM768_P256_BASE, null, null);
         recipient("mallory-w0001", WrapSuite.MLKEM1024_P384_BASE, null, null);
-        signers.put("sam-s0001", new Signer("sam-s0001",
-                SignerPrivateKey.fromSeed(SignatureSuite.ML_DSA_87, derive("key", "sam-s0001", 32))));
-        trialSigner("tess-s0002", SignatureSuite.SLH_DSA_SHAKE_256S);
-        trialSigner("trent-s0002", SignatureSuite.SLH_DSA_SHAKE_256S);
+        signer("sam-s0001", SignatureSuite.ML_DSA_87);
+        signer("tess-s0002", SignatureSuite.SLH_DSA_SHAKE_256S);
+        signer("trent-s0002", SignatureSuite.SLH_DSA_SHAKE_256S);
     }
 
-    private void trialSigner(String name, SignatureSuite suite) {
-        trialSigners.put(name, new Signer(name,
+    private void signer(String name, SignatureSuite suite) {
+        signers.put(name, new Signer(name,
                 SignerPrivateKey.fromSeed(suite, derive("key", name, suite.privateKeyLength()))));
     }
 
@@ -85,7 +82,7 @@ final class TestKeys {
     }
 
     Signer signer(String name) {
-        Signer s = signers.containsKey(name) ? signers.get(name) : trialSigners.get(name);
+        Signer s = signers.get(name);
         if (s == null) {
             throw new IllegalArgumentException("no test signer " + name);
         }
@@ -101,20 +98,11 @@ final class TestKeys {
         return signers.values();
     }
 
-    /** The signers of trial suites, for vectors/trial/keys.json. */
-    Collection<Signer> trialSigners() {
-        return trialSigners.values();
-    }
-
-    private boolean isSigner(String name) {
-        return signers.containsKey(name) || trialSigners.containsKey(name);
-    }
-
     /** A provider holding the named keys: private keys and PSKs for recipients, private keys for signers. */
     LocalKeyProvider provider(Collection<String> names) {
         LocalKeyProvider.Builder b = LocalKeyProvider.builder();
         for (String name : names) {
-            if (isSigner(name)) {
+            if (signers.containsKey(name)) {
                 b.signerPrivateKey(signer(name).key());
                 continue;
             }
@@ -129,7 +117,7 @@ final class TestKeys {
 
     /** The key ID of a named key. */
     KeyId keyId(String name) {
-        return isSigner(name) ? signer(name).key().keyId() : recipient(name).key().keyId();
+        return signers.containsKey(name) ? signer(name).key().keyId() : recipient(name).key().keyId();
     }
 
     List<KeyId> keyIds(Collection<String> names) {

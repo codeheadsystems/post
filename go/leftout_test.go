@@ -19,25 +19,37 @@ import (
 
 var allStates = []SuiteState{StateProposed, StateActive, StateDeprecated, StateRetired, StateWithdrawn}
 
-// slhDSAObject returns the object of trial-s0002-single-chunk, signed with
-// S-0x0002 for alice-w0001, and the key ID of its signer.
+// slhDSAVectors is vectors/s-0x0002.json (spec section 15.3).
+type slhDSAVectors struct {
+	Format          string           `json:"format"`
+	SpecVersion     string           `json:"spec_version"`
+	RegistryVersion string           `json:"registry_version"`
+	Suite           string           `json:"suite"`
+	KAT             []katVector      `json:"kat"`
+	Negative        []negativeVector `json:"negative"`
+	Upgrade         []upgradeVector  `json:"upgrade"`
+}
+
+func loadSLHDSAVectors(t testing.TB) slhDSAVectors {
+	t.Helper()
+	var f slhDSAVectors
+	loadJSON(t, filepath.Join(vectorsDir, "s-0x0002.json"), &f)
+	if f.Format != "post-suite" || f.Suite != "S-0x0002" || f.SpecVersion != SpecVersion || f.RegistryVersion != RegistryVersion {
+		t.Fatalf("s-0x0002.json: format %q, suite %q, versions %q and %q", f.Format, f.Suite, f.SpecVersion, f.RegistryVersion)
+	}
+	return f
+}
+
+// slhDSAObject returns the object of s0002-single-chunk, signed with S-0x0002
+// for alice-w0001, and the key ID of its signer.
 func slhDSAObject(t testing.TB) (object []byte, signer KeyID) {
 	t.Helper()
-	var f struct {
-		KAT []katVector `json:"kat"`
-	}
-	loadJSON(t, filepath.Join(vectorsDir, "trial", "s-0x0002.json"), &f)
-	for _, v := range f.KAT {
-		if v.ID != "trial-s0002-single-chunk" {
-			continue
+	for _, v := range loadSLHDSAVectors(t).KAT {
+		if v.ID == "s0002-single-chunk" {
+			return unhex(t, v.Object), loadTestKeys(t).keyID(t, *v.Signer)
 		}
-		id, err := ParseKeyID(slhDSAKey(t, *v.Signer).KeyID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return unhex(t, v.Object), id
 	}
-	t.Fatal("no vector trial-s0002-single-chunk")
+	t.Fatal("no vector s0002-single-chunk")
 	return nil, KeyID{}
 }
 
@@ -45,17 +57,11 @@ func slhDSAObject(t testing.TB) (object []byte, signer KeyID) {
 // cannot load it.
 func slhDSAKey(t testing.TB, name string) *testKey {
 	t.Helper()
-	var f struct {
-		Signers []*testKey `json:"signers"`
+	k := loadTestKeys(t).entry(t, name)
+	if !k.leftOut(t) {
+		t.Fatalf("%s is not an S-0x0002 key", name)
 	}
-	loadJSON(t, filepath.Join(vectorsDir, "trial", "keys.json"), &f)
-	for _, k := range f.Signers {
-		if k.Name == name {
-			return k
-		}
-	}
-	t.Fatalf("no S-0x0002 key named %s", name)
-	return nil
+	return k
 }
 
 // setSignatureSuiteState puts a registered suite in another lifecycle state
@@ -164,6 +170,64 @@ func TestLeftOutSuiteIsRefused(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestLeftOutSuiteVectors runs vectors/s-0x0002.json as spec section 15.3 asks
+// of a library that leaves the suite out: every object and every upgrade
+// source gives the policy error under every policy, whatever the file expects,
+// before any key lookup, and can still be inspected.
+func TestLeftOutSuiteVectors(t *testing.T) {
+	keys := loadTestKeys(t)
+	f := loadSLHDSAVectors(t)
+	if len(f.KAT) != 3 || len(f.Negative) != 6 || len(f.Upgrade) != 1 {
+		t.Fatalf("%d known-answer, %d negative and %d upgrade vectors; want 3, 6 and 1",
+			len(f.KAT), len(f.Negative), len(f.Upgrade))
+	}
+	policies := leftOutPolicies()
+	refused := func(id, policyName string, decryptWith []string, object string) {
+		t.Run(id, func(t *testing.T) {
+			b := unhex(t, object)
+			own := false
+			for _, p := range policies {
+				own = own || p.name == policyName
+				rec := &recordingProvider{KeyProvider: keys.provider(t, decryptWith...)}
+				d := NewDecryptor(rec).WithPolicy(p.policy)
+				if pt, err := d.DecryptBytes(b); err != ErrPolicy || pt != nil {
+					t.Errorf("%s: DecryptBytes: %d bytes of plaintext, error %v; want ErrPolicy", p.name, len(pt), err)
+				}
+				if r, err := d.Decrypt(newTrickleReader(b)); err != ErrPolicy || r != nil {
+					t.Errorf("%s: Decrypt: reader %v, error %v; want ErrPolicy", p.name, r != nil, err)
+				}
+				if len(rec.calls) != 0 {
+					t.Errorf("%s: the key provider was queried: %v", p.name, rec.calls)
+				}
+			}
+			if !own {
+				t.Errorf("the vector's own policy %s was not tried", policyName)
+			}
+			info, err := InspectBytes(b)
+			if err != nil {
+				t.Fatalf("inspect: %v", err)
+			}
+			if info.SignatureSuite != SignatureSLHDSAShake256s || info.SignerKeyID != keys.keyID(t, "tess-s0002") {
+				t.Errorf("inspect: got %+v", info)
+			}
+		})
+	}
+	for _, v := range f.KAT {
+		refused(v.ID, v.Policy, v.DecryptWith, v.Object)
+	}
+	for _, v := range f.Negative {
+		refused(v.ID, v.Policy, v.DecryptWith, v.Object)
+	}
+	for _, v := range f.Upgrade {
+		refused(v.ID+"/source", v.SourcePolicy, v.DecryptWith, v.Source)
+		// The re-wrapped object is signed with S-0x0001, so it reads.
+		d := NewDecryptor(keys.provider(t, v.ExpectedWith...)).WithPolicy(mustPolicy(t, v.ExpectedPolicy))
+		if pt, err := d.DecryptBytes(unhex(t, v.Expected)); err != nil || !bytes.Equal(pt, unhex(t, v.Plaintext)) {
+			t.Errorf("%s: expected: %v", v.ID, err)
 		}
 	}
 }
@@ -290,10 +354,7 @@ func TestLeftOutSuiteHasNoKeysOrWriter(t *testing.T) {
 	keys := loadTestKeys(t)
 	k := slhDSAKey(t, "tess-s0002")
 	pub, seed := unhex(t, k.PublicKey), unhex(t, k.PrivateSeed)
-	tess, err := ParseKeyID(k.KeyID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tess := keys.keyID(t, "tess-s0002")
 	p := keys.provider(t, "alice-w0001")
 	alice := []KeyID{keys.keyID(t, "alice-w0001")}
 	source, err := mustEncryptor(t, p, alice).EncryptBytes([]byte("x"))

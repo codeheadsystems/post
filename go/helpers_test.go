@@ -124,13 +124,23 @@ func (ks testKeys) signerKey(t testing.TB, name string) *SignerPrivateKey {
 	return k
 }
 
+// leftOut reports whether e is a signer key of a suite that this library
+// leaves out (ADR 0061), so that the library cannot load it.
+func (e *testKey) leftOut(t testing.TB) bool {
+	t.Helper()
+	return e.signer && !implementsSignatureSuite(parseID16(t, e.SignatureSuite))
+}
+
 // provider returns a key provider holding the named keys (and each PSK
-// recipient's PSK).
+// recipient's PSK), except signer keys of a suite this library leaves out.
 func (ks testKeys) provider(t testing.TB, names ...string) *LocalKeyProvider {
 	t.Helper()
 	p := NewLocalKeyProvider()
 	for _, n := range names {
 		e := ks.entry(t, n)
+		if e.leftOut(t) {
+			continue
+		}
 		if e.signer {
 			p.AddSignerPrivateKey(ks.signerKey(t, n))
 			continue
@@ -150,7 +160,13 @@ func (ks testKeys) provider(t testing.TB, names ...string) *LocalKeyProvider {
 
 func (ks testKeys) keyID(t testing.TB, name string) KeyID {
 	t.Helper()
-	if ks.entry(t, name).signer {
+	if e := ks.entry(t, name); e.leftOut(t) {
+		id, err := ParseKeyID(e.KeyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	} else if e.signer {
 		return ks.signerKey(t, name).KeyID()
 	}
 	return ks.recipient(t, name).KeyID()

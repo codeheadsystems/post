@@ -52,7 +52,9 @@ fn fixture() -> &'static Fixture {
             }
         }
         for e in keys_json["signers"].as_array().expect("signers") {
-            let k = SignerPrivateKey::from_seed(SignatureSuite::MlDsa87, &unhex(e["private_seed"].as_str().expect("seed")))
+            let id = e["signature_suite"].as_str().expect("suite").trim_start_matches("0x");
+            let suite = SignatureSuite::from_id(u16::from_str_radix(id, 16).expect("suite ID")).expect("signature suite");
+            let k = SignerPrivateKey::from_seed(suite, &unhex(e["private_seed"].as_str().expect("seed")))
                 .expect("signer");
             keys.add_signer_private_key(k);
         }

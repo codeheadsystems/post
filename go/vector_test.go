@@ -105,7 +105,17 @@ func loadVectors[V any](t testing.TB, name, format string) []V {
 
 func TestKeysFileIsConsistent(t *testing.T) {
 	keys := loadTestKeys(t)
+	leftOut := 0
 	for name, e := range keys {
+		if e.leftOut(t) {
+			// The recorded key ID still follows spec section 8.2.
+			suite, _ := SignatureSuiteByID(parseID16(t, e.SignatureSuite))
+			if computeKeyID(keyKindSigner, suite.id, unhex(t, e.PublicKey), nil).String() != e.KeyID {
+				t.Errorf("%s: key ID differs", name)
+			}
+			leftOut++
+			continue
+		}
 		if e.signer {
 			k := keys.signerKey(t, name)
 			if hex.EncodeToString(k.PublicKey().Encoded()) != e.PublicKey || k.KeyID().String() != e.KeyID {
@@ -123,8 +133,8 @@ func TestKeysFileIsConsistent(t *testing.T) {
 			t.Errorf("%s: public key round trip: %v", name, err)
 		}
 	}
-	if len(keys) != 8 {
-		t.Errorf("expected 8 keys, found %d", len(keys))
+	if len(keys) != 10 || leftOut != 2 {
+		t.Errorf("expected 10 keys, 2 of them of S-0x0002; found %d and %d", len(keys), leftOut)
 	}
 }
 

@@ -29,17 +29,15 @@ final class KeysFile {
         this.entries = Collections.unmodifiableMap(entries);
     }
 
-    /** Loads one or more keys files (keys.json, then trial/keys.json); names must be unique across them. */
-    static KeysFile load(Path... files) throws IOException {
+    /** Loads a keys file; names must be unique in it. */
+    static KeysFile load(Path file) throws IOException {
         Map<String, Entry> entries = new LinkedHashMap<>();
-        for (Path file : files) {
-            Map<String, Object> f = Json.asObject(Json.parse(Files.readString(file, StandardCharsets.UTF_8)));
-            for (Object o : Json.array(f, "recipients")) {
-                add(entries, Json.asObject(o), false);
-            }
-            for (Object o : Json.array(f, "signers")) {
-                add(entries, Json.asObject(o), true);
-            }
+        Map<String, Object> f = Json.asObject(Json.parse(Files.readString(file, StandardCharsets.UTF_8)));
+        for (Object o : Json.array(f, "recipients")) {
+            add(entries, Json.asObject(o), false);
+        }
+        for (Object o : Json.array(f, "signers")) {
+            add(entries, Json.asObject(o), true);
         }
         return new KeysFile(entries);
     }

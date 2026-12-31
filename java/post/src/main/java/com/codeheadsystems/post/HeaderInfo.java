@@ -47,7 +47,7 @@ public record HeaderInfo(
      * metadata an operator needs: its tier, lifecycle state, pinned upstream
      * revision and last review date.
      *
-     * @param suite the suite reference, for example {@code S-0x0002}
+     * @param suite the suite reference, in the form {@code S-0x0002}
      * @param name the registry name
      * @param tier the tier
      * @param state the lifecycle state

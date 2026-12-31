@@ -19,7 +19,9 @@ mod runner;
 
 use keys::KeyRing;
 use plan::{Kind, Target, assess, describe, refusal};
-use post_envelope::{ContentSuite, Encryptor, FormatVersion, Inspector, KeyId};
+use post_envelope::{
+    ContentSuite, Encryptor, FormatVersion, Inspector, KeyId, SuiteState, SuiteTier,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -169,6 +171,25 @@ pub fn parse_format(args: &Args) -> Result<FormatVersion, String> {
     Ok(format)
 }
 
+/// One entry of `trial_suites` in the report of `post inspect`.
+fn trial_suite(
+    suite: &str,
+    name: &str,
+    tier: SuiteTier,
+    state: SuiteState,
+    upstream_revision: &str,
+    review_date: &str,
+) -> Value {
+    json!({
+        "suite": suite,
+        "name": name,
+        "tier": format!("{tier:?}").to_lowercase(),
+        "state": format!("{state:?}").to_lowercase(),
+        "upstream_revision": upstream_revision,
+        "review_date": review_date,
+    })
+}
+
 fn inspect(files: &[String]) -> ExitCode {
     if files.is_empty() {
         return usage();
@@ -191,19 +212,19 @@ fn inspect(files: &[String]) -> ExitCode {
                 v["signer"] = json!(info.signature.as_ref().map(|s| plan::kid(&s.key_id)));
                 let trial = info.trial_suites();
                 if !trial.is_empty() {
-                    v["trial_suites"] = json!(
-                        trial
-                            .iter()
-                            .map(|t| json!({
-                                "suite": t.suite.to_string(),
-                                "name": t.name,
-                                "tier": format!("{:?}", t.tier).to_lowercase(),
-                                "state": format!("{:?}", t.state).to_lowercase(),
-                                "upstream_revision": t.upstream_revision,
-                                "review_date": t.review_date,
-                            }))
-                            .collect::<Vec<_>>()
-                    );
+                    v["trial_suites"] = trial
+                        .iter()
+                        .map(|t| {
+                            trial_suite(
+                                &t.suite.to_string(),
+                                t.name,
+                                t.tier,
+                                t.state,
+                                t.upstream_revision,
+                                t.review_date,
+                            )
+                        })
+                        .collect();
                 }
                 v
             }
@@ -496,5 +517,30 @@ mod tests {
         assert!(parse(&["--to", "a", "--to", "b"]).is_err());
         assert!(parse(&["--force", "--force"]).is_err());
         assert!(parse(&["--unknown", "a"]).is_err());
+    }
+
+    /// No registered suite is a trial suite today (ADR 0061), so the report's
+    /// format is checked on made-up values.
+    #[test]
+    fn a_trial_suite_is_reported_with_its_provenance() {
+        let got = trial_suite(
+            "W-0x8002",
+            "SOME-KEM",
+            SuiteTier::Optional,
+            SuiteState::Proposed,
+            "draft-05",
+            "2026-12-12",
+        );
+        assert_eq!(
+            got,
+            json!({
+                "suite": "W-0x8002",
+                "name": "SOME-KEM",
+                "tier": "optional",
+                "state": "proposed",
+                "upstream_revision": "draft-05",
+                "review_date": "2026-12-12",
+            })
+        );
     }
 }

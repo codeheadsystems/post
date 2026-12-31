@@ -177,8 +177,9 @@ public final class Policy {
 
         /**
          * Admits one trial suite by name (ADR 0057's {@code allowSuites}): the
-         * only way to admit an Experimental-tier suite or a Proposed core suite
-         * such as S-0x0002. Has no effect on other suites.
+         * only way to admit an Experimental-tier suite or a Proposed core suite.
+         * Has no effect on other suites, such as S-0x0002, which was a trial
+         * suite until it became Active in 0.3 (ADR 0061).
          */
         public Builder allowSuite(WrapSuite suite) {
             allowedTrialSuites.add(java.util.Objects.requireNonNull(suite));

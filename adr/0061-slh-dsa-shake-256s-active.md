@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # 0061. Move SLH-DSA-SHAKE-256s (S-0x0002) to Active, and let a library leave it out
 
 - **Status:** Accepted (by the maintainer, 2026-12-31, at the Step 1 review);
-  not yet implemented
+  implemented in 0.3.0
 - **Date:** 2026-12-31
 - **Related:** ADR 0010, 0032, 0033, 0036, 0044, 0053, 0057, 0058, 0059;
   spec sections 6.7, 7.3, 8.5, 11.2 to 11.4, 15.2, 15.3; registry IDs

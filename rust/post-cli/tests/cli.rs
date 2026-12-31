@@ -1559,17 +1559,17 @@ fn vector_object(file: &str, id: &str) -> Vec<u8> {
 }
 
 #[test]
-fn inspect_reports_trial_suites() {
+fn inspect_reports_an_slh_dsa_signature_and_no_trial_suite() {
     let f = Fixture::new();
     f.put(
-        "trial.post",
-        &vector_object("trial/s-0x0002.json", "trial-s0002-single-chunk"),
+        "slh.post",
+        &vector_object("s-0x0002.json", "s0002-single-chunk"),
     );
     f.put(
-        "core.post",
+        "mldsa.post",
         &vector_object("kat.json", "kat-s0001-signed-multi-chunk"),
     );
-    let out = f.post(&["inspect", "@trial.post", "@core.post"], b"");
+    let out = f.post(&["inspect", "@slh.post", "@mldsa.post"], b"");
     assert_eq!(status(&out), 0, "{}", stderr(&out));
     let text = String::from_utf8(out.stdout).expect("UTF-8");
     let lines: Vec<Value> = text
@@ -1578,17 +1578,8 @@ fn inspect_reports_trial_suites() {
         .collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["signature_suite"], "0x0002");
-    assert_eq!(
-        lines[0]["trial_suites"],
-        json!([{
-            "suite": "S-0x0002",
-            "name": "SLH-DSA-SHAKE-256s",
-            "tier": "core",
-            "state": "proposed",
-            "upstream_revision": "FIPS 205 (2024-08-13), SLH-DSA-SHAKE-256s, pure, with context",
-            "review_date": "2026-12-12",
-        }])
-    );
     assert_eq!(lines[1]["signature_suite"], "0x0001");
-    assert!(lines[1].get("trial_suites").is_none(), "{}", lines[1]);
+    for line in &lines {
+        assert!(line.get("trial_suites").is_none(), "{line}");
+    }
 }

@@ -47,7 +47,7 @@ pub struct SignatureInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TrialSuiteInfo {
-    /// The suite; it displays as its reference, for example `S-0x0002`.
+    /// The suite; it displays as its reference, in the form `S-0x0002`.
     pub suite: SuiteRef,
     /// The registry name.
     pub name: &'static str,

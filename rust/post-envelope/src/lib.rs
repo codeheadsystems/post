@@ -3,15 +3,17 @@
 
 //! # post: post-quantum envelope encryption
 //!
-//! The Rust library for the post format, specification v0.2 (format versions
+//! The Rust library for the post format, specification v0.3 (format versions
 //! 0 and 1; format 1 is a test-only preview of 1.0, ADR 0039). **Pre-1.0: do
 //! not protect real data with it.**
 //!
 //! A fresh data encryption key (DEK) encrypts the content in authenticated
 //! chunks; the DEK is sealed to each recipient with HPKE and a post-quantum
 //! or hybrid KEM; a MAC keyed from the DEK authenticates the header; an
-//! optional ML-DSA-87 signature authenticates the sender over the header and
-//! the body. The specification, registry and test vectors live in the
+//! optional signature (ML-DSA-87, or SLH-DSA-SHAKE-256s for long-lived
+//! archives) authenticates the sender over the header and the body. The `slh-dsa`
+//! crate behind SLH-DSA-SHAKE-256s has not been audited and makes no
+//! constant-time claim (ADR 0061). The specification, registry and test vectors live in the
 //! [post repository](https://github.com/codeheadsystems/post).
 //!
 //! The five concepts, as in every post library:

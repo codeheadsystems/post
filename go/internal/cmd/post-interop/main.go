@@ -49,6 +49,7 @@ type keyEntry struct {
 	WrapSuite      string `json:"wrap_suite"`
 	SignatureSuite string `json:"signature_suite"`
 	PrivateSeed    string `json:"private_seed"`
+	KeyID          string `json:"key_id"`
 	PSKIdentifier  string `json:"psk_identifier"`
 	PSK            string `json:"psk"`
 	signer         bool
@@ -222,6 +223,9 @@ func id16(s string) (uint16, error) {
 }
 
 // provider returns a key provider holding the named keys, and their key IDs.
+// It does not hold signer keys of S-0x0002, which the library leaves out (ADR
+// 0061): reading such an object gives "policy", and signing with such a key
+// fails as with any key that is not held.
 func (k keyring) provider(names ...string) (*post.LocalKeyProvider, map[string]post.KeyID, error) {
 	p := post.NewLocalKeyProvider()
 	ids := map[string]post.KeyID{}
@@ -242,6 +246,12 @@ func (k keyring) provider(names ...string) (*post.LocalKeyProvider, map[string]p
 			suite, ok := post.SignatureSuiteByID(id)
 			if !ok {
 				return nil, nil, fmt.Errorf("unknown signature suite %s", e.SignatureSuite)
+			}
+			if suite == post.SignatureSLHDSAShake256s {
+				if ids[n], err = post.ParseKeyID(e.KeyID); err != nil {
+					return nil, nil, err
+				}
+				continue
 			}
 			sk, err := post.NewSignerPrivateKey(suite, seed)
 			if err != nil {

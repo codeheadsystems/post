@@ -463,10 +463,11 @@ impl PolicyBuilder {
     }
 
     /// Admits one trial suite by name (ADR 0057's `allowSuites`): the only
-    /// way to admit an Experimental-tier suite or a Proposed core suite such
-    /// as S-0x0002. An admitted suite passes in state Proposed and in the
-    /// experimental range, but still needs the security class and the suite
-    /// lists. Has no effect on other suites.
+    /// way to admit an Experimental-tier suite or a Proposed core suite. An
+    /// admitted suite passes in state Proposed and in the experimental range,
+    /// but still needs the security class and the suite lists. Has no effect
+    /// on other suites, such as S-0x0002, which was a trial suite until it
+    /// became Active in 0.3 (ADR 0061).
     pub fn allow_suite(mut self, suite: impl Into<SuiteRef>) -> Self {
         let suite = suite.into();
         if !self.0.allowed_trial_suites.contains(&suite) {

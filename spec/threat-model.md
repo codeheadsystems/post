@@ -5,9 +5,9 @@ SPDX-License-Identifier: MIT
 
 # post threat model
 
-- **Version:** 0.2 draft, 2026-12-11 (first written for 0.1, 2026-12-05;
-  reviewed for 0.2)
-- **Applies to:** format version `format_major = 0` and the v0.2 registry
+- **Version:** 0.3 draft, 2026-12-31 (first written for 0.1, 2026-12-05;
+  reviewed for 0.2; signature assumptions updated for 0.3)
+- **Applies to:** format version `format_major = 0` and the v0.3 registry
 - **Status:** informative. The normative rules live in `post.md`.
 
 This document states what post protects, against whom, under which
@@ -69,11 +69,16 @@ old copies, authenticating recipient public keys, and protecting endpoints.
 
 - The crypto providers implement ML-KEM (FIPS 203), the MLKEM1024-P384 hybrid
   (draft-ietf-hpke-pq-05), HPKE (RFC 9180), AES-GCM (SP 800-38D), HKDF
-  (RFC 5869), HMAC and SHA-384 (FIPS 180-4), and ML-DSA (FIPS 204) correctly.
+  (RFC 5869), HMAC and SHA-384 (FIPS 180-4), ML-DSA (FIPS 204) and SLH-DSA
+  (FIPS 205) correctly.
   post checks this against upstream vectors (ADR 0022) but does not audit the
   providers.
 - The platform CSPRNG is sound in production.
 - For the hybrid suites, at least one of ML-KEM-1024 and P-384 ECDH is secure.
+- For signed objects, the signature suite used is secure. S-0x0001 (ML-DSA-87)
+  rests on structured lattices. S-0x0002 (SLH-DSA-SHAKE-256s) rests only on
+  the security of the hash function SHAKE256, so a lattice break does not
+  affect it (ADR 0061). Both also rest on SHA-384, which hashes what is signed.
 - AES-256, SHA-384 and HMAC-SHA-384 are secure, including against quantum
   attackers at the margins CNSA 2.0 accepts.
 - Recipient and signer public keys reach writers and readers through an
@@ -107,7 +112,7 @@ significantly weakened, possibly by a classical attack.
 **Mitigations.** No Active suite uses a 256-bit curve. The hybrid uses P-384,
 and its security does not depend on P-384 alone: if ML-KEM-1024 holds, the
 hybrid holds. There is no X-Wing (X25519) suite (ADR 0007). Signatures use
-ML-DSA-87, not ECDSA or EdDSA.
+ML-DSA-87 or SLH-DSA-SHAKE-256s, not ECDSA or EdDSA.
 
 **Residual risk.** The test-only suite W-0x8001 uses MLKEM768-P256. It is
 experimental, refused by default policy, and withdrawn in v0.2. If P-384 also
@@ -128,8 +133,10 @@ or Classic McEliece) as a new suite once a reviewed combiner exists. The
 emergency path (ADR 0012) can withdraw a suite in a patch release.
 
 **Residual risk.** W-0x0003 (CNSA) has no hedge; that is the price of
-compliance. ML-DSA-87 signatures have no hedge until composite signatures
-arrive. A simultaneous lattice and P-384 break leaves only the PSK.
+compliance. An object carries one signature, so an ML-DSA-87 signature has no
+hedge of its own; S-0x0002 (hash-based) is the alternative on an unrelated
+assumption, and re-signing with it replaces an ML-DSA-87 signature. A
+simultaneous lattice and P-384 break leaves only the PSK.
 
 ### T4. Downgrade (A2)
 
@@ -236,8 +243,9 @@ post objects in their own protections until those extensions exist.
 HPKE with post-quantum KEMs has no authenticated mode. Without a signature,
 anyone who has a recipient's public key can create a valid object for it.
 
-**Mitigations.** Optional ML-DSA-87 signatures (ADR 0010); reader policy can
-require a signature from a given signer.
+**Mitigations.** Optional signatures with ML-DSA-87 (ADR 0010) or
+SLH-DSA-SHAKE-256s (ADR 0059, ADR 0061); reader policy can require a
+signature from a given signer.
 
 **Decided (ADR 0025).** The signature is declared inside the MAC-covered
 header, so stripping it breaks the header MAC. It sits in a footer and covers
@@ -317,4 +325,4 @@ anyway (T8).
 | T6 Truncation and reordering | Counter and last-chunk nonce; final-chunk rule | Truncated body; reordered and dropped chunks |
 | T7 Parser | Canonical encoding; limits; uniform errors; fuzzing | Duplicate and trailing fields; over-limit fields |
 | T8 Metadata | Documented non-goal | |
-| T9 Sender authenticity | ML-DSA-87 footer signature over header and body (ADR 0025) | Signed KAT; flipped signature; removed footer |
+| T9 Sender authenticity | ML-DSA-87 or SLH-DSA-SHAKE-256s footer signature over header and body (ADR 0025) | Signed KAT; flipped signature; removed footer |
