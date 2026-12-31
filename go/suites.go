@@ -286,13 +286,34 @@ func SignatureSuiteByID(id uint16) (*SignatureSuite, bool) {
 	return nil, false
 }
 
-// WrapSuites returns every registered wrap suite, in registry order.
+// The suites this library implements (ADR 0061). These lists are written by
+// hand, unlike the registry snapshot: a suite that a regenerated registry adds
+// is refused, whatever its state, until someone implements it and adds it
+// here. The library neither reads nor writes any other suite, and accepts no
+// key of one.
+
+func implementsWrapSuite(id uint16) bool {
+	switch id {
+	case WrapMLKEM1024P384Base.id, WrapMLKEM1024P384PSK.id, WrapMLKEM1024Base.id, WrapTestMLKEM768P256Base.id:
+		return true
+	}
+	return false
+}
+
+func implementsContentSuite(id uint16) bool { return id == ContentAES256GCMStream.id }
+
+func implementsSignatureSuite(id uint16) bool { return id == SignatureMLDSA87.id }
+
+// WrapSuites returns every registered wrap suite, in registry order, including
+// any that this library does not implement.
 func WrapSuites() []*WrapSuite { return append([]*WrapSuite(nil), wrapSuites...) }
 
-// ContentSuites returns every registered content suite, in registry order.
+// ContentSuites returns every registered content suite, in registry order,
+// including any that this library does not implement.
 func ContentSuites() []*ContentSuite { return append([]*ContentSuite(nil), contentSuites...) }
 
-// SignatureSuites returns every registered signature suite, in registry order.
+// SignatureSuites returns every registered signature suite, in registry order,
+// including those that this library does not implement (S-0x0002).
 func SignatureSuites() []*SignatureSuite { return append([]*SignatureSuite(nil), signatureSuites...) }
 
 // defaultContentSuite returns the registry's default content suite.

@@ -95,6 +95,9 @@ func NewEncryptor(keys KeyProvider, recipients []KeyID, opts ...EncryptOption) (
 	if !slicesContainsContent(e.content) {
 		return nil, errors.New("post: not a registered content suite")
 	}
+	if !implementsContentSuite(e.content.id) {
+		return nil, fmt.Errorf("post: %v is not supported by this library", e.content)
+	}
 	if !isRegisteredFormat(e.format) {
 		return nil, errors.New("post: not a registered format version")
 	}

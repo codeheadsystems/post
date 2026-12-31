@@ -24,6 +24,12 @@ PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),
 because Go's `crypto/hpke` has no PSK mode as of Go 1.27: the package
 (golang/go#75300, Go 1.26) shipped with base mode only.
 
+It leaves out one registered suite, the signature suite S-0x0002
+SLH-DSA-SHAKE-256s, because Go's standard library has no SLH-DSA (ADR 0061).
+It refuses every object that uses a suite it leaves out with
+`post.ErrPolicy`, under every policy, and it accepts no key of such a suite
+and never writes one. `post.Inspect` still describes these objects.
+
 A key is made from a random seed of the suite's length (the package has no
 `Generate`), and kept by its seed: Go cannot write JWKs yet (`post keygen`
 can). Error handling is left out here; `example_test.go` has the full,
