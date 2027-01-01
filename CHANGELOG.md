@@ -32,12 +32,15 @@ implement (libraries 0.2.x implement specification 0.2).
     in every version.
   - Do not put S-0x0002 keys into a JWK Set that Go 0.2 reads: it rejects the
     whole set. Go 0.3 checks such keys and skips them.
+  - Keep the signing key. Moving an object to format 1, planned for 1.0,
+    needs a new signature; without the key, the upgrade can only drop it.
 - **Default policies now accept a second signature suite.** To accept only
   ML-DSA-87, restrict the policy's signature suites.
 - **Security fix, Go:** the library refuses every suite it does not implement,
-  whatever the policy. Go 0.2.0 returned plaintext without checking an
-  S-0x0002 signature if a custom policy's allowed states included Proposed.
-  No preset policy was affected.
+  whatever the policy. If a custom policy's allowed states included Proposed,
+  Go 0.2.0 treated an object signed with S-0x0002 as one with an unknown
+  signer: it returned the plaintext and reported no verified signer. Policies
+  that require a signature, and every preset policy, refused such objects.
 - Java: creating a `SignerPrivateKey` erases the expanded private key that it
   derives to compute the public key. It used to stay in memory until garbage
   collected. The seed was and is erased by `destroy()`.

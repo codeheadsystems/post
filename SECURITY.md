@@ -78,11 +78,14 @@ with them. The support policy for older versions will be published with 1.0.
   it is garbage collected and overwritten. It matters if an attacker can read
   the process's memory, a heap dump or swap. post erases its own copy of the
   seed when the key is destroyed. W-0x0003 is not affected.
-- **Go 0.2.0 can skip an S-0x0002 signature.** With a custom policy whose
-  allowed states include Proposed, Go 0.2.0 returns the plaintext of an object
-  signed with S-0x0002 without checking the signature. No preset policy does
-  this. Go 0.3.0 refuses such objects under every policy. Until you upgrade,
-  do not pass `StateProposed` to `WithAllowedStates`.
+- **Go 0.2.0 can return an object whose S-0x0002 signature it cannot check.**
+  With a custom policy whose allowed states include Proposed, Go 0.2.0 treats
+  the object as one whose signer it does not know: it returns the plaintext,
+  and `VerifiedSigner` reports no signer. A policy that requires a signature
+  still refuses the object, and every preset policy refuses the suite. Go
+  0.3.0 refuses such objects under every policy. Until you upgrade, do not
+  pass `StateProposed` to `WithAllowedStates`, and use `WithRequireSignature`
+  if you rely on signatures.
 
 ## Verifying releases
 

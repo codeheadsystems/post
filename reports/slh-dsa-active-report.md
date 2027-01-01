@@ -70,8 +70,9 @@ Go policy accept an S-0x0002 signature that nobody checked.
 
 1. **Release notes.** The changelog has the warnings. Install lines and the
    website still name 0.2.0, the published release. RELEASING.md changes them.
-2. **Go 0.2.0 gap.** A custom Go policy that allows Proposed suites skips an
-   S-0x0002 signature. 0.3.0 fixes it, and SECURITY.md describes it. Whether
+2. **Go 0.2.0 gap.** Under a custom Go policy that allows Proposed suites, an
+   object signed with S-0x0002 is read as one with an unknown signer. A policy
+   that requires a signature still refuses it. 0.3.0 fixes it, and SECURITY.md describes it. Whether
    to publish an advisory or a 0.2.1 is the maintainer's decision.
 3. **Java hybrid recipient keys.** Bouncy Castle 1.87 gives no way to erase the
    expanded private keys of W-0x0001 and W-0x0002 (SECURITY.md). Signer keys
