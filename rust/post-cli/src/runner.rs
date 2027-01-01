@@ -17,8 +17,9 @@
 //!    checked against the target, and its plaintext digest must equal the
 //!    source's;
 //! 5. the result takes the object's owner and permissions, the object's
-//!    identity is checked again, the result is renamed over the object
-//!    (atomic on one file system), and the directory is synced;
+//!    identity and the temporary file's are checked again, the result is
+//!    renamed over the object (atomic on one file system), and the directory
+//!    is synced;
 //! 6. the audit log and the journal record the outcome.
 //!
 //! A failure at any step removes the temporary files and leaves the object
@@ -33,6 +34,7 @@ use crate::plan::{
     Entry, Kind, Op, STATE_DIR, Target, assess, describe, is_temporary, kid, refusal,
     temporary_name,
 };
+use crate::state;
 use post_envelope::{
     ConfigError, Decryptor, Encryptor, Error, FormatVersion, HeaderInfo, Inspector, KeyId,
     LocalKeyProvider, Policy, SuiteState, Upgrader,
@@ -41,7 +43,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha384};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -128,19 +130,6 @@ pub fn now() -> String {
 struct Log(File);
 
 impl Log {
-    fn open(path: &Path) -> Result<Log, String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .map(Log)
-            .map_err(|e| format!("cannot open {}: {e}", path.display()))
-    }
-
     fn append(&mut self, line: &Value) -> Result<(), String> {
         let mut text = line.to_string();
         text.push('\n');
@@ -160,14 +149,35 @@ pub fn lock_path(store: &Path) -> PathBuf {
     store.join(STATE_DIR).join("lock")
 }
 
+/// The most of a lock file that is read; `post` writes far less.
+const MAX_LOCK_LENGTH: u64 = 4096;
+
 /// The exclusive lock of a run, released when dropped. A run that crashes
 /// (or stops through `--test-stop`) leaves the file behind.
-struct Lock(PathBuf);
+struct Lock {
+    path: PathBuf,
+    file: File,
+}
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // Only this run's own lock, never a file put in its place.
+        if state::names(&self.path, &self.file) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+/// The text of the lock file, or `None` if there is none (any more).
+fn read_lock(path: &Path) -> Result<Option<String>, String> {
+    let Some(file) = state::open_existing(path)? else {
+        return Ok(None);
+    };
+    let mut text = Vec::new();
+    file.take(MAX_LOCK_LENGTH)
+        .read_to_end(&mut text)
+        .map_err(|e| format!("cannot read the lock {}: {e}", path.display()))?;
+    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
 }
 
 fn hostname() -> Option<String> {
@@ -191,64 +201,56 @@ fn process_running(pid: u64) -> Option<bool> {
 /// was taken over.
 fn acquire_lock(store: &Path) -> Result<(Lock, Option<String>), String> {
     let path = lock_path(store);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
+    state::create_directory(store)?;
     let mut note = None;
     for _ in 0..2 {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                let me = json!({
-                    "pid": std::process::id(),
-                    "host": hostname(),
-                    "started": now(),
-                });
-                f.write_all(format!("{me}\n").as_bytes())
-                    .and_then(|()| f.sync_all())
-                    .map_err(|e| format!("cannot write the lock {}: {e}", path.display()))?;
-                return Ok((Lock(path), note));
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
-                let held: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-                let stale = match (held["pid"].as_u64(), held["host"].as_str(), hostname()) {
-                    (Some(pid), Some(host), Some(me)) if host == me => {
-                        process_running(pid) == Some(false)
-                    }
-                    _ => false,
-                };
-                // Take over only the lock that was judged stale.
-                if stale && std::fs::read_to_string(&path).unwrap_or_default() == text {
-                    std::fs::remove_file(&path).map_err(|e| {
-                        format!("cannot remove the stale lock {}: {e}", path.display())
-                    })?;
-                    note = Some(format!(
-                        "took over the lock of process {} on this host, which no longer runs",
-                        held["pid"]
-                    ));
-                    continue;
-                }
-                return Err(format!(
-                    "another run holds the store's lock {} ({}); if no run is active, remove that \
-                     file and run again",
-                    path.display(),
-                    text.trim()
-                ));
-            }
-            Err(e) => return Err(format!("cannot create the lock {}: {e}", path.display())),
+        if let Some(mut file) = state::create_new(&path)? {
+            let me = json!({
+                "pid": std::process::id(),
+                "host": hostname(),
+                "started": now(),
+            });
+            file.write_all(format!("{me}\n").as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|e| format!("cannot write the lock {}: {e}", path.display()))?;
+            return Ok((Lock { path, file }, note));
         }
+        let Some(text) = read_lock(&path)? else {
+            continue; // released since
+        };
+        let held: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let stale = match (held["pid"].as_u64(), held["host"].as_str(), hostname()) {
+            (Some(pid), Some(host), Some(me)) if host == me => process_running(pid) == Some(false),
+            _ => false,
+        };
+        // Take over only the lock that was judged stale.
+        if stale && read_lock(&path)?.as_ref() == Some(&text) {
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("cannot remove the stale lock {}: {e}", path.display()))?;
+            note = Some(format!(
+                "took over the lock of process {} on this host, which no longer runs",
+                held["pid"]
+            ));
+            continue;
+        }
+        return Err(format!(
+            "another run holds the store's lock {} ({}); if no run is active, remove that \
+             file and run again",
+            path.display(),
+            text.trim()
+        ));
     }
     Err(format!("cannot take the lock {}", path.display()))
 }
 
 /// The journal's start entries without a matching end: objects a previous
-/// run was interrupted in.
-fn interrupted(store: &Path) -> BTreeMap<String, Value> {
+/// run was interrupted in. Reads the journal as opened for this run.
+fn interrupted(mut journal: &File) -> BTreeMap<String, Value> {
     let mut open = BTreeMap::new();
-    let Ok(text) = std::fs::read_to_string(journal_path(store)) else {
+    let mut text = String::new();
+    if journal.read_to_string(&mut text).is_err() {
         return open;
-    };
+    }
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue; // a torn last line after a crash
@@ -298,9 +300,11 @@ fn temporary(path: &Path, step: usize) -> PathBuf {
 
 /// Creates a temporary file exclusively (never following or reusing an
 /// existing name, including a symbolic link), readable by its owner only.
+/// The handle is what the runner reads the result back from and changes the
+/// owner and mode of, whatever its name leads to by then.
 fn create_temporary(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)
@@ -335,16 +339,42 @@ fn identity(meta: &Metadata) -> Identity {
     }
 }
 
+/// Opens the object and records what identifies it. What is then read is this
+/// file, even if its name comes to lead elsewhere.
+fn open_source(path: &Path) -> Result<(File, Metadata), String> {
+    let original = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
+    if !original.is_file() {
+        return Err("the object is no longer a regular file".into());
+    }
+    let links = identity(&original).links;
+    if links > 1 {
+        return Err(format!(
+            "the object has {links} hard links; replacing it would split them"
+        ));
+    }
+    let source = File::open(path).map_err(|e| format!("cannot open: {}", e.kind()))?;
+    let opened = source
+        .metadata()
+        .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
+    if !opened.is_file() || identity(&opened) != identity(&original) {
+        return Err("the object changed while it was being opened".into());
+    }
+    Ok((source, original))
+}
+
 /// Gives the result the original's owner and permissions. Fails rather than
-/// leave the object with another owner.
-fn keep_owner_and_mode(original: &Metadata, result: &Path) -> Result<(), String> {
+/// leave the object with another owner. Works on the open file, never on its
+/// name: a link put there would pass them on to its target.
+fn keep_owner_and_mode(original: &Metadata, result: &File) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let now = std::fs::metadata(result)
+        let now = result
+            .metadata()
             .map_err(|e| format!("cannot stat the result: {}", e.kind()))?;
         if (now.uid(), now.gid()) != (original.uid(), original.gid()) {
-            std::os::unix::fs::chown(result, Some(original.uid()), Some(original.gid())).map_err(
+            std::os::unix::fs::fchown(result, Some(original.uid()), Some(original.gid())).map_err(
                 |e| {
                     format!(
                         "cannot give the result the object's owner {}:{} ({})",
@@ -356,12 +386,34 @@ fn keep_owner_and_mode(original: &Metadata, result: &Path) -> Result<(), String>
             )?;
         }
     }
-    std::fs::set_permissions(result, original.permissions()).map_err(|e| {
+    result.set_permissions(original.permissions()).map_err(|e| {
         format!(
             "cannot give the result the object's permissions: {}",
             e.kind()
         )
     })
+}
+
+/// Renames the result over the object, if the object is still the one that
+/// was read and the temporary name is still the file the runner wrote.
+fn replace(
+    original: &Metadata,
+    object: &Path,
+    result: &File,
+    temporary: &Path,
+) -> Result<(), String> {
+    let now = std::fs::symlink_metadata(object)
+        .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
+    if identity(&now) != identity(original) {
+        return Err("the object changed while it was being upgraded; it was not replaced".into());
+    }
+    if !state::names(temporary, result) {
+        return Err(
+            "the temporary file was replaced by another writer; the object was not replaced".into(),
+        );
+    }
+    std::fs::rename(temporary, object)
+        .map_err(|e| format!("cannot replace the object: {}", e.kind()))
 }
 
 /// A short, fixed description of a failure (never key material or content).
@@ -392,15 +444,15 @@ fn checked_source_policy() -> Policy {
         .expect("a valid policy")
 }
 
-/// SHA-384 of the plaintext of the object in `path`, read under `policy`,
+/// SHA-384 of the plaintext of the object in `file`, read under `policy`,
 /// and the signer whose signature verified, if any.
 fn plaintext_digest(
     provider: &LocalKeyProvider,
     policy: Policy,
-    path: &Path,
+    mut file: &File,
 ) -> Result<([u8; 48], Option<KeyId>), Error> {
     let fail = |e: &io::Error| Error::from_io(e).unwrap_or(Error::Format);
-    let file = File::open(path).map_err(|_| Error::Format)?;
+    file.rewind().map_err(|e| fail(&e))?;
     let mut reader = Decryptor::with_policy(provider, policy)
         .reader(BufReader::new(file))
         .map_err(|e| fail(&e))?;
@@ -438,21 +490,24 @@ fn target_encryptor(
     b.build(provider).map_err(|e| e.to_string())
 }
 
-/// Runs one operation from `source` into the new file `out`.
+/// Runs one operation from `source` into the new file `out`, and returns that
+/// file.
 #[allow(clippy::too_many_arguments)]
 fn apply(
     provider: &LocalKeyProvider,
     source_policy: Policy,
     op: Op,
-    source: &Path,
+    mut source: &File,
     out: &Path,
     target: &Target,
     info: &HeaderInfo,
     sign: Option<&KeyId>,
-) -> Result<(), String> {
+) -> Result<File, String> {
     let upgrader = Upgrader::new(provider).with_source_policy(source_policy);
-    let input =
-        BufReader::new(File::open(source).map_err(|e| format!("cannot open: {}", e.kind()))?);
+    source
+        .rewind()
+        .map_err(|e| format!("cannot read: {}", e.kind()))?;
+    let input = BufReader::new(source);
     let file = create_temporary(out)
         .map_err(|e| format!("cannot create a temporary file: {}", e.kind()))?;
     let mut sink = BufWriter::new(file);
@@ -471,7 +526,8 @@ fn apply(
         .into_inner()
         .map_err(|e| format!("cannot write a temporary file: {}", e.error().kind()))?;
     file.sync_all()
-        .map_err(|e| format!("cannot sync a temporary file: {}", e.kind()))
+        .map_err(|e| format!("cannot sync a temporary file: {}", e.kind()))?;
+    Ok(file)
 }
 
 /// Checks the result's header against the target and reads it back with a
@@ -479,11 +535,13 @@ fn apply(
 fn verify(
     ring: &KeyRing,
     target: &Target,
-    result: &Path,
+    mut result: &File,
     source_digest: &[u8; 48],
 ) -> Result<HeaderInfo, String> {
-    let file = File::open(result).map_err(|e| format!("cannot open: {}", e.kind()))?;
-    let info = Inspector::inspect_reader(BufReader::new(file))
+    result
+        .rewind()
+        .map_err(|e| format!("cannot read: {}", e.kind()))?;
+    let info = Inspector::inspect_reader(BufReader::new(result))
         .map_err(|_| "verification: the result's header does not parse".to_string())?;
     let recipients: Vec<KeyId> = info.recipients.iter().map(|r| r.key_id.clone()).collect();
     if FormatVersion::from_major(info.format_major) != Some(target.format)
@@ -548,15 +606,7 @@ fn upgrade_one(
     if stop_here(Stop::Started) {
         std::process::exit(i32::from(STOPPED));
     }
-    let original = std::fs::symlink_metadata(&entry.path)
-        .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
-    let before = identity(&original);
-    if before.links > 1 {
-        return Err(format!(
-            "the object has {} hard links; replacing it would split them",
-            before.links
-        ));
-    }
+    let (source, original) = open_source(&entry.path)?;
 
     // A signed source is re-signed only if its signature verifies (spec 12.2).
     let signed = info.signature.is_some();
@@ -566,7 +616,7 @@ fn upgrade_one(
     } else {
         Policy::upgrade_source()
     };
-    let (source_digest, verified) = plaintext_digest(provider, source_policy.clone(), &entry.path)
+    let (source_digest, verified) = plaintext_digest(provider, source_policy.clone(), &source)
         .map_err(|e| {
             if resign && matches!(e, Error::KeyUnavailable | Error::Authentication) {
                 format!("{UNVERIFIABLE} (source {})", e.vector_name())
@@ -588,6 +638,7 @@ fn upgrade_one(
     let mut temporaries = Vec::new();
     let result = (|| {
         let mut current = entry.path.clone();
+        let mut file = source;
         for (i, op) in ops.iter().enumerate() {
             let out = temporary(&entry.path, i);
             temporaries.push(out.clone());
@@ -604,7 +655,7 @@ fn upgrade_one(
             } else {
                 Policy::upgrade_source()
             };
-            apply(provider, policy, *op, &current, &out, target, info, sign)?;
+            file = apply(provider, policy, *op, &file, &out, target, info, sign)?;
             current = out;
         }
         if stop_here(Stop::Written) {
@@ -628,7 +679,7 @@ fn upgrade_one(
                 .map_err(|e| describe_io(&e))?;
             std::fs::write(&current, other).map_err(|e| e.kind().to_string())?;
         }
-        let new_info = verify(ring, target, &current, &source_digest)?;
+        let new_info = verify(ring, target, &file, &source_digest)?;
         if stop_here(Stop::Verified) {
             std::process::exit(i32::from(STOPPED));
         }
@@ -640,16 +691,11 @@ fn upgrade_one(
                 .and_then(|f| f.set_modified(later))
                 .map_err(|e| e.kind().to_string())?;
         }
-        keep_owner_and_mode(&original, &current)?;
-        let now = std::fs::symlink_metadata(&entry.path)
-            .map_err(|e| format!("cannot stat the object: {}", e.kind()))?;
-        if identity(&now) != before {
-            return Err(
-                "the object changed while it was being upgraded; it was not replaced".into(),
-            );
-        }
-        std::fs::rename(&current, &entry.path)
-            .map_err(|e| format!("cannot replace the object: {}", e.kind()))?;
+        keep_owner_and_mode(&original, &file)?;
+        // The content is synced already; this keeps its owner and mode too.
+        file.sync_all()
+            .map_err(|e| format!("cannot sync a temporary file: {}", e.kind()))?;
+        replace(&original, &entry.path, &file, &current)?;
         let warning = sync_dir(&entry.path).err();
         Ok(Upgraded {
             info: new_info,
@@ -679,11 +725,16 @@ fn will_upgrade(entry: &Entry, target: &Target) -> bool {
 
 /// Runs the upgrade; returns the process exit status.
 pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String> {
+    let journal_path = journal_path(opts.store);
+    let files = [lock_path(opts.store), journal_path.clone()];
+    state::check(opts.store, &files, &opts.audit_log)?;
     let (lock, note) = acquire_lock(opts.store)?;
     if let Some(note) = note {
         say(json!({ "note": note }));
     }
-    let open_before = interrupted(opts.store);
+    let mut journal = Log(state::open_log(&journal_path)?);
+    let mut audit = Log(state::open_audit_log(opts.store, &opts.audit_log)?);
+    let open_before = interrupted(&journal.0);
     let removed = remove_stray_temporaries(opts.store, "")
         .map_err(|e| format!("cannot clean temporary files: {e}"))?;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -691,8 +742,6 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
         *counts.entry("removed-temporary").or_default() += 1;
         say(json!({ "path": path, "result": "removed-temporary" }));
     }
-    let mut journal = Log::open(&journal_path(opts.store))?;
-    let mut audit = Log::open(&opts.audit_log)?;
     let provider = ring.provider();
 
     let mut entries = crate::plan::walk(opts.store)?;
@@ -902,6 +951,67 @@ mod tests {
             let (_lock, note) = acquire_lock(&d).expect("stale lock taken over");
             assert!(note.is_some());
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owner_and_mode_are_never_set_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("owner");
+        let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+        let (object, outside) = (d.join("a.post"), d.join("outside"));
+        for (p, m) in [(&object, 0o644), (&outside, 0o600)] {
+            std::fs::write(p, b"x").expect("write");
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).expect("chmod");
+        }
+        let (_source, original) = open_source(&object).expect("opens");
+        let result = temporary(&object, 0);
+        let file = create_temporary(&result).expect("creates");
+        let aside = d.join("aside");
+        std::fs::rename(&result, &aside).expect("rename");
+        std::os::unix::fs::symlink(&outside, &result).expect("symlink");
+        keep_owner_and_mode(&original, &file).expect("sets");
+        assert_eq!(mode(&outside), 0o600, "the link's target was changed");
+        assert_eq!(mode(&aside), 0o644, "the runner's own file was not");
+
+        // Neither the link nor another file is renamed over the object.
+        for other in ["a link", "a file"] {
+            let e = replace(&original, &object, &file, &result).expect_err(other);
+            assert!(e.contains("temporary file was replaced"), "{e}");
+            assert_eq!(std::fs::read(&object).expect("read"), b"x");
+            let _ = std::fs::remove_file(&result);
+            std::fs::write(&result, b"y").expect("write");
+        }
+        std::fs::rename(&aside, &result).expect("rename");
+        replace(&original, &object, &file, &result).expect("replaces");
+        assert!(state::names(&object, &file));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_an_object_is_not_read() {
+        let d = temp_dir("source");
+        let (object, outside) = (d.join("a.post"), d.join("outside"));
+        std::fs::write(&outside, b"x").expect("write");
+        std::os::unix::fs::symlink(&outside, &object).expect("symlink");
+        assert!(open_source(&object).is_err());
+        std::fs::remove_file(&object).expect("remove");
+        std::fs::write(&object, b"x").expect("write");
+        assert!(open_source(&object).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_lock_put_in_the_place_of_ours_is_kept() {
+        let d = temp_dir("lock-swap");
+        let (lock, _) = acquire_lock(&d).expect("lock");
+        std::fs::rename(lock_path(&d), d.join("aside")).expect("rename");
+        std::fs::write(lock_path(&d), b"other").expect("write");
+        drop(lock);
+        #[cfg(unix)]
+        assert!(lock_path(&d).exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

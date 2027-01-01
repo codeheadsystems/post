@@ -32,12 +32,23 @@ implement (libraries 0.2.x implement specification 0.2).
     in every version.
   - Do not put S-0x0002 keys into a JWK Set that Go 0.2 reads: it rejects the
     whole set. Go 0.3 checks such keys and skips them.
+  - Keep the signing key. Moving an object to format 1, planned for 1.0,
+    needs a new signature; without the key, the upgrade can only drop it.
 - **Default policies now accept a second signature suite.** To accept only
   ML-DSA-87, restrict the policy's signature suites.
 - **Security fix, Go:** the library refuses every suite it does not implement,
-  whatever the policy. Go 0.2.0 returned plaintext without checking an
-  S-0x0002 signature if a custom policy's allowed states included Proposed.
-  No preset policy was affected.
+  whatever the policy. If a custom policy's allowed states included Proposed,
+  Go 0.2.0 treated an object signed with S-0x0002 as one with an unknown
+  signer: it returned the plaintext and reported no verified signer. Policies
+  that require a signature, and every preset policy, refused such objects.
+- **Java: check how you write streams.** If the source of the plaintext fails
+  inside `try (OutputStream out = encryptor.encrypt(...))`, Java still closes
+  the stream, which completes a valid, signed object with only part of the
+  plaintext. The documentation showed this pattern. `encrypt(OutputStream)` now
+  returns the public class `EncryptingOutputStream`; call its `abort()` inside
+  the try block when the source fails, as the README shows. After a failed
+  write or flush, the stream no longer completes the object. Source code
+  compiles unchanged; code compiled against 0.2 must be recompiled (ADR 0064).
 - Java: creating a `SignerPrivateKey` erases the expanded private key that it
   derives to compute the public key. It used to stay in memory until garbage
   collected. The seed was and is erased by `destroy()`.
@@ -52,6 +63,17 @@ implement (libraries 0.2.x implement specification 0.2).
   S-0x0002 keys and signatures. `encrypt` and `upgrade run` print a `note: `
   line on standard error before signing with it, since each signature takes
   about a second.
+- **Security fix, `post upgrade run`:** someone who can write to the store
+  could redirect the runner with links. Its journal and audit log followed
+  symbolic links, so lines could be appended to files outside the store, and
+  the owner and permissions of a result were set by name, which a swapped link
+  could turn on another file. The runner now refuses state files that are
+  links, and works on the files it opened. A store should still be writable
+  only by trusted users while it is upgraded. An audit log that `--audit-log`
+  names outside the store may still be a link.
+- `post`: control characters and Unicode bidirectional controls in printed
+  text, such as file names and strings from key files, appear as `\uXXXX`.
+  Parsed JSON values do not change, and neither does decrypted plaintext.
 - `post`: an option's value may start with `--`. A `kid` is base64url, so
   about one key in 4,096 has a `kid` that starts with `--`; `--to` and
   `--signer` refused such keys as a missing value (exit status 2).

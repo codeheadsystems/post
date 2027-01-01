@@ -74,6 +74,12 @@ When `decrypt` fails after writing plaintext to standard output, a second
 line follows: `post: the plaintext already written to standard output is not
 a complete, authentic object; discard it`.
 
+Control characters (C0, DEL, C1) and Unicode bidirectional controls in
+anything `post` prints, such as file names or text from a key file, are
+written as `\uXXXX`, so they cannot drive the terminal or forge a line. In
+JSON output this is JSON's own escape, and the parsed values are unchanged.
+Decrypted plaintext is never altered.
+
 A line on standard error starting `note: ` is information, not an error, and
 never changes the exit status. Notes come before any report, so a report on
 standard error is still the last line.
@@ -312,10 +318,10 @@ would split the links); upgrade it by hand, or remove the other links.
    them, the object fails) and its permission bits; the object's identity
    (with its link count) is compared with step 2, and if anything changed
    (another writer, or a new hard link) the object fails and is left as it
-   is; then the result is synced
-   and renamed over the object (atomic on one file system), and the
-   directory is synced. A failed directory sync does not undo the replace;
-   it is reported as `"warning"` in the output line and the audit entry;
+   is, as it does if the temporary name no longer names the file the runner
+   wrote; then the result is synced and renamed over the object (atomic on
+   one file system), and the directory is synced. A failed directory sync
+   does not undo the replace; it is reported as `"warning"` in the output line and the audit entry;
 6. the audit log and the journal record the outcome.
 
 Extended attributes and ACLs are not copied (see the limits below).
@@ -372,6 +378,14 @@ change before 1.0.
   with the upgrade of its earlier content. The window is short (a stat and a
   rename), but nothing closes it; keep other writers away from a store while
   it is upgraded.
+- **Only trusted users may be able to write to the store while it is
+  upgraded.** The runner refuses links in the place of its own files (see
+  [Store layout](#store-layout)), reads and changes its temporary files
+  through the handle it created them with, and checks names again before it
+  uses them. This hardening cannot make a hostile store safe: someone who can
+  write to the store's directories during a run can still swap a file or a
+  directory between a check and its use. Take write access away from everyone
+  else first, above all when the runner has more privileges than they do.
 
 ## Key files
 
@@ -433,6 +447,15 @@ root, which it never treats as objects:
 - `.post-upgrade/journal.jsonl`: start and end events per object, for resume.
 - `.post-upgrade/audit.jsonl`: the audit log, unless `--audit-log` names
   another file.
+
+The runner creates `.post-upgrade/` with mode 0700, and uses an existing one
+as it is. It refuses to run (exit status 2), before it changes anything, if
+`.post-upgrade` is a symbolic link or not a directory, or if the lock, the
+journal or the audit log is a symbolic link, is not a regular file or has more
+than one hard link. An audit log that `--audit-log` puts elsewhere in the
+store is checked in the same way, and so are the directories in the store
+that lead to it. One outside the store is the operator's choice: it is opened
+as named, links included.
 
 Temporary files are named `.<object>.post-upgrade-tmp-<pid>-<step>` and live
 next to their object, so the final rename stays on one file system. Only

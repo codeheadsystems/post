@@ -34,23 +34,32 @@ Last checked: 2026-12-11.
    `reports/phase0-evidence/run.sh` against the new file. Look for changes to
    KEMs 0x0051 and 0x0042. A behaviour change means new suite IDs, never a
    redefined one (spec section 3).
-2. **hpke-pq PSK vectors:** pull request
-   [#63](https://github.com/hpkewg/hpke-pq/pull/63) adds PSK-mode vectors for
-   every KEM. Once it merges, add the MLKEM1024-P384 PSK vectors to the
-   provider conformance data. They check W-0x0002 directly, where today we
-   rely on RFC 9180's classical PSK vectors.
+2. **hpke-pq test vectors:** there will be no PSK-mode vectors for the
+   post-quantum KEMs. Pull request
+   [#63](https://github.com/hpkewg/hpke-pq/pull/63) was closed unmerged on
+   2026-12-22: its reviewer holds that an implementation that passes the
+   RFC 9180 PSK vectors and the post-quantum base vectors is covered. W-0x0002
+   keeps relying on those two sets. Follow
+   [#64](https://github.com/hpkewg/hpke-pq/pull/64) instead: it makes the
+   generated vectors deterministic, so when it merges every vector changes
+   without a change in behaviour. Run check 1 against the new file then.
 3. **draft-irtf-cfrg-concrete-hybrid-kems:** check for a revision after -04.
    On [its repository](https://github.com/cfrg/draft-irtf-cfrg-concrete-hybrid-kems),
    check for changes to the MLKEM1024-P384 construction.
 4. **RFC 9180bis (draft-ietf-hpke-hpke):** when it gets an RFC number, compare
    its base and PSK modes with RFC 9180. Then decide in an ADR whether the
    spec cites the new RFC. A behaviour change would also need new suite IDs.
-5. **NIST:** check for revisions or errata to FIPS 203, FIPS 204, FIPS 180-4
-   and SP 800-38D, and for new ML-DSA ACVP vectors.
+5. **NIST:** check for revisions or errata to FIPS 203, FIPS 204, FIPS 205,
+   FIPS 180-4, FIPS 202 and SP 800-38D, and for new ML-DSA and SLH-DSA ACVP
+   vectors.
 6. **Go's `crypto/hpke`:** check whether a new Go release adds PSK mode. If
    it does, consider replacing `go/internal/hpkepsk` (ADR 0026), and update
    `go/README.md`, which says there is none as of Go 1.27.
-7. **1.0 decision:** once draft-ietf-hpke-pq and
+7. **SLH-DSA (ADR 0061):** check whether the Rust `slh-dsa` crate has had an
+   independent audit, and whether Go's standard library has gained SLH-DSA.
+   An audit changes the warnings in `README.md`, `SECURITY.md` and the Rust
+   READMEs. Go support is the trigger for implementing S-0x0002 in Go.
+8. **1.0 decision:** once draft-ietf-hpke-pq and
    draft-irtf-cfrg-concrete-hybrid-kems are published as RFCs, revisit the
    freeze (ADR 0044).
 
@@ -204,7 +213,11 @@ The repository is `github.com/codeheadsystems/post`, and the Go module is
    use"), `go/README.md`, `rust/post-envelope/README.md`, `java/README.md`
    and `site/index.html` (`grep -rn 'X.Y.Z' --include=*.md --include=*.html .`
    with the old version finds them). For a new specification version, also
-   update the suite table in `site/index.html` ("Suites in X.Y").
+   update the suite table in `site/index.html` ("Suites in X.Y"), and read
+   the whole page for claims that no longer hold, such as "every library reads
+   every object", the named signature suites and the code examples. A change
+   under `site/` is published as soon as it reaches `main`, so merge it only
+   once the packages are available.
 3. **Changelog.** Write the version's section in `CHANGELOG.md` and replace
    `Unreleased` with the date: `## X.Y.Z (YYYY-MM-DD)`, or the workflow
    refuses to publish. The release notes are that section, after the

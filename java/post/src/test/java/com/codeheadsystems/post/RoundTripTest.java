@@ -130,13 +130,13 @@ class RoundTripTest {
         Encryptor enc = Encryptor.builder(keys).recipients(List.of(mlkem.keyId())).chunkSizeExp(12).build();
         byte[] full = random(3 * 4096);
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        try (OutputStream out = ((EncryptingOutputStream) enc.encrypt(sink)).maxChunks(3)) {
+        try (OutputStream out = enc.encrypt(sink).maxChunks(3)) {
             out.write(full); // three chunks, the last one full and final
         }
         assertArrayEquals(full, decrypt(sink.toByteArray()));
 
         ByteArrayOutputStream over = new ByteArrayOutputStream();
-        OutputStream out = ((EncryptingOutputStream) enc.encrypt(over)).maxChunks(3);
+        OutputStream out = enc.encrypt(over).maxChunks(3);
         out.write(random(3 * 4096 + 1));
         java.io.IOException e = assertThrows(java.io.IOException.class, out::close); // a fourth chunk
         assertFalse(e instanceof PostException);

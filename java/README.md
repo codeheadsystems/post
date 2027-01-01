@@ -29,8 +29,13 @@ byte[] object = encryptor.encrypt("hello".getBytes(StandardCharsets.UTF_8));
 byte[] plaintext = Decryptor.builder(keys).build().decrypt(object);
 
 // Streaming: close() writes the final chunk (and the signature).
-try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
-    source.transferTo(out);
+try (EncryptingOutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
+    try {
+        source.transferTo(out);
+    } catch (IOException | RuntimeException | Error e) {
+        out.abort(); // the plaintext is not complete: see below
+        throw e;
+    }
 }
 try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
     in.transferTo(sink); // throws on tampering; in.isComplete() after the end
@@ -49,12 +54,19 @@ Keys from JWKs: `RecipientPrivateKey.fromJwk(json)`, or
 `JwkSet.parse(json).addTo(LocalKeyProvider.builder())`. Upgrades:
 `Upgrader.builder(keys).build().rewrap(object, recipients, signerOrNull)`.
 
+**Streaming encryption:** `close()` completes the object, and Java calls it
+even when the body of the try fails. Without `abort()`, a source that fails
+partway leaves a valid (and signed) object that holds only part of the
+plaintext. Call `abort()` inside the body, as above: Java closes the stream
+before it runs the `catch` blocks of the try-with-resources statement itself.
+After `abort()`, `close()` only closes the file; discard what was written.
+
 **Streaming decryption:** each chunk is authenticated before `read` returns
 its plaintext, but the object is complete and authentic only when `read`
 returns -1 without an exception (`DecryptingInputStream.isComplete()`
 reports it). Until then, do not act on the plaintext; after any exception,
-discard what was read. An `OutputStream` from `Encryptor.encrypt` that is
-never closed leaves an object with no final chunk, which never decrypts.
+discard what was read. An `EncryptingOutputStream` that is aborted or never
+closed leaves an object with no final chunk, which never decrypts.
 
 ## Building
 

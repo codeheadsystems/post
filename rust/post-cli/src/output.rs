@@ -21,16 +21,41 @@ pub const TEMP_MARKER: &str = ".post-tmp-";
 /// How many temporary names to try before giving up.
 const TEMP_ATTEMPTS: u32 = 100;
 
-/// Prints a line on standard output, ignoring a failure (a closed pipe):
+/// Whether a character can change how a terminal shows the text around it: a
+/// control (C0, DEL or C1) or a Unicode bidirectional control.
+fn is_control(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// One line for a person or a script, with every control in it written as
+/// `\uXXXX`. Lines quote untrusted text (file names, strings of key files,
+/// a lock another program wrote), which must not drive the terminal or start
+/// a line of its own. In JSON, where such characters occur only in strings,
+/// the escape is JSON's own, so the parsed value is the same.
+fn escape(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for c in line.chars() {
+        if is_control(c) {
+            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Prints a line on standard output, its controls escaped (a newline too:
+/// print two lines with two calls), and ignores a failure (a closed pipe):
 /// what the line reports is already done, and the exit status (0, 1 or 2,
 /// never a panic's 101) is what says whether it succeeded.
 pub fn say(line: impl std::fmt::Display) {
-    let _ = writeln!(io::stdout(), "{line}");
+    let _ = writeln!(io::stdout(), "{}", escape(&line.to_string()));
 }
 
 /// [`say`] on standard error.
 pub fn say_err(line: impl std::fmt::Display) {
-    let _ = writeln!(io::stderr(), "{line}");
+    let _ = writeln!(io::stderr(), "{}", escape(&line.to_string()));
 }
 
 /// The start of the note printed on standard error before signing with a slow
@@ -250,6 +275,30 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn every_control_is_escaped_and_nothing_else() {
+        let controls = (0..0x20).chain(0x7f..0xa0).chain([0x61c, 0x200e, 0x200f]);
+        let controls: String = controls
+            .chain(0x202a..=0x202e)
+            .chain(0x2066..=0x2069)
+            .filter_map(char::from_u32)
+            .collect();
+        let escaped = escape(&controls);
+        assert!(escaped.is_ascii() && !escaped.contains(is_control));
+        // The escapes are JSON's: a JSON string keeps its value.
+        assert_eq!(
+            serde_json::from_str::<String>(&format!("\"{escaped}\"")).expect("json"),
+            controls
+        );
+        let json = serde_json::json!({ "file": controls }).to_string();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&escape(&json)).expect("json")["file"],
+            controls
+        );
+        let plain = r#"{"path":"a b/é\\u00e9 日本\"\n"} 100% ~\u{a0}"#;
+        assert_eq!(escape(plain), plain);
     }
 
     #[test]

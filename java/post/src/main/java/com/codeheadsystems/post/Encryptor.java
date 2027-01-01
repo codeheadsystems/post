@@ -17,8 +17,13 @@ import java.util.Objects;
  *
  * <pre>{@code
  * Encryptor enc = Encryptor.builder(keys).recipients(List.of(aliceKeyId)).build();
- * try (OutputStream out = enc.encrypt(Files.newOutputStream(path))) {
- *     out.write(plaintext);
+ * try (EncryptingOutputStream out = enc.encrypt(Files.newOutputStream(path))) {
+ *     try {
+ *         source.transferTo(out);
+ *     } catch (IOException | RuntimeException | Error e) {
+ *         out.abort(); // or close() would complete an object with part of the plaintext
+ *         throw e;
+ *     }
  * }
  * }</pre>
  */
@@ -64,9 +69,10 @@ public final class Encryptor {
     /**
      * Writes the header to {@code sink} and returns a stream for the plaintext.
      * Closing the returned stream writes the final chunk and any signature, and
-     * closes {@code sink}.
+     * closes {@code sink}. If the plaintext cannot be written completely, call
+     * {@link EncryptingOutputStream#abort()} before the stream is closed.
      */
-    public OutputStream encrypt(OutputStream sink) throws IOException {
+    public EncryptingOutputStream encrypt(OutputStream sink) throws IOException {
         return open(sink, extensions);
     }
 

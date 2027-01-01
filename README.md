@@ -78,6 +78,9 @@ Before you sign with S-0x0002:
   default, and Go readers refuse them in every version so far.
 - **Keep S-0x0002 keys out of JWK Sets that Go 0.2 reads.** One such key makes
   Go 0.2 reject the whole set.
+- **Keep the signing key.** Moving an object to format 1, planned for 1.0,
+  changes its header, so it needs a new signature. Without the private key,
+  the upgrade can only drop the signature.
 
 **Streaming decryption, in every language.** Each chunk is authenticated
 before its plaintext is released, but the object is complete and authentic
@@ -95,7 +98,7 @@ The same concepts carry different names in each language:
 | --- | --- | --- | --- |
 | New key | `RecipientPrivateKey.generate(suite)` | `NewRecipientPrivateKey(suite, seed, nil)` with a random seed | `RecipientPrivateKey::generate(suite)` |
 | Encrypt bytes | `encrypt(byte[])` | `EncryptBytes` | `encrypt(&[u8])` |
-| Encrypt a stream | `encrypt(OutputStream)`, then `close()` | `Encrypt(dst)`, then `Close()` | `writer(sink)`, then `finish()` |
+| Encrypt a stream | `encrypt(OutputStream)`, then `close()`, or `abort()` if the source failed | `Encrypt(dst)`, then `Close()` | `writer(sink)`, then `finish()` |
 | Decrypt a stream | `decrypt(InputStream)` | `Decrypt(src)` | `reader(input)` |
 | Stream complete | `isComplete()` | `Complete()` | `is_complete()` |
 | Reader policy | `Policy.defaults()` | `DefaultPolicy()` | `Policy::defaults()` |
