@@ -5,17 +5,17 @@ SPDX-License-Identifier: MIT
 
 # post: post-quantum envelope encryption
 
-- **Specification version:** 0.2 (draft)
+- **Specification version:** 0.3 (draft)
 - **Format versions:** `format_major = 0`; `format_major = 1` as a test-only
   preview of 1.0 (section 5.12)
-- **Registry snapshot:** `registry/post-registry.json` version 0.2.0
-- **Date:** 2026-12-12
+- **Registry snapshot:** `registry/post-registry.json` version 0.3.0
+- **Date:** 2026-12-31
 - **License:** MIT
 
 > **Status.** This is a pre-1.0 draft. Objects written under it use
 > `format_major = 0`. Version 1.0 freezes `format_major = 1`, which this draft
 > already defines as a test-only preview; 0.x objects are brought forward with
-> the header transform (section 12.3). Do not protect real data with v0.2.
+> the header transform (section 12.3). Do not protect real data with v0.3.
 
 ## Contents
 
@@ -103,7 +103,7 @@ post defines no new primitive and no new combiner. It uses:
 | SHA-384 | FIPS 180-4 | Key IDs, object context, signature input |
 | AES-GCM | NIST SP 800-38D, AES-256, 96-bit nonce, 128-bit tag | Body chunks |
 | ML-DSA | FIPS 204, ML-DSA-87, pure (external) interface with a context string | Optional signatures |
-| SLH-DSA | FIPS 205, SLH-DSA-SHAKE-256s, pure (external) interface with a context string | Optional signatures, trial suite S-0x0002 (ADR 0059) |
+| SLH-DSA | FIPS 205, SLH-DSA-SHAKE-256s, pure (external) interface with a context string | Optional signatures (S-0x0002; ADR 0059) |
 
 Each registry entry records the documents and revisions it follows (section
 11). If a draft changes behaviour on its way to RFC, the changed behaviour
@@ -240,7 +240,7 @@ footer =
     registry gives it.
   - Extension number ranges: `0x0000` reserved; `0x0001`-`0x3fff` standard;
     `0x4000`-`0x7eff` experimental; `0x7f00`-`0x7fff` private use (ADR 0030).
-  - The v0.2 registry defines no extensions.
+  - The v0.3 registry defines no extensions.
 
 ### 5.5 Recipients
 
@@ -254,7 +254,7 @@ footer =
     W-0x0002, 1568 for W-0x0003, 1153 for W-0x8001).
   - `sealed_dek_length` MUST equal the wrap suite's registered sealed DEK
     length: the 32-byte DEK plus the 16-byte tag of its HPKE AEAD, 48 for every
-    v0.2 suite. After opening, a reader MUST also check that the DEK has the
+    v0.3 suite. After opening, a reader MUST also check that the DEK has the
     content suite's DEK length (32 for C-0x0001).
 - Stanzas MUST appear in strictly increasing order of `key_id`, compared as
   unsigned byte strings lexicographically, where a byte string that is a
@@ -437,12 +437,11 @@ can be reproduced with FIPS 204's internal signing function; they do not use
 the deterministic variant (`rnd` all zero). Verification is
 `ML-DSA.Verify(pk, M, signature, ctx)` (FIPS 204, Algorithm 3).
 
-Signature suite S-0x0002 (SLH-DSA-SHAKE-256s, a trial suite: section 11.3,
-ADR 0059) signs the same `M` with the same `ctx`:
-`signature = slh_sign(M, ctx, SK)` (FIPS 205, Algorithm 22, pure), 29,792
-bytes. Writers SHOULD use hedged signing: the 32 bytes `opt_rand` come from a
-cryptographically secure random number generator, and test vectors record
-them as `signature_rnd`. Verification is `slh_verify(M, signature, ctx, PK)`
+Signature suite S-0x0002 (SLH-DSA-SHAKE-256s; ADR 0059, ADR 0061) signs the
+same `M` with the same `ctx`: `signature = slh_sign(M, ctx, SK)` (FIPS 205,
+Algorithm 22, pure), 29,792 bytes. Writers SHOULD use hedged signing: the 32
+bytes `opt_rand` come from a cryptographically secure random number
+generator, and test vectors record them as `signature_rnd`. Verification is `slh_verify(M, signature, ctx, PK)`
 (FIPS 205, Algorithm 24). In the processing steps of sections 7 and 12,
 `ML-DSA.Sign` and `ML-DSA.Verify` stand for the declared suite's signing and
 verification.
@@ -465,7 +464,8 @@ encrypt(recipients, plaintext, content_suite = C-0x0001, chunk_size_exp = 16,
         signature suite to be Active; a test-only one or one with an
         experimental ID only in test builds (ADR 0036, ADR 0039); a trial
         suite (section 11.3) only in test builds, and in state Proposed or
-        Active (ADR 0057)
+        Active (ADR 0057); a suite the library leaves out (section 15.3)
+        never (ADR 0061)
     require every recipient's wrap suite to have the same security class
     validate every pkR (HPKE DeserializePublicKey checks)
 
@@ -561,7 +561,10 @@ parser rejects) but uses no keys and applies no policy. It reports
 signature declaration and the header length. For every trial suite the header
 uses (section 11.3), it also reports the tier, the lifecycle state, the
 pinned upstream revision and the review date, from its registry snapshot
-(ADR 0057). Nothing it reports is authenticated.
+(ADR 0057). A suite that the registry records upstream metadata for but that is
+not a trial suite, such as S-0x0002, is not reported this way (ADR 0061). An
+inspector in a library that leaves a suite out (section 15.3) still reports an
+object that uses it, like any other. Nothing it reports is authenticated.
 
 ### 7.4 Errors
 
@@ -580,7 +583,7 @@ anything about an object's contents.
 | Error | Conditions |
 | --- | --- |
 | `format` | Any violation of section 5: bad magic, unknown version or suite, unknown critical extension, ordering, duplicates, lengths, limits, truncated header. |
-| `policy` | The object is well formed but the reader's policy refuses it (section 11.3), including stanzas of different security classes and a missing required signature. |
+| `policy` | The object is well formed but the reader's policy refuses it (section 11.3), including stanzas of different security classes and a missing required signature, or it uses a suite that the library leaves out (section 15.3). |
 | `key-unavailable` | No stanza names a key the key provider holds (with its PSK, for PSK suites), or a required verification key is missing. |
 | `authentication` | Stanza open failure, header MAC mismatch, chunk tag failure, truncation, missing or extra chunks, trailing bytes, an empty final chunk after other chunks, too many chunks, or a signature failure. |
 
@@ -704,7 +707,7 @@ error, not an absent member. Other members are ignored, whatever their type
 
 **JWK Sets.** The input is not an object with a `keys` member that is an
 array of objects; any member of `keys` is not a valid JWK under the rules
-above, except a JWK of an unknown wrap suite as described below; or two JWKs,
+above, except a JWK that is skipped as described below; or two JWKs,
 skipped or not, have the same `kid`. A set read as public keys rejects any
 JWK with `priv`; a set read as key material may mix public and private JWKs.
 Other members of the set are ignored. An empty `keys` array is a valid, empty
@@ -724,6 +727,19 @@ derives `pub`, whether `post_psk_id` is required, and whether `kid` matches
 `pub` are not checked. Readers do not skip JWKs of unknown signature
 algorithms or of any other `alg` shape, and a single JWK (not in a set) of
 an unknown wrap suite is rejected.
+
+**Signature suites a library leaves out (ADR 0061).** A library may leave out
+a signature suite that is in its registry snapshot, and then accepts no key of
+it. Such a library MUST skip a member of `keys` whose `alg` is the registry
+name of that suite, giving no key, so that one such key does not cost the
+reader the rest of the set. The suite is known, so the JWK MUST still satisfy
+every rule above for a JWK of that suite, or the set is rejected, with one
+exception: whether `priv` derives `pub` is not checked. In particular `use`,
+the lengths of `pub` and `priv`, the base64url form, the recomputed `kid`, the
+absence of `post_psk_id`, and, in a set read as public keys, the absence of
+`priv` are checked. A single JWK (not in a set) of such a suite is rejected.
+A library that implements every signature suite in its registry snapshot skips
+no JWK under this rule.
 
 Readers MUST erase decoded private seeds, and the decoded text of `priv`,
 after use where the language allows (section 6.8).
@@ -764,7 +780,9 @@ A reader verifies the signature whenever its key provider holds the
 verification key, and MUST fail with `key-unavailable` if its policy requires a
 signature and it does not hold the key. A reader that does not require
 signatures MAY skip verification when it does not hold the key, but still
-treats the footer as part of the object.
+treats the footer as part of the object. This covers a missing key only: a
+library that leaves the signature suite out refuses the object instead
+(section 15.3).
 
 Re-wrap and header transform change the header, which invalidates the
 signature: they either re-sign with the signer's key or produce an unsigned
@@ -785,7 +803,10 @@ ID ranges for wrap, content and signature suites (u16): `0x0000` reserved;
 `0x0001`-`0x7fff` standard; `0x8000`-`0xfeff` experimental, refused by default
 policy; `0xff00`-`0xffff` private use.
 
-### 11.2 Suites in v0.2
+### 11.2 Suites in v0.3
+
+A library MAY leave out a suite whose state says "may be left out"; section
+15.3 says what it must then do. It implements every other Active suite.
 
 | ID | Name | Components | Class | State |
 | --- | --- | --- | --- | --- |
@@ -794,8 +815,13 @@ policy; `0xff00`-`0xffff` private use.
 | W-0x0003 | MLKEM1024-BASE | HPKE KEM 0x0042, 0x0002, 0x0002, base | 5 | Active (CNSA 2.0 profile) |
 | W-0x8001 | TEST-MLKEM768-P256-BASE | HPKE KEM 0x0050, 0x0001 (HKDF-SHA256), 0x0001 (AES-128-GCM), base | 3 | Withdrawn in 0.2 (ADR 0027, ADR 0041) |
 | C-0x0001 | AES-256-GCM-STREAM | sections 6.5 and 6.6; HMAC-SHA-384 header MAC; chunk exponent 12 to 20, default 16 | 5 | Active, default |
-| S-0x0001 | ML-DSA-87 | FIPS 204 pure ML-DSA-87 with context string; 4627-byte signature | 5 | Active, optional |
-| S-0x0002 | SLH-DSA-SHAKE-256s | FIPS 205 pure SLH-DSA-SHAKE-256s with context string; 29,792-byte signature | 5 | Proposed, trial (ADR 0059) |
+| S-0x0001 | ML-DSA-87 | FIPS 204 pure ML-DSA-87 with context string; 4627-byte signature | 5 | Active, default |
+| S-0x0002 | SLH-DSA-SHAKE-256s | FIPS 205 pure SLH-DSA-SHAKE-256s with context string; 29,792-byte signature | 5 | Active from 0.3; may be left out (ADR 0059, ADR 0061) |
+
+S-0x0001 is the signature suite to use unless there is a reason not to.
+S-0x0002 rests on hash functions only, so it does not share S-0x0001's lattice
+assumption. It is meant for long-lived archives: signing takes about a second
+and a signature is 29,792 bytes.
 
 The KDF and AEAD pairings of W-0x0001, W-0x0003 and W-0x8001 are exactly those
 for which draft-ietf-hpke-pq-05 publishes test vectors (Appendices A.6, A.3 and
@@ -839,23 +865,33 @@ Every policy, including custom ones, enforces:
   minimum-class and allowed-set checks;
 - a required signature is present.
 
-**Trial suites (ADR 0057, ADR 0059).** Every registry entry has a *tier*:
+**Trial suites (ADR 0057, ADR 0061).** Every registry entry has a *tier*:
 `core`, `optional` (pending a final standard, experimental IDs) or
-`experimental` (experimental IDs). A *trial suite* is one whose tier is not
-`core`, or one that records an upstream revision (today S-0x0002, a core
-suite in state Proposed). Trial suites record their upstream revision, the
-known-answer files used and a review date in the registry. A trial suite is
-refused by every policy unless the policy admits it:
+`experimental` (experimental IDs). A suite is a *trial suite* if and only if
+its tier is not `core` or its state is Proposed (no suite in the 0.3 registry
+is one; S-0x0002 was, until it became Active). A core suite therefore stops
+being a trial suite when it leaves Proposed, and then follows the table above
+like any other; an Optional or Experimental suite is a trial suite in every
+state. The registry
+MUST record a trial suite's upstream revision, the known-answer files used and
+a review date, and MAY keep them for other suites; they are provenance and
+never affect admission. A trial suite is refused by every policy unless the
+policy admits it:
 
 - `allowSuites`, a set of suite references, admits each suite it names; it is
   the only way to admit an Experimental-tier suite or a Proposed core suite;
 - `optionalTier` admits every Optional-tier suite, and nothing else.
+
+Naming a suite that is not a trial suite in `allowSuites` has no effect.
 
 An admitted trial suite passes the state check in state Proposed as well as
 in the states the policy accepts, and passes the experimental-range check;
 it must pass the minimum-class, allowed-set and same-class checks. The
 range-wide experimental setting (`allow-experimental`) admits only core-tier
 suites. Writers produce trial suites only in test builds.
+
+**Suites a library leaves out (ADR 0061).** No policy setting admits a suite
+that the library leaves out (section 15.3).
 
 Policies MAY narrow the limits of section 5.10 (for example a lower maximum
 chunk size or fewer recipients) but MUST NOT widen them. Named policies used by
@@ -1066,8 +1102,8 @@ All vectors are JSON (UTF-8, LF), in `/vectors`. Byte strings are lower-case
 hex, suite IDs are strings such as `"0x0001"`, lengths and numbers are JSON
 numbers, and an absent value is `null`. Every file has the top-level members
 `format`, `version`, `spec_version` and `license`. `kat.json`,
-`negative.json` and `upgrade.json` also have `registry_version` and
-`vectors`, a list in which every vector has an `id` and a `description`.
+`negative.json`, `upgrade.json` and `jwk.json` also have `registry_version`
+and `vectors`, a list in which every vector has an `id` and a `description`.
 
 - `keys.json` has `recipients` and `signers`, every test key by `name`.
   Recipient keys: `wrap_suite`, `private_seed`, `public_key`,
@@ -1135,6 +1171,12 @@ numbers, and an absent value is `null`. Every file has the top-level members
   - `expected_with` names the keys that read `expected`: the first of
     `new_recipients` for re-wrap and re-encrypt, `decrypt_with` for transform,
     plus `signer` when it is not `null`.
+- `s-0x0002.json` (format `post-suite`): the vectors of S-0x0002, a suite that
+  a library may leave out, in one file so that such a library has one file to
+  treat differently (section 15.3). It has `registry_version`, `suite` (the
+  suite reference, `"S-0x0002"`) and, instead of `vectors`, the lists `kat`,
+  `negative` and `upgrade`, whose vectors have the members of `kat.json`,
+  `negative.json` and `upgrade.json`. Its keys are in `keys.json`.
 - `ikmE` layouts: ML-KEM-1024 (KEM 0x0042) takes 32 bytes, the ML-KEM
   encapsulation randomness `m`. MLKEM1024-P384 (KEM 0x0051) takes 80 bytes:
   `m`, then the 48-byte seed of the ephemeral P-384 key. MLKEM768-P256
@@ -1150,7 +1192,7 @@ numbers, and an absent value is `null`. Every file has the top-level members
 | `allow-experimental` | The default policy, plus experimental IDs, with minimum class 3. |
 | `require-signature` | The default policy, plus a required signature. |
 | `upgrade-source` | Every known suite and format version in any released state (not Proposed), experimental IDs allowed, minimum class 1. |
-| `allow:<suite>` | The default policy, plus `allowSuites` = {suite}, for example `allow:S-0x0002` (ADR 0057). |
+| `allow:<suite>` | The default policy, plus `allowSuites` = {suite}, for example `allow:S-0x0002` (ADR 0057). No effect on a suite that is not a trial suite, which includes S-0x0002 from 0.3 (ADR 0061). |
 | `optional-tier` | The default policy, plus `optionalTier`. |
 
 None of the other named policies admits a trial suite. Names join with `+`:
@@ -1160,7 +1202,7 @@ settings, for example `upgrade-source+optional-tier` or
 `require-signature+allow:S-0x0002`.
 
 From 0.2, W-0x8001 is Withdrawn: of these policies, only `upgrade-source`
-accepts it.
+accepts it. From 0.3, S-0x0002 is Active: every policy above accepts it.
 
 Libraries MAY offer more presets. A library that offers presets with the
 following names MUST give them these meanings, so that a policy name means the
@@ -1169,7 +1211,10 @@ same in every language:
 | Name | Policy |
 | --- | --- |
 | `strict` | The default policy, with Active suites only. |
-| `cnsa` | The default policy, restricted to W-0x0003, C-0x0001 and S-0x0001 (the CNSA 2.0 profile, ADR 0008). |
+| `cnsa` | The default policy, restricted to W-0x0003, C-0x0001 and S-0x0001 (the CNSA 2.0 profile, ADR 0008). It refuses S-0x0002. |
+
+One vector, `s0002-neg-cnsa-policy`, uses `cnsa`. A library without that preset
+builds the policy from its settings to run the vector.
 
 ### 15.3 Claiming conformance
 
@@ -1181,14 +1226,40 @@ interoperates in the cross-language matrix (every library decrypts every other
 library's corpus). Each library declares the specification version and
 registry snapshot it implements.
 
-Trial-suite vectors are in `/vectors/trial/`, one file per trial suite
-(format `post-trial`), with the keys they use in `/vectors/trial/keys.json`
-(in the format of `keys.json`; names do not repeat those of `keys.json`). A
-trial file has the members of section 15.1's common header, `suite` (for
-example `"S-0x0002"`), and the lists `kat`, `negative` and `upgrade`, whose
-vectors have the members of `kat.json`, `negative.json` and `upgrade.json`. A library that implements a trial suite MUST pass
-that suite's file. A library that does not implement it still conforms, and
-MUST refuse objects that use it (ADR 0059).
+**Suites a library leaves out (ADR 0061).** A library still conforms if it
+leaves out a suite that section 11.2 marks "may be left out", today S-0x0002
+only. The suite stays in its registry snapshot and its generated constants.
+Such a library:
+
+- MUST refuse every well-formed object that uses the suite, with the `policy`
+  error, under every policy including custom ones, whatever the suite's
+  lifecycle state, and before it queries the key provider for the object or
+  releases plaintext. This holds for decryption and for the source of every
+  upgrade operation. In an upgrade, a library MAY resolve the keys of the
+  target (the new recipients and the new signer) before it reads the source;
+  the keys that must not be queried are the source's: its recipients' private
+  keys and PSKs, and its signer's verification key;
+- MUST NOT write the suite, as a new object or as the result of an upgrade, and
+  MUST NOT accept a key of it (section 8.5 says how it reads a JWK Set that has
+  one);
+- MUST name the suites it leaves out in its documentation;
+- MUST pass every vector outside the suite's own vector file. For that file,
+  it MUST report `policy` for every `object` and every upgrade `source`,
+  whatever the file expects;
+- takes part in the interop matrix with that refusal, which the matrix checks
+  in place of the round trip.
+
+Deciding this from a list of the suites the library implements, rather than
+from the registry's states, keeps it true when a registry update adds a suite
+or changes a state.
+
+A library that implements the suite MUST pass the suite's vector file like
+every other.
+
+**Trial suites.** The vectors of a trial suite (section 11.3) are not in the
+files above: they go into files of their own in `/vectors/trial/`. There are
+none in this version. A library that implements a trial suite MUST pass its
+vectors; one that does not still conforms, and MUST refuse objects that use it.
 
 ## Appendix A. Decision records
 
@@ -1216,7 +1287,8 @@ MUST refuse objects that use it (ADR 0059).
 | W-0x8001 withdrawn (emergency path) | 0041 |
 | Upgrade runner | 0042 |
 | Re-signing unverified sources | 0043 |
-| Trial suites: tiers, admission and S-0x0002 | 0057, 0059 |
+| Trial suites: tiers and admission | 0057, 0061 |
+| S-0x0002 (SLH-DSA-SHAKE-256s), and suites a library may leave out | 0059, 0061 |
 
 ## Appendix B. Worked example
 
@@ -1276,3 +1348,15 @@ regeneration.
   15.2; ADR 0057). Signature suite S-0x0002 SLH-DSA-SHAKE-256s, Proposed, as
   trial T1 (3, 6.7, 8.1, 8.4, 11.2, 15.3; ADR 0059). The negative vector
   `neg-unknown-signature-suite` now uses the unregistered ID 0xff01.
+- **0.3 (2026-12-31):** signature suite S-0x0002 SLH-DSA-SHAKE-256s moves from
+  Proposed to Active, with its ID, encodings, context string and signature
+  format unchanged (3, 6.7, 11.2; ADR 0061). Every named policy but `cnsa`
+  now accepts it (15.2), and production writers may write it (7.1). A library
+  may leave it out, and must then refuse it (7.1, 7.3, 7.4, 10, 11.2, 11.3,
+  15.3), and skips its keys in JWK Sets (8.5). A trial suite is defined by its
+  tier and state alone; recording upstream metadata no longer makes a suite
+  one (7.3, 11.3). The suite's vectors move from `vectors/trial/` to
+  `vectors/s-0x0002.json` and its keys to `keys.json`: every object keeps its
+  bytes, IDs lose the prefix `trial-`, four negative vectors that now read are
+  removed, and `s0002-neg-cnsa-policy` is new (15.1, 15.3). Registry 0.3.0. No
+  wire-format or key-schedule change.

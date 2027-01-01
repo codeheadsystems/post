@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 
 The Rust library for post (tier 1), built as ADR 0034 describes: the crate
 [`post-envelope`](post-envelope/) on `hpke` 0.15.2 and RustCrypto, for spec
-v0.2 and registry 0.2.0: format versions 0 and 1 (format 1 is a test-only
+v0.3 and registry 0.3.0: format versions 0 and 1 (format 1 is a test-only
 preview of 1.0, ADR 0039), and re-wrap, header transform and re-encrypt
 (spec section 12).
 
@@ -60,7 +60,8 @@ three libraries) runs the cross-language matrix.
   vectors for KEMs 0x0042, 0x0050 and 0x0051 (key derivation, sender from
   `ikmE`, receiver, exports), the RFC 9180 PSK vectors it can run (DHKEM
   P-256 and P-521), and the PSK cross-check for 0x0042 and 0x0051; `ml-dsa`
-  against NIST ACVP ML-DSA-87; `hkdf`, `hmac` and `aes-gcm` against
+  against NIST ACVP ML-DSA-87, and
+  `slh-dsa` against NIST ACVP SLH-DSA-SHAKE-256s; `hkdf`, `hmac` and `aes-gcm` against
   Wycheproof. A dependency upgrade lands only if these and the vectors pass.
 - **Registry drift** (`registry_drift.rs`): the committed `registry.rs` must
   equal a fresh generation.

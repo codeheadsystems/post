@@ -25,6 +25,10 @@ type jwkKey struct {
 	recipientPrivate *RecipientPrivateKey
 	signerPublic     *SignerPublicKey
 	signerPrivate    *SignerPrivateKey
+	// leftOut is the key ID of a well-formed JWK of a signature suite this
+	// library does not implement. It gives no key: a set skips it, and a JWK
+	// read alone is rejected (ADR 0061).
+	leftOut KeyID
 }
 
 func (k jwkKey) keyID() KeyID {
@@ -35,6 +39,8 @@ func (k jwkKey) keyID() KeyID {
 		return k.recipientPrivate.KeyID()
 	case k.signerPublic != nil:
 		return k.signerPublic.KeyID()
+	case !k.leftOut.IsZero():
+		return k.leftOut
 	}
 	return k.signerPrivate.KeyID()
 }
@@ -97,7 +103,8 @@ type JWKSet struct {
 
 // ParseJWKSet reads a JWK Set whose JWKs may be public or private. One bad
 // JWK, or a key ID that appears twice, rejects the whole set; a well-formed
-// JWK of a wrap suite this library does not know is skipped (ADR 0053). Every failure
+// JWK of a wrap suite this library does not know (ADR 0053) or of a registered
+// signature suite it does not implement (ADR 0061) is skipped. Every failure
 // is ErrFormat. The caller should erase data afterwards if it holds private
 // keys.
 func ParseJWKSet(data []byte) (*JWKSet, error) { return readJWKSet(data, jwkEither) }
@@ -171,6 +178,7 @@ func readJWKSet(data []byte, expect jwkExpect) (*JWKSet, error) {
 		}
 		seen[id] = struct{}{}
 		switch {
+		case !k.leftOut.IsZero(): // skipped, after every check but the seed's
 		case k.recipientPublic != nil:
 			set.RecipientPublicKeys = append(set.RecipientPublicKeys, k.recipientPublic)
 		case k.recipientPrivate != nil:
@@ -395,6 +403,14 @@ func jwkFromValue(jwk *jsonValue, expect jwkExpect) (jwkKey, error) {
 			return fail()
 		}
 		return jwkKey{recipientPrivate: sk}, nil
+	}
+	if !implementsSignatureSuite(sig.id) {
+		id := computeKeyID(keyKindSigner, sig.id, pub, nil)
+		if len(pub) != sig.publicKeyLength || !bytes.Equal(id.Bytes(), kid) ||
+			hasPriv && len(seed) != sig.privateKeyLength {
+			return fail()
+		}
+		return jwkKey{leftOut: id}, nil
 	}
 	pk, err := NewSignerPublicKey(sig, pub)
 	if err != nil || !bytes.Equal(pk.KeyID().Bytes(), kid) {

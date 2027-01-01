@@ -203,7 +203,8 @@ The repository is `github.com/codeheadsystems/post`, and the Go module is
    install lines name the version too: update `README.md` ("Install and
    use"), `go/README.md`, `rust/post-envelope/README.md`, `java/README.md`
    and `site/index.html` (`grep -rn 'X.Y.Z' --include=*.md --include=*.html .`
-   with the old version finds them).
+   with the old version finds them). For a new specification version, also
+   update the suite table in `site/index.html` ("Suites in X.Y").
 3. **Changelog.** Write the version's section in `CHANGELOG.md` and replace
    `Unreleased` with the date: `## X.Y.Z (YYYY-MM-DD)`, or the workflow
    refuses to publish. The release notes are that section, after the

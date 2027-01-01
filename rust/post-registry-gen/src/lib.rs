@@ -95,10 +95,10 @@ fn mode(s: &str, what: &str) -> Result<bool, String> {
     }
 }
 
-/// The tier and trial metadata of a suite (ADR 0057, ADR 0059), as the
-/// values of `tier()`, `upstream_revision()` and `review_date()`. Suites whose
-/// tier is not core, and every Proposed suite, must record `upstream`, `kats`
-/// and `review_date`.
+/// The tier and provenance of a suite (ADR 0057, ADR 0061), as the values of
+/// `tier()`, `upstream_revision()` and `review_date()`. Trial suites (tier not
+/// core, or state Proposed) must record `upstream`, `kats` and `review_date`;
+/// other suites may. Recording them never makes a suite a trial suite.
 fn trial(o: &Obj, what: &str) -> Result<[String; 3], String> {
     let tier = match string(o, "tier", what)? {
         "core" => "SuiteTier::Core",
@@ -487,8 +487,8 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether the suite may only be written by test builds (ADR 0027).",
         "The lifecycle state in this registry snapshot.",
         "The tier (ADR 0057): core, optional or experimental.",
-        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
-        "When the entry was last reviewed against upstream, for trial suites.",
+        "The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).",
+        "When the entry was last reviewed against upstream, if the registry records it.",
     ];
     let types = [
         "u16",
@@ -592,8 +592,8 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether the suite may only be written by test builds.",
         "The lifecycle state in this registry snapshot.",
         "The tier (ADR 0057): core, optional or experimental.",
-        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
-        "When the entry was last reviewed against upstream, for trial suites.",
+        "The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).",
+        "When the entry was last reviewed against upstream, if the registry records it.",
     ];
     let types = [
         "usize",
@@ -676,8 +676,8 @@ pub fn generate(registry_json: &str) -> Result<String, String> {
         "Whether the suite may only be written by test builds.",
         "The lifecycle state in this registry snapshot.",
         "The tier (ADR 0057): core, optional or experimental.",
-        "The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).",
-        "When the entry was last reviewed against upstream, for trial suites.",
+        "The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).",
+        "When the entry was last reviewed against upstream, if the registry records it.",
     ];
     let types = [
         "usize",

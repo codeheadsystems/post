@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.codeheadsystems"
-version = "0.2.0"
+version = "0.3.0"
 
 // The repository URL in the published POM. Change it here when the project
 // moves (RELEASING.md lists every place that names it).

@@ -5,7 +5,9 @@ SPDX-License-Identifier: MIT
 
 # 0058. Two signatures: a signature list in format 1, not a composite suite
 
-- **Status:** Proposed (options for the maintainer; not to be implemented in the trials)
+- **Status:** Accepted for the five points under "Maintainer's decisions"
+  (2026-12-31); the rest is still a recommendation. Not implemented; it must
+  land before 1.0 freezes format 1
 - **Date:** 2026-12-11
 - **Related:** ADR 0010, ADR 0025, ADR 0039, ADR 0040, ADR 0043, ADR 0057;
   spec sections 5.2, 5.6, 5.9, 6.7, 10, 12; registry IDs S-0x0001, S-0x0002
@@ -37,6 +39,26 @@ wire-format change. Format 1 is the test-only preview of 1.0 (ADR 0039),
 whose layout can still change.
 
 ## Decision
+
+### Maintainer's decisions (2026-12-31)
+
+1. Two signatures are carried as a **signature list in format 1**, not as a
+   composite suite.
+2. A library that leaves out one of the listed suites **refuses the whole
+   object** with `policy` (ADR 0061), even if it could verify another
+   signature. Go therefore cannot read an object signed with both ML-DSA-87
+   and SLH-DSA-SHAKE-256s until it implements the latter.
+3. **At most one signature per suite.** Two ML-DSA-87 signers on one object
+   are not possible; allowing them later needs a new format version.
+
+4. **A reader reports which signatures it verified and which it did not.**
+   Requiring both stays a matter of reader policy.
+
+5. **An upgrade does not silently drop one of two signatures.** It refuses
+   unless the operator supplies a signer for each, or names the signature to
+   drop (ADR 0043, applied per signature).
+
+### Design
 
 Recommended, not to be implemented in the trials:
 

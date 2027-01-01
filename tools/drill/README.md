@@ -22,7 +22,10 @@ What it does:
 
 1. Builds a store of format 0 objects: the interop corpus written by Java,
    Go and Rust, and the format 0 known-answer vectors, including the
-   withdrawn suite W-0x8001 and an unknown non-critical extension.
+   withdrawn suite W-0x8001 and an unknown non-critical extension. Every
+   library must read every object, so the corpus cases that use a suite some
+   library leaves out (S-0x0002, ADR 0061) are not in the store; the interop
+   matrix covers their upgrades.
 2. Records every object's plaintext digest, read by all three libraries.
 3. Runs `post upgrade plan` (a dry run), then `post upgrade run` towards the
    target (recipients `alice-w0001` and `bob-w0001`, format 1, signed by

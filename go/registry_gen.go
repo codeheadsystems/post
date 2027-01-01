@@ -8,9 +8,9 @@ package post
 // The registry snapshot and specification version this library implements.
 const (
 	// RegistryVersion is the version of registry/post-registry.json this library was generated from.
-	RegistryVersion = "0.2.0"
+	RegistryVersion = "0.3.0"
 	// SpecVersion is the specification version this library implements.
-	SpecVersion = "0.2"
+	SpecVersion = "0.3"
 )
 
 // The registered format versions (spec section 5.12).
@@ -49,8 +49,8 @@ var contentSuites = []*ContentSuite{ContentAES256GCMStream}
 var (
 	// SignatureMLDSA87 is S-0x0001 ML-DSA-87. Pure ML-DSA-87 with a context string, as a footer over the header and body (ADR 0025). Private keys are the 32-byte seed.
 	SignatureMLDSA87 = &SignatureSuite{id: 0x0001, name: "ML-DSA-87", algorithm: "ML-DSA-87", publicKeyLength: 2592, privateKeyLength: 32, signatureLength: 4627, securityClass: 5, isDefault: true, testOnly: false, state: StateActive}
-	// SignatureSLHDSAShake256s is S-0x0002 SLH-DSA-SHAKE-256s. Trial T1 (ADR 0057, ADR 0059). Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header and body, like S-0x0001. Private keys are the 96-byte seed SK.seed || SK.prf || PK.seed. Proposed: readers admit it only by an allow-list entry naming it; only test builds write it.
-	SignatureSLHDSAShake256s = &SignatureSuite{id: 0x0002, name: "SLH-DSA-SHAKE-256s", algorithm: "SLH-DSA-SHAKE-256s", publicKeyLength: 64, privateKeyLength: 96, signatureLength: 29792, securityClass: 5, isDefault: false, testOnly: false, state: StateProposed}
+	// SignatureSLHDSAShake256s is S-0x0002 SLH-DSA-SHAKE-256s. Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header and body, like S-0x0001 (ADR 0059). Private keys are the 96-byte seed SK.seed || SK.prf || PK.seed. Rests on hash functions only, for long-lived archives: signing is slow and signatures are large. A library may leave it out (spec 11.2, ADR 0061).
+	SignatureSLHDSAShake256s = &SignatureSuite{id: 0x0002, name: "SLH-DSA-SHAKE-256s", algorithm: "SLH-DSA-SHAKE-256s", publicKeyLength: 64, privateKeyLength: 96, signatureLength: 29792, securityClass: 5, isDefault: false, testOnly: false, state: StateActive}
 )
 
 var signatureSuites = []*SignatureSuite{SignatureMLDSA87, SignatureSLHDSAShake256s}

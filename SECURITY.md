@@ -46,7 +46,7 @@ In scope:
 - incorrect registry entries or vectors.
 
 Out of scope: weaknesses in the underlying primitives themselves (ML-KEM,
-ML-DSA, ECDH, AES-GCM, SHA-2). Report those to the provider (for example Bouncy
+ML-DSA, SLH-DSA, ECDH, AES-GCM, SHA-2). Report those to the provider (for example Bouncy
 Castle) and to us if post needs to respond.
 
 ## Algorithm emergencies
@@ -62,6 +62,27 @@ See [`adr/0012-deprecation-window.md`](adr/0012-deprecation-window.md).
 The latest 0.x release and `main` receive fixes. A fix ships as a new
 release, so upgrade to it. Releases are pre-1.0: do not protect real data
 with them. The support policy for older versions will be published with 1.0.
+
+## Known limitations
+
+- **S-0x0002 (SLH-DSA-SHAKE-256s) in Rust is unaudited.** The Rust library and
+  the `post` command use the `slh-dsa` crate, version 0.2.0. It has had no
+  independent audit and makes no constant-time claim, so do not sign with it
+  where an attacker can measure timing. Verification uses no secrets. Java
+  uses Bouncy Castle. S-0x0001 (ML-DSA-87) is the recommended signature suite.
+  See [ADR 0061](adr/0061-slh-dsa-shake-256s-active.md).
+- **Java cannot erase expanded hybrid recipient keys.** For W-0x0001 (the
+  default) and W-0x0002, Bouncy Castle 1.87 expands the recipient's seed into a
+  private key object that it gives no way to erase. This happens when a key is
+  created and each time an object is opened, and the copy stays in memory until
+  it is garbage collected and overwritten. It matters if an attacker can read
+  the process's memory, a heap dump or swap. post erases its own copy of the
+  seed when the key is destroyed. W-0x0003 is not affected.
+- **Go 0.2.0 can skip an S-0x0002 signature.** With a custom policy whose
+  allowed states include Proposed, Go 0.2.0 returns the plaintext of an object
+  signed with S-0x0002 without checking the signature. No preset policy does
+  this. Go 0.3.0 refuses such objects under every policy. Until you upgrade,
+  do not pass `StateProposed` to `WithAllowedStates`.
 
 ## Verifying releases
 

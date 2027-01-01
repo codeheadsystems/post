@@ -52,9 +52,16 @@ final class HpkeOps {
         }
     }
 
-    /** The serialized public key of a key pair. */
+    /**
+     * The serialized public key of a key pair from {@link #keyPair}. Erases the
+     * private key, as {@link #open} does.
+     */
     static byte[] serializePublicKey(WrapSuite suite, AsymmetricCipherKeyPair keyPair) {
-        return hpke(suite).serializePublicKey(keyPair.getPublic());
+        try {
+            return hpke(suite).serializePublicKey(keyPair.getPublic());
+        } finally {
+            SignatureOps.erase(keyPair.getPrivate());
+        }
     }
 
     /** Seals the DEK to one recipient. Writer-side failures are programming errors. */
@@ -75,6 +82,10 @@ final class HpkeOps {
     /**
      * Opens a stanza. Returns the plaintext, or throws {@link Fail#authentication()}
      * for any failure (bad enc, wrong key, wrong PSK, wrong info or aad, bad tag).
+     * Erases the private key of {@code keyPair} in every case, so use each
+     * expanded key pair once. Bouncy Castle 1.87 can erase an ML-KEM key
+     * (W-0x0003), but offers no way to erase a hybrid key (W-0x0001, W-0x0002,
+     * W-0x8001): that stays in memory until garbage collected.
      */
     static byte[] open(WrapSuite suite, AsymmetricCipherKeyPair keyPair, byte[] enc, byte[] info, byte[] aad,
             byte[] sealedDek, byte[] psk, byte[] pskId) {
@@ -86,6 +97,8 @@ final class HpkeOps {
             return ctx.open(aad, sealedDek);
         } catch (Exception e) {
             throw Fail.authentication();
+        } finally {
+            SignatureOps.erase(keyPair.getPrivate());
         }
     }
 }

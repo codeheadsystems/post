@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The post authors
 // SPDX-License-Identifier: MIT
 
-//! `post keygen` (ADR 0050): a new key of an Active wrap suite or S-0x0001,
+//! `post keygen` (ADR 0050): a new key of an Active wrap or signature suite,
 //! written as a private and a public JWK Set of one JWK each (spec section
 //! 8.4). Seeds come from the operating system's CSPRNG through
 //! `post-envelope`'s key generation.
@@ -29,8 +29,8 @@ enum Suite {
 fn parse_suite(s: &str) -> Result<Suite, String> {
     let bad = || {
         format!(
-            "--suite {s}: not an Active wrap suite (W-0x0001, W-0x0002, W-0x0003) or the \
-             signature suite S-0x0001"
+            "--suite {s}: not an Active wrap suite (W-0x0001, W-0x0002, W-0x0003) or \
+             signature suite (S-0x0001, S-0x0002)"
         )
     };
     let (letter, hex) = s.split_once("-0x").ok_or_else(bad)?;
@@ -150,7 +150,7 @@ fn generate(suite: Suite, psk_id: Option<&str>) -> Result<NewKey, String> {
             let key = SignerPrivateKey::generate(s)
                 .map_err(|e| format!("cannot generate the key: {e}"))?;
             Ok(NewKey {
-                alg: "ML-DSA-87".into(),
+                alg: s.name().into(),
                 use_: "sig",
                 kid: b64::encode(key.key_id().as_bytes()),
                 public: b64::encode(key.public_key().encoded()),
@@ -243,9 +243,14 @@ mod tests {
             parse_suite("S-0x0001"),
             Ok(Suite::Signature(SignatureSuite::MlDsa87))
         );
+        assert_eq!(
+            parse_suite("S-0x0002"),
+            Ok(Suite::Signature(SignatureSuite::SlhDsaShake256s))
+        );
         for bad in [
             "W-0x8001", // withdrawn, test-only
             "W-0x0004", // unknown
+            "S-0x0003", // unknown
             "C-0x0001", // a content suite
             "W-0X0001",
             "W-0x001",
@@ -269,6 +274,7 @@ mod tests {
             (Suite::Wrap(WrapSuite::Mlkem1024P384Psk), Some("kms/carol")),
             (Suite::Wrap(WrapSuite::Mlkem1024Base), None),
             (Suite::Signature(SignatureSuite::MlDsa87), None),
+            (Suite::Signature(SignatureSuite::SlhDsaShake256s), None),
         ] {
             let key = generate(suite, psk_id).expect("generates");
             let (public_text, private_text) = jwk_texts(&key);
@@ -285,7 +291,8 @@ mod tests {
                         psk_id.map(str::as_bytes)
                     );
                 }
-                Suite::Signature(_) => {
+                Suite::Signature(s) => {
+                    assert_eq!(key.alg, s.name());
                     assert!(public.signers[&kid].private.is_none());
                     assert!(private.signers[&kid].private.is_some());
                 }

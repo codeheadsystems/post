@@ -9,10 +9,10 @@
 use crate::{SuiteState, SuiteTier};
 
 /// The registry version this library was generated from.
-pub const REGISTRY_VERSION: &str = "0.2.0";
+pub const REGISTRY_VERSION: &str = "0.3.0";
 
 /// The specification version of the registry snapshot.
-pub const SPEC_VERSION: &str = "0.2";
+pub const SPEC_VERSION: &str = "0.3";
 
 /// A format version: the `format_major` of an object (spec section 5.12,
 /// ADR 0039).
@@ -276,7 +276,7 @@ impl WrapSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             WrapSuite::Mlkem1024P384Base => None,
@@ -286,7 +286,7 @@ impl WrapSuite {
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             WrapSuite::Mlkem1024P384Base => None,
@@ -432,14 +432,14 @@ impl ContentSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             ContentSuite::Aes256GcmStream => None,
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             ContentSuite::Aes256GcmStream => None,
@@ -458,10 +458,11 @@ pub enum SignatureSuite {
     MlDsa87,
     /// S-0x0002 `SLH-DSA-SHAKE-256s`.
     ///
-    /// Trial T1 (ADR 0057, ADR 0059). Pure SLH-DSA-SHAKE-256s with a context
-    /// string, as a footer over the header and body, like S-0x0001. Private keys
-    /// are the 96-byte seed SK.seed || SK.prf || PK.seed. Proposed: readers admit
-    /// it only by an allow-list entry naming it; only test builds write it.
+    /// Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header
+    /// and body, like S-0x0001 (ADR 0059). Private keys are the 96-byte seed
+    /// SK.seed || SK.prf || PK.seed. Rests on hash functions only, for long-lived
+    /// archives: signing is slow and signatures are large. A library may leave it
+    /// out (spec 11.2, ADR 0061).
     SlhDsaShake256s,
 }
 
@@ -549,7 +550,7 @@ impl SignatureSuite {
     pub const fn state(self) -> SuiteState {
         match self {
             SignatureSuite::MlDsa87 => SuiteState::Active,
-            SignatureSuite::SlhDsaShake256s => SuiteState::Proposed,
+            SignatureSuite::SlhDsaShake256s => SuiteState::Active,
         }
     }
 
@@ -561,7 +562,7 @@ impl SignatureSuite {
         }
     }
 
-    /// The pinned upstream revision, for trial suites (ADR 0057, ADR 0059).
+    /// The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061).
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             SignatureSuite::MlDsa87 => None,
@@ -569,7 +570,7 @@ impl SignatureSuite {
         }
     }
 
-    /// When the entry was last reviewed against upstream, for trial suites.
+    /// When the entry was last reviewed against upstream, if the registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             SignatureSuite::MlDsa87 => None,

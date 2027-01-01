@@ -236,6 +236,7 @@ func FuzzJWK(f *testing.F) {
 	for _, v := range loadVectors[jwkVector](f, "jwk.json", "post-jwk") {
 		f.Add(unhex(f, v.Input))
 	}
+	f.Add(jwkSetOf(string(aliceJWK(f)), leftOutJWK(f, "tess-s0002", true, nil))) // skipped (ADR 0061)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var single []jwkKey
 		for _, how := range []string{"recipient-public", "recipient-private", "signer-public", "signer-private"} {

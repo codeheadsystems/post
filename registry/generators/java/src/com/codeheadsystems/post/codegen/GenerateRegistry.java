@@ -103,10 +103,11 @@ public final class GenerateRegistry {
     }
 
     /**
-     * The tier and trial metadata of a suite (ADR 0057, ADR 0059), as the
-     * constructor arguments {@code tier, upstreamRevision, reviewDate}. Suites
-     * whose tier is not core, and every Proposed suite, must record upstream,
-     * kats and review_date.
+     * The tier and provenance of a suite (ADR 0057, ADR 0061), as the
+     * constructor arguments {@code tier, upstreamRevision, reviewDate}. Trial
+     * suites (tier not core, or state Proposed) must record upstream, kats and
+     * review_date; other suites may. Recording them never makes a suite a
+     * trial suite.
      */
     private static String trial(Map<String, Object> e) {
         String name = Json.string(e, "name");
@@ -222,12 +223,12 @@ public final class GenerateRegistry {
                     return tier;
                 }
 
-                /** The pinned upstream revision, for trial suites (ADR 0057, ADR 0059). */
+                /** The pinned upstream revision, if the registry records one (ADR 0057, ADR 0061). */
                 public Optional<String> upstreamRevision() {
                     return Optional.ofNullable(upstreamRevision);
                 }
 
-                /** When the entry was last reviewed against upstream, for trial suites. */
+                /** When the entry was last reviewed against upstream, if the registry records it. */
                 public Optional<String> reviewDate() {
                     return Optional.ofNullable(reviewDate);
                 }

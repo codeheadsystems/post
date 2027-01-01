@@ -28,7 +28,7 @@
 //! finished objects are skipped and the rest redone.
 
 use crate::keys::KeyRing;
-use crate::output::say;
+use crate::output::{say, say_err, slow_signing};
 use crate::plan::{
     Entry, Kind, Op, STATE_DIR, Target, assess, describe, is_temporary, kid, refusal,
     temporary_name,
@@ -666,6 +666,17 @@ fn upgrade_one(
     result
 }
 
+/// Whether a run will try to upgrade this file: an object that needs an
+/// operation and is not blocked.
+fn will_upgrade(entry: &Entry, target: &Target) -> bool {
+    entry.kind() == Kind::Object
+        && entry.info.as_ref().is_some_and(|info| {
+            let a = assess(info, target);
+            !a.ops.is_empty() && a.blocked.is_none()
+        })
+        && refusal(entry).is_none()
+}
+
 /// Runs the upgrade; returns the process exit status.
 pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String> {
     let (lock, note) = acquire_lock(opts.store)?;
@@ -687,6 +698,16 @@ pub fn run(ring: &KeyRing, target: &Target, opts: &Options) -> Result<u8, String
     let mut entries = crate::plan::walk(opts.store)?;
     // Withdrawn or retired suites first (spec section 12.6).
     entries.sort_by_key(|e| !e.info.as_ref().is_some_and(|i| assess(i, target).priority));
+    let signer = target.signer.as_ref().and_then(|id| ring.signers.get(id));
+    if let Some(note) = signer.and_then(|s| slow_signing(s.public.suite())) {
+        // Each upgraded object is signed once, by its last operation.
+        let to_sign = entries.iter().filter(|e| will_upgrade(e, target)).count();
+        if to_sign > 0 {
+            say_err(format_args!(
+                "{note} for each object; objects to sign: {to_sign}"
+            ));
+        }
+    }
     let mut upgraded = 0usize;
     let mut failed = false;
     for entry in &entries {

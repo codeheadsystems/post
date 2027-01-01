@@ -3,12 +3,13 @@
 
 //! Unit tests that need crate-private access: the shared vectors (rebuilt
 //! byte for byte through the test-only randomness), provider conformance,
-//! the registry drift check, and API behaviour.
+//! the registry drift check, the admission rules, and API behaviour.
 
+mod admission;
 mod api;
 mod provider_conformance;
 mod registry_drift;
-mod trial;
+mod slhdsa_suite;
 mod upgrade_ops;
 mod vectors;
 
@@ -74,22 +75,10 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
-    /// `vectors/keys.json` and the trial keys of `vectors/trial/keys.json`
-    /// (spec section 15.3; their names do not repeat).
     pub(crate) fn load() -> Keys {
+        let f = load_json(repo().join("vectors/keys.json"));
         let mut keys = BTreeMap::new();
         let mut entries = BTreeMap::new();
-        for file in ["vectors/keys.json", "vectors/trial/keys.json"] {
-            Self::load_file(&load_json(repo().join(file)), &mut keys, &mut entries);
-        }
-        Keys { keys, entries }
-    }
-
-    fn load_file(
-        f: &Value,
-        keys: &mut BTreeMap<String, TestKey>,
-        entries: &mut BTreeMap<String, Value>,
-    ) {
         let mut insert = |name: String, key: TestKey, e: &Value| {
             assert!(
                 entries.insert(name.clone(), e.clone()).is_none(),
@@ -125,6 +114,7 @@ impl Keys {
                 .expect("valid signer key");
             insert(name, TestKey::Signer(key), e);
         }
+        Keys { keys, entries }
     }
 
     pub(crate) fn key_id(&self, name: &str) -> KeyId {

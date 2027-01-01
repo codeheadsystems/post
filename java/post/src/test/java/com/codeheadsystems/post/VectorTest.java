@@ -58,7 +58,7 @@ class VectorTest {
 
     static {
         try {
-            KEYS = KeysFile.load(DIR.resolve("keys.json"), DIR.resolve("trial/keys.json"));
+            KEYS = KeysFile.load(DIR.resolve("keys.json"));
         } catch (IOException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -197,40 +197,42 @@ class VectorTest {
         assertEquals(Json.string(v, "expected_error"), t.vectorName());
     }
 
-    // ------------------------------------------------------------------ trial suites (spec 15.3)
+    // ------------------------------------------------------------------ s-0x0002.json (spec 15.3)
 
-    /** Every file in vectors/trial/ except keys.json: known-answer, negative and upgrade vectors of one trial suite. */
+    /** The vectors of S-0x0002, which a library may leave out; this library implements it. */
     @TestFactory
-    Stream<DynamicTest> trialVectors() throws IOException {
+    Stream<DynamicTest> slhDsaVectors() throws IOException {
+        Map<String, Object> file = load("s-0x0002.json");
+        assertEquals("post-suite", Json.string(file, "format"));
+        assertEquals("S-0x0002", Json.string(file, "suite"));
         List<DynamicTest> tests = new ArrayList<>();
-        try (Stream<Path> files = Files.list(DIR.resolve("trial"))) {
-            for (Path f : files.sorted().filter(f -> !f.getFileName().toString().equals("keys.json")).toList()) {
-                Map<String, Object> file = load("trial/" + f.getFileName());
-                assertEquals("post-trial", Json.string(file, "format"));
-                for (Object o : Json.array(file, "kat")) {
-                    Map<String, Object> v = Json.asObject(o);
-                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> {
-                        kat(v);
-                        // The Inspector reports the trial suite with its tier, state and pinned revision.
-                        HeaderInfo info = Inspector.inspect(hex(v, "object"));
-                        HeaderInfo.TrialSuiteInfo t = info.trialSuites().stream()
-                                .filter(x -> x.suite().equals(Json.string(file, "suite"))).findFirst().orElseThrow();
-                        assertFalse(t.upstreamRevision().isEmpty());
-                        assertFalse(t.reviewDate().isEmpty());
-                    }));
-                }
-                for (Object o : Json.array(file, "negative")) {
-                    Map<String, Object> v = Json.asObject(o);
-                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> negative(v)));
-                }
-                for (Object o : Json.array(file, "upgrade")) {
-                    Map<String, Object> v = Json.asObject(o);
-                    tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> upgrade(v)));
-                }
-            }
+        for (Object o : Json.array(file, "kat")) {
+            Map<String, Object> v = Json.asObject(o);
+            tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> kat(v)));
         }
-        assertFalse(tests.isEmpty());
+        assertEquals(3, tests.size(), "known-answer vectors");
+        for (Object o : Json.array(file, "negative")) {
+            Map<String, Object> v = Json.asObject(o);
+            tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> negative(v)));
+        }
+        assertEquals(3 + 6, tests.size(), "with the negative vectors");
+        for (Object o : Json.array(file, "upgrade")) {
+            Map<String, Object> v = Json.asObject(o);
+            tests.add(DynamicTest.dynamicTest(Json.string(v, "id"), () -> upgrade(v)));
+        }
+        assertEquals(3 + 6 + 1, tests.size(), "with the upgrade vectors");
         return tests.stream();
+    }
+
+    /** The object of the cnsa vector is intact, and only its signature suite makes the cnsa policy refuse it. */
+    @Test
+    void onlyTheSignatureSuiteFailsTheCnsaVector() throws IOException {
+        Map<String, Object> v = Json.array(load("s-0x0002.json"), "negative").stream().map(Json::asObject)
+                .filter(x -> Json.string(x, "id").equals("s0002-neg-cnsa-policy")).findFirst().orElseThrow();
+        Policy policy = Policy.cnsa().toBuilder()
+                .signatureSuites(java.util.Set.of(SignatureSuite.SLH_DSA_SHAKE_256S)).build();
+        assertEquals(100, Decryptor.builder(provider(names(v, "decrypt_with"))).policy(policy).build()
+                .decrypt(hex(v, "object")).length);
     }
 
     // ------------------------------------------------------------------ upgrade

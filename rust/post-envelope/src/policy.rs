@@ -130,7 +130,7 @@ impl SuiteRef {
         }
     }
 
-    /// The pinned upstream revision, for trial suites.
+    /// The pinned upstream revision, if the registry records one.
     pub const fn upstream_revision(self) -> Option<&'static str> {
         match self {
             SuiteRef::Wrap(s) => s.upstream_revision(),
@@ -139,8 +139,8 @@ impl SuiteRef {
         }
     }
 
-    /// When the registry entry was last reviewed against upstream, for
-    /// trial suites.
+    /// When the registry entry was last reviewed against upstream, if the
+    /// registry records it.
     pub const fn review_date(self) -> Option<&'static str> {
         match self {
             SuiteRef::Wrap(s) => s.review_date(),
@@ -149,12 +149,58 @@ impl SuiteRef {
         }
     }
 
-    /// Whether this is a trial suite: its tier is not core, or it records an
-    /// upstream revision (ADR 0057, ADR 0059). Readers refuse trial suites
-    /// unless the policy admits them, and only test builds write them.
+    /// Whether this is a trial suite: its tier is not core, or its state is
+    /// Proposed (ADR 0057, ADR 0061). Readers refuse trial suites unless the
+    /// policy admits them, and only test builds write them.
     pub const fn is_trial(self) -> bool {
-        !matches!(self.tier(), SuiteTier::Core) || self.upstream_revision().is_some()
+        self.attributes().is_trial()
     }
+
+    pub(crate) const fn attributes(self) -> SuiteAttributes {
+        SuiteAttributes {
+            id: self.id(),
+            name: self.name(),
+            state: self.state(),
+            tier: self.tier(),
+            security_class: self.security_class(),
+            test_only: match self {
+                SuiteRef::Wrap(s) => s.is_test_only(),
+                SuiteRef::Content(s) => s.is_test_only(),
+                SuiteRef::Signature(s) => s.is_test_only(),
+            },
+            upstream_revision: self.upstream_revision(),
+            review_date: self.review_date(),
+        }
+    }
+}
+
+/// What the registry says about one suite of any kind, as the rules that
+/// decide who may read and write it see it. Library code only makes one with
+/// [`SuiteRef::attributes`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SuiteAttributes {
+    pub(crate) id: u16,
+    pub(crate) name: &'static str,
+    pub(crate) state: SuiteState,
+    pub(crate) tier: SuiteTier,
+    pub(crate) security_class: u8,
+    pub(crate) test_only: bool,
+    /// Provenance: never decides admission (ADR 0061).
+    pub(crate) upstream_revision: Option<&'static str>,
+    /// Provenance: never decides admission (ADR 0061).
+    pub(crate) review_date: Option<&'static str>,
+}
+
+impl SuiteAttributes {
+    pub(crate) const fn is_trial(&self) -> bool {
+        is_trial(self.tier, self.state)
+    }
+}
+
+/// The trial-suite rule (spec section 11.3, ADR 0061): a suite is a trial
+/// suite if and only if its tier is not core or its state is Proposed.
+const fn is_trial(tier: SuiteTier, state: SuiteState) -> bool {
+    !matches!(tier, SuiteTier::Core) || matches!(state, SuiteState::Proposed)
 }
 
 impl fmt::Display for SuiteRef {
@@ -320,15 +366,27 @@ impl Policy {
     /// unless this policy names it, or, for the Optional tier, has the tier
     /// switch on; once admitted it also passes in state Proposed and in the
     /// experimental range. `allow_experimental` never admits a trial suite
-    /// (ADR 0057, ADR 0059).
+    /// (ADR 0057, ADR 0061).
     fn check_suite(&self, suite: SuiteRef, listed: bool) -> Result<(), Error> {
-        if !listed || suite.security_class() < self.minimum_security_class {
+        let named = self.allowed_trial_suites.contains(&suite);
+        self.check_attributes(&suite.attributes(), named, listed)
+    }
+
+    /// [`Policy::check_suite`] on a suite's attributes: `named` is whether
+    /// `allow_suite` names it, `listed` whether the allowed set of its kind
+    /// has it.
+    pub(crate) fn check_attributes(
+        &self,
+        suite: &SuiteAttributes,
+        named: bool,
+        listed: bool,
+    ) -> Result<(), Error> {
+        if !listed || suite.security_class < self.minimum_security_class {
             return Err(Error::Policy);
         }
-        let state = suite.state();
+        let state = suite.state;
         if suite.is_trial() {
-            let admitted = self.allowed_trial_suites.contains(&suite)
-                || (suite.tier() == SuiteTier::Optional && self.optional_tier);
+            let admitted = named || (suite.tier == SuiteTier::Optional && self.optional_tier);
             if !admitted
                 || (state != SuiteState::Proposed && self.allowed_states & state.bit() == 0)
             {
@@ -337,7 +395,7 @@ impl Policy {
             return Ok(());
         }
         if self.allowed_states & state.bit() == 0
-            || (is_experimental_suite_id(suite.id()) && !self.allow_experimental)
+            || (is_experimental_suite_id(suite.id) && !self.allow_experimental)
         {
             return Err(Error::Policy);
         }
@@ -405,10 +463,11 @@ impl PolicyBuilder {
     }
 
     /// Admits one trial suite by name (ADR 0057's `allowSuites`): the only
-    /// way to admit an Experimental-tier suite or a Proposed core suite such
-    /// as S-0x0002. An admitted suite passes in state Proposed and in the
-    /// experimental range, but still needs the security class and the suite
-    /// lists. Has no effect on other suites.
+    /// way to admit an Experimental-tier suite or a Proposed core suite. An
+    /// admitted suite passes in state Proposed and in the experimental range,
+    /// but still needs the security class and the suite lists. Has no effect
+    /// on other suites, such as S-0x0002, which was a trial suite until it
+    /// became Active in 0.3 (ADR 0061).
     pub fn allow_suite(mut self, suite: impl Into<SuiteRef>) -> Self {
         let suite = suite.into();
         if !self.0.allowed_trial_suites.contains(&suite) {

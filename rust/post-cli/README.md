@@ -74,6 +74,10 @@ When `decrypt` fails after writing plaintext to standard output, a second
 line follows: `post: the plaintext already written to standard output is not
 a complete, authentic object; discard it`.
 
+A line on standard error starting `note: ` is information, not an error, and
+never changes the exit status. Notes come before any report, so a report on
+standard error is still the last line.
+
 ### `post keygen`
 
 ```text
@@ -85,8 +89,10 @@ Sets of one JWK each (spec section 8.4): `--private` with the seed (`priv`),
 `--public` without. Both files can be given directly to the options below.
 
 - `--suite`: `W-0x0001` (MLKEM1024-P384, the default), `W-0x0002` (its PSK
-  variant), `W-0x0003` (ML-KEM-1024, the CNSA 2.0 profile) or `S-0x0001`
-  (ML-DSA-87, for signing). Only Active, standard suites (ADR 0036).
+  variant), `W-0x0003` (ML-KEM-1024, the CNSA 2.0 profile), or, for signing,
+  `S-0x0001` (ML-DSA-87, recommended) or `S-0x0002` (SLH-DSA-SHAKE-256s, for
+  long-lived archives; see [Signing with S-0x0002](#signing-with-s-0x0002)).
+  Only Active, standard suites (ADR 0036).
 - `--psk-id`: the PSK identifier of a W-0x0002 key (spec section 8.3), 1 to
   255 bytes of text, for example a KMS key name. Required for W-0x0002 and
   refused for the others. It is part of the key ID.
@@ -119,8 +125,8 @@ post encrypt --recipients JWKS... [--psks FILE] [--sign JWKS] [--chunk-size-exp 
 - `--psks`: the PSKs of W-0x0002 recipients. As with `post upgrade`, the
   file may name only PSK-suite recipients present in the `--recipients`
   files; any other `kid` is an error.
-- `--sign`: a JWK Set holding exactly one ML-DSA-87 private key, which signs
-  the object.
+- `--sign`: a JWK Set holding exactly one signer private key (ML-DSA-87 or
+  SLH-DSA-SHAKE-256s), which signs the object with the key's suite.
 - `--chunk-size-exp`: 12 to 20 (default 16, chunks of 64 KiB).
 - `--format`: the format version (default 0). Format 1 is test-only until
   1.0 (ADR 0039); only a build with the `unstable-format-1` feature writes it.
@@ -132,6 +138,26 @@ Only Active suites are written (ADR 0036). The report,
 `{"result":"ok","format_major":...,"content_suite":...,"chunk_size_exp":...,"recipients":[...],"signer":...}`,
 goes to standard output when the object goes to a file, and to standard
 error when the object goes to standard output.
+
+### Signing with S-0x0002
+
+S-0x0002 (SLH-DSA-SHAKE-256s, ADR 0061) rests on hash functions only, so it is
+the fallback if lattice cryptography weakens. S-0x0001 stays the recommended
+suite. Before choosing S-0x0002:
+
+- **Signing is slow**, about a second per object, whatever the object's size;
+  verifying is fast. Each signature adds 29,792 bytes to the object. When
+  `encrypt` signs with it, it prints this on standard error first:
+  `note: signing with SLH-DSA-SHAKE-256s (S-0x0002) is slow: about a second
+  per object` (one line). `upgrade run` prints, before it upgrades anything,
+  `note: signing with SLH-DSA-SHAKE-256s (S-0x0002) is slow: about a second
+  for each object; objects to sign: N` (one line), unless no object needs an
+  upgrade.
+- **The implementation is not audited.** The `slh-dsa` crate (0.2.0) behind it
+  has had no security audit and makes no constant-time claim. Do not sign
+  where an attacker can measure the timing.
+- **Not every reader accepts it.** The Go library, `post` 0.2 and the `cnsa`
+  policy refuse objects signed with it.
 
 ### `post decrypt`
 
@@ -152,8 +178,8 @@ post decrypt --keys JWKS... [--psks FILE] [--verify JWKS...] [--policy NAME]
   is verified when `--keys` holds the signer's public key, and not required.
 - `--policy`: `default` (Active and Deprecated suites, security class 5, no
   experimental suites; ADR 0032), `strict` (Active suites only) or `cnsa`
-  (W-0x0003, C-0x0001 and S-0x0001 only). Objects with Retired or Withdrawn
-  suites are for `post upgrade`.
+  (W-0x0003, C-0x0001 and S-0x0001 only, so not S-0x0002). Objects with
+  Retired or Withdrawn suites are for `post upgrade`.
 - `--in`: the object (default, or `-`: standard input).
 - `--out`: the plaintext (default, or `-`: standard output).
 - `--force`: replace `--out` if it exists.
@@ -205,9 +231,10 @@ store and does not remove them (see "Store layout").
 
 One line per file: format version, content suite, `object_id`, chunk size,
 extensions, wrap suites, recipients and signer (as `kid`s), and the header
-length; for every trial suite the header uses (ADR 0057, ADR 0059),
-`trial_suites` lists its reference (`S-0x0002`), name, tier, state, upstream
-revision and review date. A file that is not an object prints
+length; for every trial suite the header uses (ADR 0057, ADR 0061),
+`trial_suites` lists its reference, name, tier, state, upstream revision and
+review date. The 0.3 registry has no trial suite, so 0.3 never prints this
+member: S-0x0002 is not one any more. A file that is not an object prints
 `{"file":...,"error":"not a post object"}`. No keys are needed, and nothing
 printed is authenticated (spec section 7.3).
 
@@ -355,10 +382,10 @@ writes them):
 | Member | Recipient key | Signer key |
 | --- | --- | --- |
 | `kty` | `"AKP"` | `"AKP"` |
-| `alg` | `"post-W-0x0001"` (the wrap suite) | `"ML-DSA-87"` |
+| `alg` | `"post-W-0x0001"` (the wrap suite) | `"ML-DSA-87"` (S-0x0001) or `"SLH-DSA-SHAKE-256s"` (S-0x0002) |
 | `use` | `"enc"` (optional) | `"sig"` (optional) |
 | `pub` | base64url of the public key | base64url of the public key |
-| `priv` | base64url of the private seed (optional) | base64url of the 32-byte seed (optional) |
+| `priv` | base64url of the private seed (optional) | base64url of the seed: 32 bytes for ML-DSA-87, 96 bytes for SLH-DSA-SHAKE-256s (optional) |
 | `kid` | base64url of the post key ID | base64url of the post key ID |
 | `post_psk_id` | base64url of the PSK identifier (PSK suites only) | absent |
 

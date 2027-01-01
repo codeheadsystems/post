@@ -4,8 +4,7 @@
 //! The shared vectors in `/vectors` (spec section 15): every known-answer
 //! and upgrade vector is decrypted and rebuilt byte for byte from its
 //! recorded inputs; every negative vector fails with exactly its error type.
-//! The same holds for every trial-suite file in `/vectors/trial` (spec
-//! section 15.3).
+//! The same holds for the suite file `s-0x0002.json` (spec section 15.3).
 
 use super::{Keys, TestKey, Trickle, hex_field, hex_of, load_json, names, repo, str_field};
 use crate::header::Extension;
@@ -13,7 +12,8 @@ use crate::keyschedule::{body_key, header_key, object_context, sha384, stanza_in
 use crate::rng::Randomness;
 use crate::util::hex;
 use crate::{
-    ContentSuite, Decryptor, Encryptor, Error, FormatVersion, Inspector, Policy, Upgrader,
+    ContentSuite, Decryptor, Encryptor, Error, FormatVersion, Inspector, Policy, SignatureSuite,
+    Upgrader, WrapSuite,
 };
 use serde_json::Value;
 use std::io::Read;
@@ -422,41 +422,44 @@ fn check_upgrade(keys: &Keys, v: &Value) {
     }
 }
 
-/// Every trial-suite file in `vectors/trial` (format `post-trial`, spec
-/// section 15.3): its known-answer, negative and upgrade vectors, as for
-/// `kat.json`, `negative.json` and `upgrade.json`.
+/// `s-0x0002.json` (format `post-suite`, spec section 15.3), the vectors of
+/// a suite that a library may leave out; this library implements it. Its
+/// lists are those of `kat.json`, `negative.json` and `upgrade.json`.
 #[test]
-fn trial_vectors() {
+fn slh_dsa_vectors() {
     let keys = Keys::load();
-    let mut files: Vec<_> = std::fs::read_dir(repo().join("vectors/trial"))
-        .expect("vectors/trial")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter(|p| p.file_name().is_some_and(|n| n != "keys.json"))
-        .collect();
-    files.sort();
-    let mut suites = Vec::new();
-    for path in &files {
-        let f = load_json(path.clone());
-        assert_eq!(str_field(&f, "format"), "post-trial", "{}", path.display());
-        let suite = str_field(&f, "suite");
-        assert!(
-            crate::SuiteRef::parse(suite).is_some_and(crate::SuiteRef::is_trial),
-            "{suite}: a registered trial suite"
-        );
-        let list = |key: &str| f[key].as_array().expect(key).clone();
-        let (kat, negative, upgrade) = (list("kat"), list("negative"), list("upgrade"));
-        assert!(!kat.is_empty() && !negative.is_empty(), "{suite}");
-        for v in &kat {
-            check_kat(&keys, v);
-        }
-        for v in &negative {
-            check_negative(&keys, v);
-        }
-        for v in &upgrade {
-            check_upgrade(&keys, v);
-        }
-        suites.push((suite.to_string(), kat.len(), negative.len(), upgrade.len()));
+    let f = load_json(repo().join("vectors/s-0x0002.json"));
+    assert_eq!(str_field(&f, "format"), "post-suite");
+    assert_eq!(str_field(&f, "suite"), "S-0x0002");
+    let list = |key: &str| f[key].as_array().expect(key).clone();
+    let (kat, negative, upgrade) = (list("kat"), list("negative"), list("upgrade"));
+    assert_eq!((kat.len(), negative.len(), upgrade.len()), (3, 6, 1));
+    for v in &kat {
+        check_kat(&keys, v);
     }
-    assert_eq!(suites, vec![("S-0x0002".to_string(), 3, 9, 1)]);
+    for v in &negative {
+        check_negative(&keys, v);
+    }
+    for v in &upgrade {
+        check_upgrade(&keys, v);
+    }
+
+    // The object of the cnsa vector is intact, and only its signature suite
+    // makes the cnsa policy refuse it.
+    let v = negative
+        .iter()
+        .find(|v| v["id"] == "s0002-neg-cnsa-policy")
+        .expect("cnsa vector");
+    let cnsa_but_for_the_signature = Policy::builder()
+        .wrap_suites(&[WrapSuite::Mlkem1024Base])
+        .content_suites(&[ContentSuite::Aes256GcmStream])
+        .signature_suites(&[SignatureSuite::SlhDsaShake256s])
+        .build()
+        .expect("policy");
+    let plaintext = Decryptor::with_policy(
+        keys.provider(&names(v, "decrypt_with")),
+        cnsa_but_for_the_signature,
+    )
+    .decrypt(&hex_field(v, "object"));
+    assert_eq!(plaintext.expect("decrypts").len(), 100);
 }

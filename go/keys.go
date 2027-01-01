@@ -129,6 +129,9 @@ func NewRecipientPublicKey(suite *WrapSuite, encoded, pskIdentifier []byte) (*Re
 	if !isRegisteredWrapSuite(suite) {
 		return nil, errors.New("post: not a registered wrap suite")
 	}
+	if !implementsWrapSuite(suite.id) {
+		return nil, fmt.Errorf("post: %v is not supported by this library", suite)
+	}
 	if err := checkPSKIdentifier(suite, pskIdentifier); err != nil {
 		return nil, err
 	}
@@ -184,6 +187,9 @@ type RecipientPrivateKey struct {
 func NewRecipientPrivateKey(suite *WrapSuite, seed, pskIdentifier []byte) (*RecipientPrivateKey, error) {
 	if !isRegisteredWrapSuite(suite) {
 		return nil, errors.New("post: not a registered wrap suite")
+	}
+	if !implementsWrapSuite(suite.id) {
+		return nil, fmt.Errorf("post: %v is not supported by this library", suite)
 	}
 	if err := checkPSKIdentifier(suite, pskIdentifier); err != nil {
 		return nil, err
@@ -269,6 +275,9 @@ func NewSignerPublicKey(suite *SignatureSuite, encoded []byte) (*SignerPublicKey
 	if !isRegisteredSignatureSuite(suite) {
 		return nil, errors.New("post: not a registered signature suite")
 	}
+	if !implementsSignatureSuite(suite.id) {
+		return nil, fmt.Errorf("post: %v is not supported by this library", suite)
+	}
 	params, err := mldsaParams(suite)
 	if err != nil {
 		return nil, err
@@ -303,6 +312,9 @@ type SignerPrivateKey struct {
 func NewSignerPrivateKey(suite *SignatureSuite, seed []byte) (*SignerPrivateKey, error) {
 	if !isRegisteredSignatureSuite(suite) {
 		return nil, errors.New("post: not a registered signature suite")
+	}
+	if !implementsSignatureSuite(suite.id) {
+		return nil, fmt.Errorf("post: %v is not supported by this library", suite)
 	}
 	params, err := mldsaParams(suite)
 	if err != nil {

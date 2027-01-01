@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # post for Go
 
 The Go library for post (tier 1): module `github.com/codeheadsystems/post/go`,
-package `post`, specification 0.2, registry snapshot 0.2.0. Pre-1.0: do not
+package `post`, specification 0.3, registry snapshot 0.3.0. Pre-1.0: do not
 protect real data with it. It reads format versions 0 and 1 and writes 0;
 format 1 is a test-only preview of 1.0 (ADR 0039).
 
@@ -23,6 +23,13 @@ suites W-0x0001, W-0x0003 and W-0x8001, and its own implementation of HPKE
 PSK mode with MLKEM1024-P384 for W-0x0002 (`internal/hpkepsk`, ADR 0026),
 because Go's `crypto/hpke` has no PSK mode as of Go 1.27: the package
 (golang/go#75300, Go 1.26) shipped with base mode only.
+
+It leaves out one registered suite, the signature suite S-0x0002
+SLH-DSA-SHAKE-256s, because Go's standard library has no SLH-DSA (ADR 0061).
+It refuses every object that uses a suite it leaves out with
+`post.ErrPolicy`, under every policy, and it accepts no key of such a suite
+and never writes one. `post.Inspect` still describes these objects. A JWK Set
+may hold keys of such a signature suite: they are checked and skipped.
 
 A key is made from a random seed of the suite's length (the package has no
 `Generate`), and kept by its seed: Go cannot write JWKs yet (`post keygen`

@@ -9,6 +9,10 @@ import "slices"
 // 11.3). A Policy is a value; the With methods return modified copies. Start
 // from DefaultPolicy or another preset: the zero Policy accepts nothing.
 //
+// Every policy refuses an object that uses a suite this library does not
+// implement (S-0x0002), whatever the suite's state and the policy's settings
+// (ADR 0061).
+//
 // Every policy enforces that all stanzas have the same security class, that
 // the format version passes the state check, that the content suite, every
 // wrap suite and any signature suite pass the state, experimental-range,
@@ -61,7 +65,7 @@ func CNSAPolicy() Policy {
 		WithSignatureSuites(SignatureMLDSA87)
 }
 
-// UpgradeSourcePolicy is the upgrade tool's source policy: every known suite
+// UpgradeSourcePolicy is the upgrade tool's source policy: every implemented suite
 // and format version in a released state (Active, Deprecated, Retired,
 // Withdrawn; not Proposed), experimental IDs included, any security class.
 func UpgradeSourcePolicy() Policy {
@@ -127,7 +131,8 @@ func (p Policy) WithContentSuites(suites ...*ContentSuite) Policy {
 	return p
 }
 
-// WithSignatureSuites returns p accepting only these signature suites.
+// WithSignatureSuites returns p accepting only these signature suites. Naming a
+// suite that this library does not implement does not make it accepted.
 func (p Policy) WithSignatureSuites(suites ...*SignatureSuite) Policy {
 	p.signature = ids(suites)
 	return p
@@ -170,8 +175,25 @@ func (p Policy) suiteOK(id uint16, state SuiteState, class int, allowed []uint16
 	return class >= p.minClass
 }
 
+// implementsSuites reports whether this library implements every suite of h.
+func implementsSuites(h *header) bool {
+	for _, s := range h.stanzas {
+		if !implementsWrapSuite(s.suite.id) {
+			return false
+		}
+	}
+	return implementsContentSuite(h.content.id) &&
+		(h.sigSuite == nil || implementsSignatureSuite(h.sigSuite.id))
+}
+
 // check returns ErrPolicy if p refuses the (well-formed) header.
 func (p Policy) check(h *header) error {
+	// First, and independent of p and of the registry's states: a signature of
+	// a suite this library cannot verify must not pass as one whose key is
+	// merely not held (ADR 0061).
+	if !implementsSuites(h) {
+		return ErrPolicy
+	}
 	if p.states&(1<<h.format.state) == 0 {
 		return ErrPolicy // the format version's state (spec section 11.3)
 	}

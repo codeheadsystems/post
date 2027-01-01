@@ -9,7 +9,7 @@
 use crate::keys::KeyRing;
 use crate::output::{self, PendingFile, check_free, file_arg};
 use crate::{Args, parse_format, parse_options, plan};
-use post_envelope::{Encryptor, LocalKeyProvider};
+use post_envelope::{Encryptor, LocalKeyProvider, SignatureSuite};
 use serde_json::json;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -25,8 +25,8 @@ const FLAGS: [&str; 1] = ["force"];
 const BUFFER: usize = 1 << 16;
 
 /// The encryptor for the options: every recipient key of the `--recipients`
-/// sets, with its PSK, and the signer of `--sign`.
-fn encryptor(args: &Args) -> Result<Encryptor, String> {
+/// sets, with its PSK, and the signer of `--sign`; and that signer's suite.
+fn encryptor(args: &Args) -> Result<(Encryptor, Option<SignatureSuite>), String> {
     let sets = args.list("recipients");
     if sets.is_empty() {
         return Err("--recipients is required".into());
@@ -60,6 +60,7 @@ fn encryptor(args: &Args) -> Result<Encryptor, String> {
             .map_err(|_| format!("--chunk-size-exp {s}: not a number"))?;
         builder = builder.chunk_size_exp(exp);
     }
+    let mut signature_suite = None;
     if let Some(path) = args.get("sign") {
         let signers = KeyRing::load(Path::new(path), None)?;
         let mut private = signers.signers.values().filter_map(|s| s.private.clone());
@@ -67,16 +68,19 @@ fn encryptor(args: &Args) -> Result<Encryptor, String> {
             (Some(k), None) => k,
             _ => {
                 return Err(format!(
-                    "--sign {path}: the file must hold exactly one ML-DSA-87 private key"
+                    "--sign {path}: the file must hold exactly one signer private key \
+                     (ML-DSA-87 or SLH-DSA-SHAKE-256s)"
                 ));
             }
         };
+        signature_suite = Some(key.suite());
         builder = builder.signer(key.key_id().clone());
         provider.add_signer_private_key(key);
     }
-    builder
+    let encryptor = builder
         .build(&provider)
-        .map_err(|e| format!("cannot encrypt to these keys: {e}"))
+        .map_err(|e| format!("cannot encrypt to these keys: {e}"))?;
+    Ok((encryptor, signature_suite))
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -86,7 +90,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if force && out.is_none() {
         return Err("--force needs --out FILE".into());
     }
-    let encryptor = encryptor(&args)?;
+    let (encryptor, signature_suite) = encryptor(&args)?;
     if let Some(dest) = out {
         check_free(dest, force)?;
     }
@@ -118,6 +122,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             Err(e) => return Err(format!("cannot read the input: {}", e.kind())),
         };
         writer.write_all(&buf[..n]).map_err(write_failed)?;
+    }
+    // The signature is made last, so the wait starts here.
+    if let Some(note) = signature_suite.and_then(output::slow_signing) {
+        output::say_err(format_args!("{note} per object"));
     }
     let mut sink = writer.finish().map_err(write_failed)?;
     sink.flush().map_err(write_failed)?;

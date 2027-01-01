@@ -11,9 +11,8 @@ import java.util.List;
 
 /**
  * Jazzer fuzz target for the body reader (spec section 7.2): a fixed, valid
- * header (unsigned, signed with ML-DSA-87, or signed with the trial suite
- * SLH-DSA-SHAKE-256s, read under {@code allow:S-0x0002}) followed by
- * fuzzer-controlled body bytes, either
+ * header (unsigned, signed with ML-DSA-87, or signed with
+ * SLH-DSA-SHAKE-256s) followed by fuzzer-controlled body bytes, either
  * replacing the body or mutating the real one. Run with
  * {@code ./gradlew :post:fuzz -PfuzzTarget=BodyFuzzTarget -PfuzzSeconds=180}.
  *
@@ -27,7 +26,6 @@ public final class BodyFuzzTarget {
     private static final int VARIANTS = 3;
     private static final byte[][] HEADERS = new byte[VARIANTS][];
     private static final byte[][] BODIES = new byte[VARIANTS][];
-    private static final Policy POLICY = Policy.builder().allowSuite(SignatureSuite.SLH_DSA_SHAKE_256S).build();
 
     static {
         byte[] seed = new byte[64];
@@ -51,7 +49,7 @@ public final class BodyFuzzTarget {
                 if (signed == 1) {
                     b.signer(signer.keyId());
                 } else if (signed == 2) {
-                    b.signer(slhSigner.keyId()).allowTestOnlySuites(true);
+                    b.signer(slhSigner.keyId());
                 }
                 byte[] object = b.build().encrypt(plaintext);
                 int headerLength = Inspector.inspect(object).headerLength();
@@ -83,7 +81,7 @@ public final class BodyFuzzTarget {
             }
         }
         byte[] object = Bytes.concat(HEADERS[variant], body);
-        Decryptor decryptor = Decryptor.builder(KEYS).policy(POLICY).build();
+        Decryptor decryptor = Decryptor.builder(KEYS).build();
         try (DecryptingInputStream in = decryptor.decrypt(new ByteArrayInputStream(object))) {
             in.readAllBytes();
             if (!Arrays.equals(body, BODIES[variant])) {

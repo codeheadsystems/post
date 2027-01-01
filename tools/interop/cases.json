@@ -1,6 +1,6 @@
 {
   "format": "post-interop-cases",
-  "version": 2,
+  "version": 3,
   "plaintext": "byte i of a case's plaintext is (i mod 251)",
   "encrypt": [
     {
@@ -101,6 +101,44 @@
       "plaintext_length": 0,
       "decrypt_with": ["dave-w0003", "sam-s0001"],
       "policy": "require-signature"
+    },
+    {
+      "name": "signed-s0002",
+      "recipients": ["alice-w0001", "carol-w0002"],
+      "signer": "tess-s0002",
+      "chunk_size_exp": 14,
+      "plaintext_length": 40000,
+      "decrypt_with": ["alice-w0001", "tess-s0002"],
+      "policy": "require-signature"
+    }
+  ],
+  "read": [
+    {
+      "name": "s0002-wrong-signer-key",
+      "source": "signed-s0002",
+      "damage": null,
+      "signer": null,
+      "decrypt_with": ["alice-w0001", "trent-s0002"],
+      "policy": "require-signature",
+      "result": "key-unavailable"
+    },
+    {
+      "name": "s0002-corrupted-signature",
+      "source": "signed-s0002",
+      "damage": "last-byte",
+      "signer": null,
+      "decrypt_with": ["alice-w0001", "tess-s0002"],
+      "policy": "default",
+      "result": "authentication"
+    },
+    {
+      "name": "s0002-without-signer-key",
+      "source": "signed-s0002",
+      "damage": null,
+      "signer": null,
+      "decrypt_with": ["alice-w0001"],
+      "policy": "default",
+      "result": "ok"
     }
   ],
   "rewrap": [
@@ -143,6 +181,26 @@
       "signer": null,
       "decrypt_with": ["dave-w0003"],
       "policy": "default"
+    },
+    {
+      "name": "rewrap-s0002-to-s0001",
+      "source": "signed-s0002",
+      "source_decrypt_with": ["alice-w0001", "tess-s0002"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["bob-w0001"],
+      "signer": "sam-s0001",
+      "decrypt_with": ["bob-w0001", "sam-s0001"],
+      "policy": "require-signature"
+    },
+    {
+      "name": "rewrap-s0001-to-s0002",
+      "source": "signed",
+      "source_decrypt_with": ["alice-w0001", "sam-s0001"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["dave-w0003"],
+      "signer": "tess-s0002",
+      "decrypt_with": ["dave-w0003", "tess-s0002"],
+      "policy": "require-signature"
     }
   ],
   "transform": [
@@ -185,6 +243,26 @@
       "signer": null,
       "decrypt_with": ["alice-w0001"],
       "policy": "default"
+    },
+    {
+      "name": "transform-s0002-to-s0001-format-1",
+      "source": "signed-s0002",
+      "source_decrypt_with": ["alice-w0001", "tess-s0002"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": "sam-s0001",
+      "decrypt_with": ["carol-w0002", "sam-s0001"],
+      "policy": "require-signature"
+    },
+    {
+      "name": "transform-s0001-to-s0002-format-1",
+      "source": "signed",
+      "source_decrypt_with": ["alice-w0001", "sam-s0001"],
+      "source_policy": "upgrade-source",
+      "target_format_major": 1,
+      "signer": "tess-s0002",
+      "decrypt_with": ["carol-w0002", "tess-s0002"],
+      "policy": "require-signature"
     }
   ],
   "reencrypt": [
@@ -223,6 +301,30 @@
       "target_format_major": 0,
       "decrypt_with": ["carol-w0002"],
       "policy": "default"
+    },
+    {
+      "name": "reencrypt-s0002-to-s0001-format-1",
+      "source": "signed-s0002",
+      "source_decrypt_with": ["alice-w0001", "tess-s0002"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["bob-w0001"],
+      "signer": "sam-s0001",
+      "chunk_size_exp": 12,
+      "target_format_major": 1,
+      "decrypt_with": ["bob-w0001", "sam-s0001"],
+      "policy": "require-signature"
+    },
+    {
+      "name": "reencrypt-s0001-to-s0002",
+      "source": "signed",
+      "source_decrypt_with": ["alice-w0001", "sam-s0001"],
+      "source_policy": "upgrade-source",
+      "new_recipients": ["dave-w0003"],
+      "signer": "tess-s0002",
+      "chunk_size_exp": 12,
+      "target_format_major": 0,
+      "decrypt_with": ["dave-w0003", "tess-s0002"],
+      "policy": "require-signature"
     }
   ]
 }

@@ -12,6 +12,7 @@ use crate::keyschedule::{
     body_key, header_key, header_mac, object_context, sha384, signature_context, stanza_aad,
     stanza_info,
 };
+use crate::policy::SuiteAttributes;
 use crate::provider::KeyProvider;
 use crate::rng::Randomness;
 use crate::wire::{MAX_HEADER_LENGTH, MAX_RECIPIENTS, TAG_LENGTH, is_experimental_suite_id};
@@ -35,17 +36,16 @@ pub(crate) struct WriterSwitches {
 
 /// Writers produce only Active suites; test-only and experimental suites
 /// need the test-only switch (ADR 0027, ADR 0036). A trial suite (ADR 0057,
-/// ADR 0059) is written only with the test-only switch, and may be Proposed.
+/// ADR 0061) is written only with the test-only switch, and may be Proposed.
 pub(crate) fn check_writable(
-    suite: SuiteRef,
-    test_only: bool,
+    suite: &SuiteAttributes,
     switches: WriterSwitches,
 ) -> Result<(), ConfigError> {
-    let state = suite.state();
+    let state = suite.state;
     let trial = suite.is_trial();
     let state_ok = state == SuiteState::Active || (trial && state == SuiteState::Proposed);
     if (!state_ok && !switches.any_state)
-        || ((test_only || trial || is_experimental_suite_id(suite.id())) && !switches.test_only)
+        || ((suite.test_only || trial || is_experimental_suite_id(suite.id)) && !switches.test_only)
     {
         return Err(ConfigError::SuiteNotWritable);
     }
@@ -102,7 +102,7 @@ pub(crate) fn resolve_recipients<P: KeyProvider + ?Sized>(
             return Err(ConfigError::KeyIdMismatch);
         }
         let suite = key.suite();
-        check_writable(suite.into(), suite.is_test_only(), switches)?;
+        check_writable(&SuiteRef::from(suite).attributes(), switches)?;
         if !hpke_ops::supports(suite) {
             return Err(ConfigError::SuiteNotWritable);
         }
@@ -140,7 +140,7 @@ pub(crate) fn resolve_signer<P: KeyProvider + ?Sized>(
         return Err(ConfigError::KeyIdMismatch);
     }
     let s = key.suite();
-    check_writable(s.into(), s.is_test_only(), switches)?;
+    check_writable(&SuiteRef::from(s).attributes(), switches)?;
     Ok(key)
 }
 
@@ -514,7 +514,7 @@ impl EncryptorBuilder {
     pub fn build<P: KeyProvider + ?Sized>(self, provider: &P) -> Result<Encryptor, ConfigError> {
         let cs = self.content_suite;
         check_format_writable(self.format, self.switches)?;
-        check_writable(cs.into(), cs.is_test_only(), self.switches)?;
+        check_writable(&SuiteRef::from(cs).attributes(), self.switches)?;
         if self.chunk_size_exp < cs.chunk_size_exp_min()
             || self.chunk_size_exp > cs.chunk_size_exp_max()
         {

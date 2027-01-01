@@ -1255,3 +1255,132 @@ fn kids_that_start_with_two_dashes_are_option_values() {
     p.add_signer_public_key(signer.public_key().clone());
     assert_eq!(Decryptor::new(p).decrypt(&upgraded).expect("decrypts"), pt);
 }
+
+/// Adds an S-0x0002 signer to the fixture's key file and gives its `kid`.
+fn add_slh_dsa_signer(f: &Fixture) -> (SignerPrivateKey, String) {
+    let tess = SignerPrivateKey::generate(SignatureSuite::SlhDsaShake256s).expect("tess");
+    let by = kid(tess.key_id());
+    let mut jwks: Value =
+        serde_json::from_str(&std::fs::read_to_string(&f.jwks).expect("jwks")).expect("JSON");
+    jwks["keys"].as_array_mut().expect("keys").push(json!({
+        "kty": "AKP",
+        "alg": "SLH-DSA-SHAKE-256s",
+        "use": "sig",
+        "pub": b64(tess.public_key().encoded()),
+        "priv": b64(tess.seed()),
+        "kid": by,
+    }));
+    std::fs::write(&f.jwks, jwks.to_string()).expect("jwks");
+    (tess, by)
+}
+
+#[test]
+fn signers_change_from_ml_dsa_to_slh_dsa_and_back() {
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    let (tess, by_tess) = add_slh_dsa_signer(&f);
+    let by_sam = kid(keys.sam.key_id());
+    let to = kid(keys.alice.key_id());
+    let objects = [
+        ("a.post", plaintext(1, 10_000)),
+        ("nested/b.post", plaintext(2, 0)),
+    ];
+    for (name, pt) in &objects {
+        f.put(name, &encrypt(&keys, &[&keys.dave], true, pt));
+    }
+    f.put("notes.txt", b"not an object");
+    // Not signed by the run, so not in the note's count: a blocked object.
+    #[cfg(unix)]
+    {
+        let linked = encrypt(&keys, &[&keys.dave], true, b"linked");
+        std::fs::write(f.root.join("linked"), linked).expect("write");
+        std::fs::hard_link(f.root.join("linked"), f.store.join("linked.post")).expect("link");
+    }
+    let suite_of = |name: &str| {
+        Inspector::inspect(&f.get(name))
+            .expect("inspects")
+            .signature
+            .expect("signed")
+            .suite
+    };
+    let mut p = keys.provider();
+    p.add_signer_public_key(tess.public_key().clone());
+    let verified = |name: &str| {
+        let object = f.get(name);
+        let mut reader = Decryptor::new(&p).reader(&object[..]).expect("opens");
+        let mut pt = Vec::new();
+        std::io::Read::read_to_end(&mut reader, &mut pt).expect("reads");
+        (pt, reader.verified_signer().cloned())
+    };
+
+    let args = ["--to", &to, "--signer", &by_tess];
+    let out = f.post("plan", &args);
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty(), "plan signs nothing");
+    let summary = lines(&out).pop().expect("summary");
+    let signed = if cfg!(unix) { 3 } else { 2 };
+    assert_eq!(summary["summary"]["signature_suite"]["0x0001"], signed);
+
+    // A damaged result is not put in place.
+    let before = f.get("a.post");
+    let mut corrupt = args.to_vec();
+    corrupt.push("--test-corrupt");
+    let out = f.post("run", &corrupt);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(f.get("a.post"), before);
+
+    let out = f.post("run", &args);
+    let blocked = i32::from(cfg!(unix));
+    assert_eq!(out.status.code(), Some(blocked));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "note: signing with SLH-DSA-SHAKE-256s (S-0x0002) is slow: about a second for each \
+         object; objects to sign: 2\n"
+    );
+    // Every line of standard output is still JSON, and the last the summary.
+    assert_eq!(
+        lines(&out).pop().expect("summary")["summary"]["upgraded"],
+        2
+    );
+    for (name, pt) in &objects {
+        assert_eq!(suite_of(name), SignatureSuite::SlhDsaShake256s, "{name}");
+        assert_eq!(
+            verified(name),
+            (pt.clone(), Some(tess.key_id().clone())),
+            "{name}"
+        );
+    }
+
+    // At the target already: nothing is signed, so there is no note.
+    let out = f.post("run", &args);
+    assert_eq!(out.status.code(), Some(blocked));
+    assert!(out.stderr.is_empty());
+    assert_eq!(result_of(&lines(&out), "a.post")["result"], "unchanged");
+
+    // A damaged S-0x0002 source is not re-signed.
+    let good = f.get("a.post");
+    let mut damaged = good.clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 0x01;
+    f.put("a.post", &damaged);
+    let out = f.post("run", &["--to", &to, "--signer", &by_sam]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty(), "no note for an ML-DSA-87 signer");
+    assert_eq!(result_of(&lines(&out), "a.post")["result"], "failed");
+    assert_eq!(f.get("a.post"), damaged);
+
+    // Back to ML-DSA-87.
+    f.put("a.post", &good);
+    let out = f.post("run", &["--to", &to, "--signer", &by_sam]);
+    assert_eq!(out.status.code(), Some(blocked));
+    assert!(out.stderr.is_empty());
+    for (name, pt) in &objects {
+        assert_eq!(suite_of(name), SignatureSuite::MlDsa87, "{name}");
+        assert_eq!(
+            verified(name),
+            (pt.clone(), Some(keys.sam.key_id().clone())),
+            "{name}"
+        );
+    }
+    assert_eq!(f.temporaries(), 0);
+}

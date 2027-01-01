@@ -101,6 +101,7 @@ public final class RecipientPrivateKey implements Destroyable {
         return seed.clone();
     }
 
+    /** A freshly expanded key pair, for one use: {@link HpkeOps#open} erases it. */
     AsymmetricCipherKeyPair keyPair() {
         checkNotDestroyed();
         return HpkeOps.keyPair(suite, seed);

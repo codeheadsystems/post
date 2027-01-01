@@ -1,8 +1,8 @@
 {
   "format": "post-upgrade",
   "version": 1,
-  "spec_version": "0.2",
-  "registry_version": "0.2.0",
+  "spec_version": "0.3",
+  "registry_version": "0.3.0",
   "license": "MIT",
   "vectors": [
     {

@@ -11,7 +11,8 @@
  *
  * <p>A fresh data encryption key encrypts the content in authenticated chunks;
  * the key is sealed to each recipient with HPKE and a post-quantum or hybrid
- * KEM; an optional ML-DSA-87 signature authenticates the sender.
+ * KEM; an optional signature authenticates the sender: ML-DSA-87, or
+ * SLH-DSA-SHAKE-256s for long-lived archives.
  *
  * <pre>{@code
  * RecipientPrivateKey alice = RecipientPrivateKey.generate(WrapSuite.MLKEM1024_P384_BASE);

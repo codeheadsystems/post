@@ -58,6 +58,7 @@ def write_key_files(out):
     """The drill keys as a JWK Set (spec 8.4) and a PSK file (ADR 0042)."""
     keys = json.loads(KEYS.read_text())
     by_name = {k["name"]: k for k in keys["recipients"] + keys["signers"]}
+    algs = interop.signature_algs()
     jwks, psks = [], {}
     for name in DRILL_KEYS:
         k = by_name[name]
@@ -67,7 +68,7 @@ def write_key_files(out):
                 jwk["post_psk_id"] = b64u(k["psk_identifier"])
                 psks[b64u(k["key_id"])] = b64u(k["psk"])
         else:
-            jwk = {"kty": "AKP", "alg": "ML-DSA-87", "use": "sig"}
+            jwk = {"kty": "AKP", "alg": algs[k["signature_suite"]], "use": "sig"}
         jwk.update({"kid": b64u(k["key_id"]), "pub": b64u(k["public_key"]), "priv": b64u(k["private_seed"])})
         jwks.append(jwk)
     (out / "keys.jwks.json").write_text(json.dumps({"keys": jwks}, indent=2) + "\n")
@@ -78,9 +79,15 @@ def write_key_files(out):
 
 def build_store(out, commands):
     store = out / "store"
+    # Every library must read every object, so the store has none of a suite
+    # that a library leaves out (ADR 0061).
+    corpus = interop.Corpus()
+    cases = out / "cases.json"
+    cases.write_text(json.dumps(dict(corpus.cases, encrypt=[
+        c for c in corpus.cases["encrypt"] if not any(corpus.leaves_out(i, c) for i in interop.IMPLS)])))
     for impl in IMPLS:
         target = store / impl
-        results, status, stderr = interop.run_tool(commands[impl], ["encrypt", "--out", str(target)])
+        results, status, stderr = interop.run_tool(commands[impl], ["encrypt", "--out", str(target)], cases)
         check(status == 0, f"{impl} encrypt failed: {results} {stderr[:500]}")
     vectors = store / "vectors"
     vectors.mkdir(parents=True)

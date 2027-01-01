@@ -14,8 +14,44 @@ workflow refuses to publish without a heading of that form.
 Versions: the libraries' `MAJOR.MINOR` is the specification version they
 implement (libraries 0.2.x implement specification 0.2).
 
-## Unreleased
+## 0.3.0 (Unreleased)
 
+- Specification 0.3, registry 0.3.0. Signature suite S-0x0002
+  (SLH-DSA-SHAKE-256s) is Active: the Java and Rust libraries write it, and
+  their policies accept it, except `cnsa`. The Go library leaves it out and
+  refuses objects that use it under every policy (ADR 0061). The wire format
+  is unchanged. Its vectors moved to `vectors/s-0x0002.json`.
+- **Before you sign with S-0x0002:**
+  - ML-DSA-87 (S-0x0001) stays the recommended suite. S-0x0002 is for
+    long-lived archives. Signing takes 1 to 1.4 seconds per object, and a
+    signature is 29,792 bytes.
+  - The Rust library and `post` use the `slh-dsa` crate 0.2.0, which is
+    unaudited and makes no constant-time claim.
+  - Upgrade every reader first. 0.2 readers report `policy` for these objects
+    by default, `post` 0.2 has no option to accept them, and Go refuses them
+    in every version.
+  - Do not put S-0x0002 keys into a JWK Set that Go 0.2 reads: it rejects the
+    whole set. Go 0.3 checks such keys and skips them.
+- **Default policies now accept a second signature suite.** To accept only
+  ML-DSA-87, restrict the policy's signature suites.
+- **Security fix, Go:** the library refuses every suite it does not implement,
+  whatever the policy. Go 0.2.0 returned plaintext without checking an
+  S-0x0002 signature if a custom policy's allowed states included Proposed.
+  No preset policy was affected.
+- Java: creating a `SignerPrivateKey` erases the expanded private key that it
+  derives to compute the public key. It used to stay in memory until garbage
+  collected. The seed was and is erased by `destroy()`.
+- Java: the expanded ML-KEM private key of a W-0x0003 recipient is erased after
+  the key is made and after each stanza is opened. Bouncy Castle 1.87 offers no
+  way to erase the hybrid keys of W-0x0001 and W-0x0002 (see SECURITY.md).
+- A suite is a trial suite only if its tier is not `core` or its state is
+  Proposed. Recording an upstream revision no longer makes it one, so
+  S-0x0002 is no longer reported as a trial suite, and naming it in
+  `allowSuite` or `allow_suite` has no effect.
+- `post`: `keygen`, `encrypt`, `decrypt`, `inspect` and `upgrade` work with
+  S-0x0002 keys and signatures. `encrypt` and `upgrade run` print a `note: `
+  line on standard error before signing with it, since each signature takes
+  about a second.
 - `post`: an option's value may start with `--`. A `kid` is base64url, so
   about one key in 4,096 has a `kid` that starts with `--`; `--to` and
   `--signer` refused such keys as a missing value (exit status 2).

@@ -1,7 +1,7 @@
 {
   "registry": "post",
-  "registry_version": "0.2.0",
-  "spec_version": "0.2",
+  "registry_version": "0.3.0",
+  "spec_version": "0.3",
   "license": "MIT",
   "security_classes": [
     {
@@ -303,7 +303,7 @@
       "security_class": 5,
       "default": false,
       "test_only": false,
-      "state": "proposed",
+      "state": "active",
       "tier": "core",
       "upstream": {
         "name": "FIPS 205",
@@ -334,16 +334,25 @@
           "date": "2026-12-12",
           "spec_version": "0.2",
           "adr": "0059"
+        },
+        {
+          "state": "active",
+          "date": "2026-12-31",
+          "spec_version": "0.3",
+          "adr": "0061"
         }
       ],
       "follows": [
         "FIPS 205"
       ],
-      "min_library_versions": {},
+      "min_library_versions": {
+        "java": "0.3.0",
+        "rust": "0.3.0"
+      },
       "vectors": [
-        "vectors/trial/s-0x0002.json"
+        "vectors/s-0x0002.json"
       ],
-      "notes": "Trial T1 (ADR 0057, ADR 0059). Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header and body, like S-0x0001. Private keys are the 96-byte seed SK.seed || SK.prf || PK.seed. Proposed: readers admit it only by an allow-list entry naming it; only test builds write it."
+      "notes": "Pure SLH-DSA-SHAKE-256s with a context string, as a footer over the header and body, like S-0x0001 (ADR 0059). Private keys are the 96-byte seed SK.seed || SK.prf || PK.seed. Rests on hash functions only, for long-lived archives: signing is slow and signatures are large. A library may leave it out (spec 11.2, ADR 0061)."
     }
   ],
   "extensions": []
