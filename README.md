@@ -78,6 +78,9 @@ Before you sign with S-0x0002:
   default, and Go readers refuse them in every version so far.
 - **Keep S-0x0002 keys out of JWK Sets that Go 0.2 reads.** One such key makes
   Go 0.2 reject the whole set.
+- **Keep the signing key.** Moving an object to format 1, planned for 1.0,
+  changes its header, so it needs a new signature. Without the private key,
+  the upgrade can only drop the signature.
 
 **Streaming decryption, in every language.** Each chunk is authenticated
 before its plaintext is released, but the object is complete and authentic

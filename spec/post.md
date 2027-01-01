@@ -44,7 +44,7 @@ post encrypts one plaintext (an *object*) for one or more recipients. A fresh
 random data encryption key (DEK) encrypts the content in authenticated chunks;
 the DEK is sealed separately to each recipient with HPKE and a post-quantum
 or hybrid KEM; a MAC keyed from the DEK authenticates the whole header and
-commits the object to one DEK; an optional ML-DSA-87 signature authenticates
+commits the object to one DEK; an optional signature authenticates
 the sender over the header and the body.
 
 Every object names its format version and its suites, so readers can apply
@@ -124,7 +124,7 @@ receives a new suite ID; an existing ID is never redefined.
 | Body                  chunk_0 || chunk_1 || ... || chunk_n   |
 |                       (AES-256-GCM, last chunk flagged)      |
 +--------------------------------------------------------------+
-| Footer (if signed)    ML-DSA-87 signature over header + body |
+| Footer (if signed)    signature over header + body           |
 +--------------------------------------------------------------+
 ```
 
@@ -206,7 +206,8 @@ chunk =
 
 footer =
     signature        [Nsig]   (present only if sig_suite_id != 0x0000;
-                               4627 for S-0x0001)
+                               4627 for S-0x0001,
+                               29792 for S-0x0002)
 ```
 
 ### 5.3 Preamble
