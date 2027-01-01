@@ -1384,3 +1384,202 @@ fn signers_change_from_ml_dsa_to_slh_dsa_and_back() {
     }
     assert_eq!(f.temporaries(), 0);
 }
+
+/// Everything under `dir`, with the contents of files and the targets of
+/// links: what a refused run must leave as it was.
+#[cfg(unix)]
+fn snapshot(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).expect("read_dir") {
+        let path = e.expect("entry").path();
+        let ty = std::fs::symlink_metadata(&path).expect("meta").file_type();
+        let what = if ty.is_dir() {
+            out.extend(snapshot(&path));
+            "directory".to_string()
+        } else if ty.is_symlink() {
+            format!("link to {:?}", std::fs::read_link(&path).expect("link"))
+        } else if ty.is_file() {
+            hex(&std::fs::read(&path).expect("read"))
+        } else {
+            "special".to_string()
+        };
+        out.push((path, what));
+    }
+    out.sort();
+    out
+}
+
+/// Runs `command`, killing it if it hangs.
+#[cfg(unix)]
+fn output_within_a_minute(mut command: Command) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs post");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while child.try_wait().expect("waits").is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill().expect("kill");
+            panic!("the run hangs");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().expect("output")
+}
+
+/// Runs an upgrade that must be refused with `why`, changing nothing.
+#[cfg(unix)]
+fn assert_refused(f: &Fixture, args: &[&str], why: &str) {
+    let before = snapshot(&f.root);
+    let out = output_within_a_minute(f.command("run", args));
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(2), "{why}: {stderr}");
+    assert!(
+        stderr.starts_with("post: ") && stderr.contains(why),
+        "want {why:?}: {stderr}"
+    );
+    assert_eq!(snapshot(&f.root), before, "{why}: something changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_state_directory_that_is_not_a_directory_is_refused() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    f.put(".a.post.post-upgrade-tmp-999-0", b"partial");
+    let to = kid(keys.bob.key_id());
+    let state = f.store.join(".post-upgrade");
+    let outside = f.root.join("outside");
+    std::fs::create_dir(&outside).expect("mkdir");
+
+    for target in [outside, f.root.join("absent")] {
+        symlink(&target, &state).expect("symlink");
+        assert_refused(&f, &["--to", &to], ".post-upgrade is a symbolic link");
+        std::fs::remove_file(&state).expect("remove");
+    }
+    std::fs::write(&state, b"x").expect("write");
+    assert_refused(&f, &["--to", &to], ".post-upgrade is not a directory");
+    std::fs::remove_file(&state).expect("remove");
+
+    // A new one is private; one made by an earlier version is used as it is.
+    let mode = || {
+        std::fs::metadata(&state)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert!(f.post("run", &["--to", &to]).status.success());
+    assert_eq!(mode(), 0o700);
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(f.post("run", &["--to", &to]).status.success());
+    assert_eq!(mode(), 0o755);
+}
+
+#[cfg(unix)]
+#[test]
+fn state_files_that_are_links_or_special_are_refused() {
+    use std::os::unix::fs::symlink;
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    f.put(".a.post.post-upgrade-tmp-999-0", b"partial");
+    let to = kid(keys.bob.key_id());
+    let outside = f.root.join("outside");
+    // As a lock this would be stale, and taken over.
+    let stale = json!({ "pid": 999_999_999u64, "host": hostname(), "started": "then" });
+    std::fs::write(&outside, format!("{stale}\n")).expect("write");
+    let state = f.store.join(".post-upgrade");
+    std::fs::create_dir(&state).expect("mkdir");
+
+    for name in ["lock", "journal.jsonl", "audit.jsonl"] {
+        let path = state.join(name);
+        for target in [outside.clone(), f.root.join("absent")] {
+            symlink(&target, &path).expect("symlink");
+            assert_refused(&f, &["--to", &to], &format!("{name} is a symbolic link"));
+            std::fs::remove_file(&path).expect("remove");
+        }
+        std::fs::hard_link(&outside, &path).expect("link");
+        assert_refused(&f, &["--to", &to], &format!("{name} has 2 hard links"));
+        std::fs::remove_file(&path).expect("remove");
+
+        std::fs::create_dir(&path).expect("mkdir");
+        assert_refused(&f, &["--to", &to], &format!("{name} is not a regular file"));
+        std::fs::remove_dir(&path).expect("remove");
+
+        let made = Command::new("mkfifo").arg(&path).status().expect("mkfifo");
+        assert!(made.success());
+        assert_refused(&f, &["--to", &to], &format!("{name} is not a regular file"));
+        std::fs::remove_file(&path).expect("remove");
+    }
+    let out = f.post("run", &["--to", &to]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_audit_log_is_checked_only_inside_the_store() {
+    use std::os::unix::fs::symlink;
+    let keys = Keys::new();
+    let f = Fixture::new(&keys);
+    populate(&keys, &f);
+    let to = kid(keys.bob.key_id());
+    let text = |p: &Path| p.to_str().expect("utf-8").to_string();
+    let outside = f.root.join("outside");
+    std::fs::create_dir(&outside).expect("mkdir");
+    let log = outside.join("audit.jsonl");
+    std::fs::write(&log, b"").expect("write");
+
+    // A link in the store, directly, through `..`, and through a directory
+    // elsewhere that leads into the store.
+    symlink(&log, f.store.join("log")).expect("symlink");
+    symlink(&f.store, f.root.join("way-in")).expect("symlink");
+    for path in [
+        f.store.join("log"),
+        f.store.join("nested/../log"),
+        f.root.join("way-in/log"),
+    ] {
+        let args = ["--to", &to, "--audit-log", &text(&path)];
+        assert_refused(&f, &args, "log is a symbolic link");
+    }
+    // A directory in the store that leads out of it.
+    symlink(&outside, f.store.join("logs")).expect("symlink");
+    for path in [
+        f.store.join("logs/audit.jsonl"),
+        f.store.join("logs/new/audit.jsonl"),
+    ] {
+        let args = ["--to", &to, "--audit-log", &text(&path)];
+        assert_refused(&f, &args, "logs is a symbolic link");
+    }
+
+    // Outside the store, the operator's links are followed; `..` may lead
+    // there from the store; and a plain file in the store is fine.
+    symlink(&log, f.root.join("link")).expect("symlink");
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    for (path, real) in [
+        (f.root.join("link"), log.clone()),
+        (f.store.join("../outside/other"), outside.join("other")),
+        (f.store.join("new/dir/log"), f.store.join("new/dir/log")),
+        (f.root.join("way-in/plain"), f.store.join("plain")),
+    ] {
+        let before = size(&real);
+        let out = f.post(
+            "run",
+            &["--to", &to, "--reencrypt", "--audit-log", &text(&path)],
+        );
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(size(&real) > before, "{}", path.display());
+    }
+}

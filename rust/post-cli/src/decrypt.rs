@@ -110,11 +110,11 @@ fn provider(
 /// error.
 fn object_failed(e: &io::Error, wrote_to_stdout: bool) -> Result<ExitCode, String> {
     let Some(error) = Error::from_io(e) else {
-        let mut message = format!("cannot read the input: {}", e.kind());
+        output::say_err(format_args!("post: cannot read the input: {}", e.kind()));
         if wrote_to_stdout {
-            message = format!("{message}\n{DISCARD}");
+            output::say_err(DISCARD);
         }
-        return Err(message);
+        return Ok(ExitCode::from(2));
     };
     output::say_err(error);
     if wrote_to_stdout {

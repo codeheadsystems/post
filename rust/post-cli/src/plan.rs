@@ -192,13 +192,14 @@ impl Entry {
     }
 }
 
+/// The number of hard links to a file (1 where the platform cannot tell).
 #[cfg(unix)]
-fn link_count(meta: &std::fs::Metadata) -> u64 {
+pub fn link_count(meta: &std::fs::Metadata) -> u64 {
     std::os::unix::fs::MetadataExt::nlink(meta)
 }
 
 #[cfg(not(unix))]
-fn link_count(_meta: &std::fs::Metadata) -> u64 {
+pub fn link_count(_meta: &std::fs::Metadata) -> u64 {
     1
 }
 

@@ -188,3 +188,20 @@ These record behaviour settled after the review; the decision above stands.
   `--out` to write to standard output. A symbolic link to a regular file, or
   a dangling one, is never written through: `--force` replaces the link
   itself, as before.
+
+### 2026-12-31: before 0.3.0
+
+- **Signer keys may use any signature suite the library implements,** so also
+  S-0x0002 (ADR 0061), not only ML-DSA-87.
+- **Lines that start with `note: `** on standard error are information. They
+  never change the exit status, and come before any report.
+- **Printed text is escaped.** C0, DEL, C1 and Unicode bidirectional controls
+  in anything the command prints are written as `\uXXXX`, so that a file name
+  or a key file cannot drive the terminal or forge a line. In JSON this is
+  JSON's own escape. Decrypted plaintext is never altered.
+- **`post upgrade run` refuses state files that are links.** The state
+  directory, lock, journal and audit log in the store must be what they seem
+  (ADR 0042 has the runner; `rust/post-cli/README.md` has the exact rules).
+  An audit log outside the store is the operator's choice and is opened as
+  named. This is hardening: it does not make a store safe that untrusted
+  users can write to.

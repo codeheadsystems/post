@@ -16,6 +16,7 @@ mod keys;
 mod output;
 mod plan;
 mod runner;
+mod state;
 
 use keys::KeyRing;
 use plan::{Kind, Target, assess, describe, refusal};
@@ -42,7 +43,9 @@ usage: post keygen  --suite SUITE --private FILE --public FILE [--psk-id TEXT]
        post upgrade run  (the same options) [--audit-log FILE] [--operator NAME]";
 
 fn usage() -> ExitCode {
-    output::say_err(USAGE);
+    for line in USAGE.lines() {
+        output::say_err(line);
+    }
     ExitCode::from(2)
 }
 

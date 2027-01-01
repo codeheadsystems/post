@@ -63,6 +63,17 @@ implement (libraries 0.2.x implement specification 0.2).
   S-0x0002 keys and signatures. `encrypt` and `upgrade run` print a `note: `
   line on standard error before signing with it, since each signature takes
   about a second.
+- **Security fix, `post upgrade run`:** someone who can write to the store
+  could redirect the runner with links. Its journal and audit log followed
+  symbolic links, so lines could be appended to files outside the store, and
+  the owner and permissions of a result were set by name, which a swapped link
+  could turn on another file. The runner now refuses state files that are
+  links, and works on the files it opened. A store should still be writable
+  only by trusted users while it is upgraded. An audit log that `--audit-log`
+  names outside the store may still be a link.
+- `post`: control characters and Unicode bidirectional controls in printed
+  text, such as file names and strings from key files, appear as `\uXXXX`.
+  Parsed JSON values do not change, and neither does decrypted plaintext.
 - `post`: an option's value may start with `--`. A `kid` is base64url, so
   about one key in 4,096 has a `kid` that starts with `--`; `--to` and
   `--signer` refused such keys as a missing value (exit status 2).

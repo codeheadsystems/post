@@ -1763,3 +1763,77 @@ fn slh_dsa_from_keygen_to_verified_decryption() {
     assert_eq!(report(&out.stdout)["signer"], kid(f.sam.key_id()));
     assert!(out.stderr.is_empty(), "no note for ML-DSA-87");
 }
+
+/// Text with a control of every kind that is escaped for a terminal: C0 (a
+/// newline too, which would start a forged line), DEL, C1 and bidirectional.
+const HOSTILE: &str = "x\u{1b}[31m\npost: forged\r\t\u{7f}\u{9b}2J\u{202e}\u{2066}\u{200f}é";
+const ESCAPED: &str =
+    "x\\u001b[31m\\u000apost: forged\\u000d\\u0009\\u007f\\u009b2J\\u202e\\u2066\\u200fé";
+
+#[test]
+fn untrusted_text_in_messages_is_escaped() {
+    let f = Fixture::new();
+    let mut jwk = recipient_jwk(&f.alice, false);
+    jwk["alg"] = Value::from(HOSTILE);
+    f.write_json("bad.pub", &json!({ "keys": [jwk] }));
+    let out = f.post(&["encrypt", "--recipients", "@bad.pub"], b"");
+    assert_eq!(status(&out), 2);
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "post: {}: JWK 0: unknown `alg` {ESCAPED}\n",
+            f.path("bad.pub")
+        )
+    );
+    // File names and arguments.
+    let out = f.post(
+        &["encrypt", "--recipients", "@alice.pub", "--in", HOSTILE],
+        b"",
+    );
+    assert_eq!(status(&out), 2);
+    assert!(
+        stderr(&out).starts_with(&format!("post: cannot open {ESCAPED}: ")),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stderr(&out).lines().count(), 1);
+}
+
+#[test]
+fn json_reports_escape_controls_and_keep_their_values() {
+    let f = Fixture::new();
+    let out = f.post(&["inspect", HOSTILE], b"");
+    assert_eq!(status(&out), 1);
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    assert_eq!(text.matches('\n').count(), 1, "{text:?}");
+    for c in [
+        '\u{1b}', '\u{7f}', '\u{9b}', '\u{202e}', '\u{2066}', '\u{200f}',
+    ] {
+        assert!(!text.contains(c), "{c:?} in {text:?}");
+    }
+    assert_eq!(report(text.as_bytes())["file"], HOSTILE);
+}
+
+#[test]
+fn the_usage_text_keeps_its_lines() {
+    let f = Fixture::new();
+    let out = f.post(&[], b"");
+    assert_eq!(status(&out), 2);
+    let text = stderr(&out);
+    assert!(text.starts_with("usage: post keygen "), "{text}");
+    assert!(text.ends_with(" [--operator NAME]\n"), "{text}");
+    assert_eq!(text.lines().count(), 10, "{text}");
+    assert!(!text.contains("\\u"), "{text}");
+}
+
+#[test]
+fn decrypted_plaintext_is_never_escaped() {
+    let f = Fixture::new();
+    let object = f.post(
+        &["encrypt", "--recipients", "@alice.pub"],
+        HOSTILE.as_bytes(),
+    );
+    let out = f.post(&["decrypt", "--keys", "@alice.priv"], &object.stdout);
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    assert_eq!(out.stdout, HOSTILE.as_bytes());
+}
