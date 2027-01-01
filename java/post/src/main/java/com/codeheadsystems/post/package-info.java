@@ -23,13 +23,24 @@
  * byte[] back = Decryptor.builder(keys).build().decrypt(object);
  *
  * // Streaming: close() writes the final chunk (and the signature).
- * try (OutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
- *     source.transferTo(out);
+ * try (EncryptingOutputStream out = encryptor.encrypt(Files.newOutputStream(path))) {
+ *     try {
+ *         source.transferTo(out);
+ *     } catch (IOException | RuntimeException | Error e) {
+ *         out.abort(); // the plaintext is not complete: see below
+ *         throw e;
+ *     }
  * }
  * try (DecryptingInputStream in = Decryptor.builder(keys).build().decrypt(Files.newInputStream(path))) {
  *     in.transferTo(sink);
  * }
  * }</pre>
+ *
+ * <p><strong>Streaming encryption:</strong> if the plaintext cannot be read
+ * completely, call {@link EncryptingOutputStream#abort()} before the stream is
+ * closed. Java closes the stream even when the body of the try fails, and
+ * {@code close()} would complete a valid object that holds only part of the
+ * plaintext.
  *
  * <p><strong>Streaming decryption:</strong> each chunk is authenticated before
  * its plaintext is released, but the object is complete and authentic only

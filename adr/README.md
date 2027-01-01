@@ -78,3 +78,4 @@ add a line below. Every registry change needs an ADR.
 | [0061](0061-slh-dsa-shake-256s-active.md) | Move SLH-DSA-SHAKE-256s (S-0x0002) to Active, and let a library leave it out | Accepted |
 | [0062](0062-suite-sunset-dates.md) | Record planned write-stop and read-stop dates for suites | Accepted; not implemented |
 | [0063](0063-kem-0x0051-and-nist-approval.md) | Make no FIPS claim for KEM 0x0051 until NIST settles its key generation | Accepted |
+| [0064](0064-abort-an-encrypting-stream-in-java.md) | Let Java callers abort an encrypting stream | Accepted |

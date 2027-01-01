@@ -41,6 +41,14 @@ implement (libraries 0.2.x implement specification 0.2).
   Go 0.2.0 treated an object signed with S-0x0002 as one with an unknown
   signer: it returned the plaintext and reported no verified signer. Policies
   that require a signature, and every preset policy, refused such objects.
+- **Java: check how you write streams.** If the source of the plaintext fails
+  inside `try (OutputStream out = encryptor.encrypt(...))`, Java still closes
+  the stream, which completes a valid, signed object with only part of the
+  plaintext. The documentation showed this pattern. `encrypt(OutputStream)` now
+  returns the public class `EncryptingOutputStream`; call its `abort()` inside
+  the try block when the source fails, as the README shows. After a failed
+  write or flush, the stream no longer completes the object. Source code
+  compiles unchanged; code compiled against 0.2 must be recompiled (ADR 0064).
 - Java: creating a `SignerPrivateKey` erases the expanded private key that it
   derives to compute the public key. It used to stay in memory until garbage
   collected. The seed was and is erased by `destroy()`.
